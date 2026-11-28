@@ -36,10 +36,71 @@ fn startup_elapsed_ms() -> u128 {
 }
 use tauri::{
     image::Image,
-    menu::{MenuBuilder, MenuItemBuilder},
+    menu::{MenuBuilder, MenuItem, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TrayMenuLabels {
+    show: &'static str,
+    maximize: &'static str,
+    minimize: &'static str,
+    quit: &'static str,
+}
+
+struct TrayMenuState {
+    current_lang: Mutex<&'static str>,
+    show: MenuItem<tauri::Wry>,
+    maximize: MenuItem<tauri::Wry>,
+    minimize: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+fn normalize_tray_language(lang: &str) -> &'static str {
+    let lower = lang.trim().to_ascii_lowercase();
+    if lower == "en" || lower.starts_with("en-") || lower.starts_with("en_") {
+        "en"
+    } else {
+        "zh"
+    }
+}
+
+fn tray_menu_labels(lang: &str) -> TrayMenuLabels {
+    match normalize_tray_language(lang) {
+        "en" => TrayMenuLabels {
+            show: "Show Loom",
+            maximize: "Maximize",
+            minimize: "Minimize",
+            quit: "Quit",
+        },
+        _ => TrayMenuLabels {
+            show: "显示主窗口",
+            maximize: "最大化",
+            minimize: "最小化",
+            quit: "退出",
+        },
+    }
+}
+
+fn update_tray_menu_language(app: &tauri::AppHandle, lang: &str) {
+    let target_lang = normalize_tray_language(lang);
+    let Some(tray_state) = app.try_state::<TrayMenuState>() else {
+        return;
+    };
+    {
+        let mut current_lang = tray_state.current_lang.lock().unwrap();
+        if *current_lang == target_lang {
+            return;
+        }
+        *current_lang = target_lang;
+    }
+    let labels = tray_menu_labels(target_lang);
+    let _ = tray_state.show.set_text(labels.show);
+    let _ = tray_state.maximize.set_text(labels.maximize);
+    let _ = tray_state.minimize.set_text(labels.minimize);
+    let _ = tray_state.quit.set_text(labels.quit);
+}
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 #[cfg(target_os = "windows")]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -227,8 +288,10 @@ fn get_language() -> Result<String, String> {
 }
 
 #[tauri::command]
-fn set_language(lang: String) -> Result<(), String> {
-    cstore::set_language(lang).map_err(|e| e.to_string())
+fn set_language(app: tauri::AppHandle, lang: String) -> Result<(), String> {
+    cstore::set_language(lang.clone()).map_err(|e| e.to_string())?;
+    update_tray_menu_language(&app, &lang);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1527,7 +1590,7 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
             let lang = args["lang"]
                 .as_str()
                 .ok_or_else(|| "Missing argument 'lang'".to_string())?;
-            set_language(lang.to_string())?;
+            cstore::set_language(lang.to_string()).map_err(|e| e.to_string())?;
             Ok("null".to_string())
         }
         "get_theme" => {
@@ -2471,6 +2534,9 @@ fn spawn_config_watcher(app_handle: tauri::AppHandle) {
 
             if last_emit.elapsed() >= std::time::Duration::from_millis(500) {
                 last_emit = std::time::Instant::now();
+                if let Ok(lang) = cstore::get_language() {
+                    update_tray_menu_language(&app_handle, &lang);
+                }
                 use tauri::Emitter;
                 if let Err(e) = app_handle.emit("config-changed", ()) {
                     eprintln!("[ConfigWatcher] failed to emit config-changed: {}", e);
@@ -2664,16 +2730,28 @@ fn main() {
                 }
             }
 
+            let initial_lang = cstore::get_language().unwrap_or_else(|_| "zh".to_string());
+            let normalized_lang = normalize_tray_language(&initial_lang);
+            let labels = tray_menu_labels(normalized_lang);
+
             let maximize_item =
-                MenuItemBuilder::with_id("maximize", "Maximize / 最大化").build(app)?;
+                MenuItemBuilder::with_id("maximize", labels.maximize).build(app)?;
             let minimize_item =
-                MenuItemBuilder::with_id("minimize", "Minimize / 最小化").build(app)?;
+                MenuItemBuilder::with_id("minimize", labels.minimize).build(app)?;
             let show_item =
-                MenuItemBuilder::with_id("show", "Show Loom / 显示主窗口").build(app)?;
-            let quit_item = MenuItemBuilder::with_id("quit", "Quit / 退出").build(app)?;
+                MenuItemBuilder::with_id("show", labels.show).build(app)?;
+            let quit_item = MenuItemBuilder::with_id("quit", labels.quit).build(app)?;
             let menu = MenuBuilder::new(app)
                 .items(&[&show_item, &maximize_item, &minimize_item, &quit_item])
                 .build()?;
+
+            app.manage(TrayMenuState {
+                current_lang: Mutex::new(normalized_lang),
+                show: show_item,
+                maximize: maximize_item,
+                minimize: minimize_item,
+                quit: quit_item,
+            });
 
             let _tray = TrayIconBuilder::new()
                 .icon(
@@ -3019,5 +3097,27 @@ mod tests {
         assert!(entries.iter().any(|e| e.name == "sub" && e.is_dir));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_tray_menu_language_labels() {
+        assert_eq!(normalize_tray_language("zh"), "zh");
+        assert_eq!(normalize_tray_language("zh-CN"), "zh");
+        assert_eq!(normalize_tray_language(""), "zh");
+        assert_eq!(normalize_tray_language("en"), "en");
+        assert_eq!(normalize_tray_language("EN-US"), "en");
+        assert_eq!(normalize_tray_language("en_GB"), "en");
+
+        let zh_labels = tray_menu_labels("zh");
+        assert_eq!(zh_labels.show, "显示主窗口");
+        assert_eq!(zh_labels.maximize, "最大化");
+        assert_eq!(zh_labels.minimize, "最小化");
+        assert_eq!(zh_labels.quit, "退出");
+
+        let en_labels = tray_menu_labels("en");
+        assert_eq!(en_labels.show, "Show Loom");
+        assert_eq!(en_labels.maximize, "Maximize");
+        assert_eq!(en_labels.minimize, "Minimize");
+        assert_eq!(en_labels.quit, "Quit");
     }
 }
