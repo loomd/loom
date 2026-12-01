@@ -983,6 +983,28 @@ pub fn build_mcode_provider_config(
             serde_yaml::Value::Mapping(modalities_fields),
         );
 
+        let mut model_thinking_fields = serde_yaml::Mapping::new();
+        model_thinking_fields.insert(
+            serde_yaml::Value::String("effortOptions".to_string()),
+            serde_yaml::Value::Sequence(vec![
+                serde_yaml::Value::String("minimal".to_string()),
+                serde_yaml::Value::String("low".to_string()),
+                serde_yaml::Value::String("medium".to_string()),
+                serde_yaml::Value::String("high".to_string()),
+                serde_yaml::Value::String("xhigh".to_string()),
+                serde_yaml::Value::String("max".to_string()),
+                serde_yaml::Value::String("ultra".to_string()),
+            ]),
+        );
+        model_thinking_fields.insert(
+            serde_yaml::Value::String("defaultEffort".to_string()),
+            serde_yaml::Value::String("high".to_string()),
+        );
+        model_fields.insert(
+            serde_yaml::Value::String("thinking".to_string()),
+            serde_yaml::Value::Mapping(model_thinking_fields),
+        );
+
         let mut thinking_fields = serde_yaml::Mapping::new();
         thinking_fields.insert(
             serde_yaml::Value::String("mode".to_string()),
@@ -1528,6 +1550,31 @@ mod tests {
         let models_map = mapping.get(serde_yaml::Value::String("models".to_string())).unwrap().as_mapping().unwrap();
         assert!(models_map.contains_key(serde_yaml::Value::String("deepseek-chat".to_string())));
         assert!(models_map.contains_key(serde_yaml::Value::String("deepseek-reasoner".to_string())));
+
+        let reasoner = models_map
+            .get(serde_yaml::Value::String("deepseek-reasoner".to_string()))
+            .unwrap()
+            .as_mapping()
+            .unwrap();
+        let thinking = reasoner
+            .get(serde_yaml::Value::String("thinking".to_string()))
+            .unwrap()
+            .as_mapping()
+            .unwrap();
+        assert_eq!(
+            thinking.get(serde_yaml::Value::String("defaultEffort".to_string())).unwrap().as_str().unwrap(),
+            "high"
+        );
+        let effort_options: Vec<&str> = thinking
+            .get(serde_yaml::Value::String("effortOptions".to_string()))
+            .unwrap()
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(effort_options, vec!["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+        assert!(!thinking.contains_key(serde_yaml::Value::String("budgets".to_string())));
     }
 
     #[test]
@@ -1536,6 +1583,21 @@ mod tests {
         let val = build_mcode_provider_config("claude", "anthropic", "https://api.anthropic.com/v1", "sk-ant123", &models);
         let mapping = val.as_mapping().unwrap();
         assert_eq!(mapping.get(serde_yaml::Value::String("api".to_string())).unwrap().as_str().unwrap(), "anthropic-messages");
+        let models_map = mapping.get(serde_yaml::Value::String("models".to_string())).unwrap().as_mapping().unwrap();
+        let model_cfg = models_map
+            .get(serde_yaml::Value::String("claude-3-5-sonnet-20241022".to_string()))
+            .unwrap()
+            .as_mapping()
+            .unwrap();
+        let thinking = model_cfg
+            .get(serde_yaml::Value::String("thinking".to_string()))
+            .unwrap()
+            .as_mapping()
+            .unwrap();
+        assert_eq!(
+            thinking.get(serde_yaml::Value::String("defaultEffort".to_string())).unwrap().as_str().unwrap(),
+            "high"
+        );
     }
 
     #[test]
