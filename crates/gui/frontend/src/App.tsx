@@ -782,7 +782,7 @@ function App() {
 							/>
 						</div>
 						<div style={{ display: page === "agents" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
-							<AgentManagementPage active={page === "agents"} isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} onOpenTerminal={(cmd) => {
+							<AgentManagementPage active={page === "agents"} theme={theme.theme} isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} onOpenTerminal={(cmd) => {
 								if (p.selectedProjectId) {
 									setPage("workspace");
 									setTimeout(() => {

@@ -8,6 +8,25 @@ import { AgentManagementPage } from "../pages/AgentManagementPage";
 import { cleanBaseUrlComment, normalizeAgyBaseUrl } from "../utils";
 import { invoke } from "@tauri-apps/api/core";
 
+vi.mock("monaco-editor", () => ({}));
+vi.mock("@monaco-editor/react", () => ({
+  default: ({ value, onChange, language, theme }: {
+    value?: string; onChange?: (v: string | undefined) => void; language?: string; theme?: string;
+  }) => (
+    <textarea
+      data-testid="monaco-editor"
+      data-language={language}
+      data-theme={theme}
+      value={value || ""}
+      onChange={(e) => onChange?.(e.target.value)}
+    />
+  ),
+  loader: {
+    config: vi.fn(),
+    init: vi.fn(() => Promise.resolve()),
+  },
+}));
+
 function TestWrapper({ children }: { children: React.ReactNode }) {
   return (
     <I18nProvider>
@@ -428,5 +447,139 @@ describe("AgentManagementPage", () => {
         args: ["--model", "loom/gpt-4o"],
       }));
     });
+  });
+
+  it("点击左侧卡片编辑配置按钮或配置路径可直接打开 Agent 配置编辑器并保存", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "get_agent_discovery_status") {
+        return {
+          agents: [
+            {
+              name: "mcode",
+              installed: true,
+              version: "0.6.10",
+              executable_path: "C:\\bin\\mcode.cmd",
+              config_path: "C:\\Users\\test\\.minimax\\config.yaml",
+              install_command: "irm https://install.ps1 | iex",
+              download_url: "https://minimaxi.com",
+            },
+          ],
+          npm_installed: true,
+          npm_path: "C:\\bin\\npm.cmd",
+          node_install_command: "winget install NodeJS",
+          node_download_url: "https://nodejs.org",
+        };
+      }
+      if (cmd === "check_agent_latest_version") return "0.6.10";
+      if (cmd === "get_injected_skill_paths") return [];
+      if (cmd === "get_loom_skill_version") return "0.8.1";
+      if (cmd === "get_loom_cli_status") return { installed: true, version: "0.8.1" };
+      if (cmd === "get_cli_tools") return [];
+      if (cmd === "read_text_file") return "defaultModel: minimax/MiniMax-M3\n";
+      if (cmd === "write_text_file") return null;
+      return null;
+    });
+
+    const { findByText, findAllByText, findByTestId } = render(
+      <TestWrapper>
+        <AgentManagementPage active={true} theme="gray" />
+      </TestWrapper>
+    );
+
+    expect(await findByText("C:\\Users\\test\\.minimax\\config.yaml")).toBeDefined();
+    const editBtn = await findByText("编辑配置");
+    fireEvent.click(editBtn);
+
+    expect(await findByText("编辑 MiniMax Code 配置文件")).toBeDefined();
+    const editor = (await findByTestId("monaco-editor")) as HTMLTextAreaElement;
+    expect(editor.value).toBe("defaultModel: minimax/MiniMax-M3\n");
+    expect(editor.dataset.language).toBe("yaml");
+
+    fireEvent.change(editor, { target: { value: "defaultModel: custom\n" } });
+    const saveBtns = await findAllByText(/保存/);
+    fireEvent.click(saveBtns[saveBtns.length - 1]);
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("write_text_file", {
+        filePath: "C:\\Users\\test\\.minimax\\config.yaml",
+        content: "defaultModel: custom\n",
+      });
+    });
+  });
+
+  it("双击目标 Agent 卡片可通过 get_agent_config_path 打开对应配置文件，未保存关闭时弹出确认", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "get_agent_discovery_status") {
+        return {
+          agents: [
+            {
+              name: "opencode",
+              installed: true,
+              version: "1.19.3",
+              executable_path: "C:\\bin\\opencode.cmd",
+              install_command: "npm install -g opencode-ai",
+              download_url: "https://opencode.ai",
+            },
+          ],
+          npm_installed: true,
+          npm_path: "C:\\bin\\npm.cmd",
+          node_install_command: "winget install NodeJS",
+          node_download_url: "https://nodejs.org",
+        };
+      }
+      if (cmd === "check_agent_latest_version") return "1.19.3";
+      if (cmd === "get_injected_skill_paths") return [];
+      if (cmd === "get_loom_skill_version") return "0.8.1";
+      if (cmd === "get_loom_cli_status") return { installed: true, version: "0.8.1" };
+      if (cmd === "get_cli_tools") return [];
+      if (cmd === "get_agent_config_path") {
+        const payload = args as { agentName?: string };
+        if (payload?.agentName === "opencode") {
+          return "C:\\Users\\test\\.config\\opencode\\opencode.json";
+        }
+      }
+      if (cmd === "read_text_file") return "{\"provider\":{}}";
+      return null;
+    });
+
+    const { findAllByText, findByText, findByTestId, getByLabelText } = render(
+      <TestWrapper>
+        <AgentManagementPage active={true} />
+      </TestWrapper>
+    );
+
+    const openCodeLabels = await findAllByText("OpenCode");
+    // 第二个 OpenCode 位于右侧目标 Agent 选择器卡片中
+    fireEvent.doubleClick(openCodeLabels[openCodeLabels.length - 1]);
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("get_agent_config_path", { agentName: "opencode" });
+    });
+
+    expect(await findByText("编辑 OpenCode 配置文件")).toBeDefined();
+    const editor = (await findByTestId("monaco-editor")) as HTMLTextAreaElement;
+    expect(editor.value).toBe("{\"provider\":{}}");
+    expect(editor.dataset.language).toBe("json");
+
+    // 修改后直接关闭应触发未保存确认框
+    fireEvent.change(editor, { target: { value: "{\"provider\":{\"loom\":{}}}" } });
+    fireEvent.click(getByLabelText("关闭"));
+    expect(await findByText("当前配置文件有未保存的修改，确定放弃修改并关闭吗？")).toBeDefined();
+  });
+
+  it("配置引导页使用响应式布局容器与自适应目标 Agent 网格以避免窄屏溢出", async () => {
+    const { container, findAllByText } = render(
+      <TestWrapper>
+        <AgentManagementPage active={true} />
+      </TestWrapper>
+    );
+
+    await findAllByText("MiniMax Code");
+    expect(container.querySelector(".guide-scroll-container")).toBeTruthy();
+    expect(container.querySelector(".guide-grid")).toBeTruthy();
+    expect(container.querySelectorAll(".guide-section").length).toBe(2);
+    const selectorGrid = container.querySelector(".guide-agent-selector-grid") as HTMLElement | null;
+    expect(selectorGrid).toBeTruthy();
+    expect(selectorGrid?.style.gridTemplateColumns).toBe("");
   });
 });

@@ -6,7 +6,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 const MIN_WINDOW_WIDTH: u32 = 800;
 const MIN_WINDOW_HEIGHT: u32 = 560;
 
-use loom_core::agent_config::{discover_agents, fetch_agent_latest_version, fetch_models, write_agy_config, write_mcode_config, write_opencode_config, write_zcode_config, DiscoveryOverview, FetchedModel};
+use loom_core::agent_config::{discover_agents, fetch_agent_latest_version, fetch_models, get_agent_config_path as core_get_agent_config_path, write_agy_config, write_mcode_config, write_opencode_config, write_zcode_config, DiscoveryOverview, FetchedModel};
 use loom_core::cli_install::{self as cli_install, CliInstallStatus};
 use loom_core::git::{check_git_status, pull_git_project as core_pull_git_project, GitProjectStatus, GitPullResult};
 use loom_core::skills::{get_existing_skill_paths, inject_loom_skills, LOOM_SKILL_VERSION};
@@ -945,6 +945,13 @@ fn write_text_file(file_path: String, content: String) -> Result<(), String> {
         }
         resolved.unwrap_or_else(|| path.to_path_buf())
     };
+
+    if let Some(parent) = target_path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("创建父目录失败 ({}): {}", parent.display(), e))?;
+        }
+    }
 
     std::fs::write(&target_path, content)
         .map_err(|e| format!("写入文件失败 ({}): {}", target_path.display(), e))
@@ -2050,6 +2057,14 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
             let res = write_zcode_config(provider_id, protocol, base_url, api_key, &selected_models).map_err(|e| e.to_string())?;
             serde_json::to_string(&res).map_err(|e| e.to_string())
         }
+        "get_agent_config_path" => {
+            let agent_name = args["agent_name"]
+                .as_str()
+                .or_else(|| args["agentName"].as_str())
+                .ok_or_else(|| "Missing argument 'agentName'".to_string())?;
+            let path = core_get_agent_config_path(agent_name)?;
+            serde_json::to_string(&path.to_string_lossy().to_string()).map_err(|e| e.to_string())
+        }
         "get_selected_project_id" => {
             let res = get_selected_project_id()?;
             serde_json::to_string(&res).map_err(|e| e.to_string())
@@ -2364,6 +2379,14 @@ async fn get_agent_discovery_status() -> Result<DiscoveryOverview, String> {
     tauri::async_runtime::spawn_blocking(discover_agents)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+fn get_agent_config_path(agent_name: Option<String>, agentName: Option<String>) -> Result<String, String> {
+    let name = agent_name.or(agentName).unwrap_or_default();
+    let path = core_get_agent_config_path(&name)?;
+    Ok(path.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -2987,6 +3010,7 @@ fn main() {
             get_injected_skill_paths,
             get_loom_skill_version,
             get_agent_discovery_status,
+            get_agent_config_path,
             check_agent_latest_version,
             fetch_provider_models,
             configure_opencode_provider,
@@ -3057,6 +3081,12 @@ mod tests {
         let missing = temp_dir.join("missing.txt").to_string_lossy().to_string();
         let err = read_text_file(missing).unwrap_err();
         assert!(err.contains("文件不存在"));
+
+        // 写入带不存在父目录的新文件时自动创建父目录
+        let nested_file = temp_dir.join("nested").join("dir").join("config.json");
+        let nested_path = nested_file.to_string_lossy().to_string();
+        write_text_file(nested_path.clone(), "{\"ok\":true}".to_string()).unwrap();
+        assert_eq!(read_text_file(nested_path).unwrap(), "{\"ok\":true}");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
