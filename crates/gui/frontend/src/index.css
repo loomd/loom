@@ -1875,16 +1875,67 @@ body.theme-day select.input option {
   animation: rainbow-wave-flow 3s linear infinite, wave-text-float 2.5s ease-in-out infinite;
 }
 
+.guide-scroll-container {
+  flex-grow: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 24px 24px 80px;
+  container-type: inline-size;
+  container-name: guide-page;
+}
+
 .guide-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 24px;
   align-items: start;
 }
 
-@media (max-width: 900px) {
+.guide-section {
+  min-width: 0;
+  box-sizing: border-box;
+  background: var(--bg-card);
+  padding: 20px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border-subtle);
+}
+
+.guide-agent-selector-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 1080px) {
   .guide-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+
+@media (max-width: 680px) {
+  .guide-scroll-container {
+    padding: 16px 14px 64px;
+  }
+  .guide-section {
+    padding: 14px;
+  }
+}
+
+@container guide-page (max-width: 820px) {
+  .guide-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+
+@container guide-page (max-width: 520px) {
+  .guide-scroll-container {
+    padding: 16px 14px 64px;
+  }
+  .guide-section {
+    padding: 14px;
   }
 }
 

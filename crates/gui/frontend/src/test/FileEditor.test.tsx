@@ -198,4 +198,44 @@ describe("FileEditor", () => {
 
     expect(mockOnContentDirtyChange).toHaveBeenCalledWith(true);
   });
+
+  it("loads defaultContentWhenMissing when file does not exist and allows saving", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const mockInvoke = invoke as ReturnType<typeof vi.fn>;
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "read_text_file") return Promise.reject("文件不存在: /test/new.json");
+      if (cmd === "write_text_file") return Promise.resolve(undefined);
+      return Promise.resolve(undefined);
+    });
+
+    const { FileEditor } = await import("../components/FileEditor");
+    render(
+      <TestWrapper>
+        <FileEditor
+          filePath="/test/new.json"
+          onContentDirtyChange={mockOnContentDirtyChange}
+          defaultContentWhenMissing="{}"
+        />
+      </TestWrapper>
+    );
+
+    await waitFor(() => {
+      const editor = screen.getByTestId("monaco-editor") as HTMLTextAreaElement;
+      expect(editor.value).toBe("{}");
+    });
+
+    expect(screen.getByText(/配置文件尚未创建/)).toBeInTheDocument();
+    expect(mockOnContentDirtyChange).toHaveBeenCalledWith(true);
+
+    const saveBtn = screen.getByRole("button", { name: /保存/ });
+    expect(saveBtn).not.toBeDisabled();
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("write_text_file", {
+        filePath: "/test/new.json",
+        content: "{}",
+      });
+    });
+  });
 });

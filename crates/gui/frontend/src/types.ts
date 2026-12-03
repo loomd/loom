@@ -155,6 +155,7 @@ export interface SingleAgentDiscovery {
   installed: boolean;
   version?: string;
   executable_path?: string;
+  config_path?: string;
   install_command: string;
   download_url: string;
 }

@@ -14,6 +14,8 @@ interface FileEditorProps {
   theme?: 'day' | 'gray';
   /** Incremented externally to force a re-read from disk */
   refreshKey?: number;
+  /** Optional fallback content when the target file does not exist yet */
+  defaultContentWhenMissing?: string;
 }
 
 const getMonacoTheme = (theme?: 'day' | 'gray') => {
@@ -26,9 +28,10 @@ const getMonacoTheme = (theme?: 'day' | 'gray') => {
   }
 };
 
-export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey }: FileEditorProps) {
+export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, defaultContentWhenMissing }: FileEditorProps) {
   const [content, setContent] = useState<string>('');
   const [initialContent, setInitialContent] = useState<string>('');
+  const [isNewFile, setIsNewFile] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
@@ -44,17 +47,27 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey }
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoading(true);
     setError(null);
+    setIsNewFile(false);
     readTextFile(filePath)
       .then((data) => {
         if (!active) return;
         setContent(data);
         setInitialContent(data);
+        setIsNewFile(false);
         dirtyChangeRef.current(false);
       })
       .catch((err: unknown) => {
         if (!active) return;
+        const errMsg = String(err);
+        if (defaultContentWhenMissing !== undefined && errMsg.includes('文件不存在')) {
+          setContent(defaultContentWhenMissing);
+          setInitialContent(defaultContentWhenMissing);
+          setIsNewFile(true);
+          dirtyChangeRef.current(true);
+          return;
+        }
         console.error('Failed to read file:', err);
-        setError(String(err));
+        setError(errMsg);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -63,7 +76,7 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey }
     return () => {
       active = false;
     };
-  }, [filePath, refreshKey, retryCount]);
+  }, [filePath, refreshKey, retryCount, defaultContentWhenMissing]);
 
   // Determine Monaco Editor language mode from file extension
   const getLanguage = (path: string): string => {
@@ -113,6 +126,7 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey }
     try {
       await writeTextFile(filePath, currentVal);
       setInitialContent(currentVal);
+      setIsNewFile(false);
       dirtyChangeRef.current(false);
       toast.success(t('editor.toast.saved') || '文件保存成功');
     } catch (err) {
@@ -124,7 +138,7 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey }
   const handleEditorChange = (value: string | undefined) => {
     const newVal = value || '';
     setContent(newVal);
-    const isDirty = newVal !== initialContent;
+    const isDirty = isNewFile || newVal !== initialContent;
     onContentDirtyChange(isDirty);
   };
 
@@ -221,22 +235,36 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey }
         </span>
         <button
           onClick={() => handleSave(content)}
-          disabled={content === initialContent}
+          disabled={!isNewFile && content === initialContent}
           style={{
-            background: content === initialContent ? 'transparent' : 'var(--accent-purple)',
-            color: content === initialContent ? 'var(--text-tertiary)' : '#fff',
-            border: content === initialContent ? '1px solid var(--border-subtle)' : '1px solid transparent',
+            background: !isNewFile && content === initialContent ? 'transparent' : 'var(--accent-purple)',
+            color: !isNewFile && content === initialContent ? 'var(--text-tertiary)' : '#fff',
+            border: !isNewFile && content === initialContent ? '1px solid var(--border-subtle)' : '1px solid transparent',
             padding: '3px 10px',
             borderRadius: 'var(--radius-sm)',
-            cursor: content === initialContent ? 'not-allowed' : 'pointer',
+            cursor: !isNewFile && content === initialContent ? 'not-allowed' : 'pointer',
             fontSize: '0.72rem',
             fontWeight: 500,
             transition: 'background 0.2s'
           }}
         >
-          💾 {t('editor.save') || '保存 (Ctrl+S)'}
+          {t('editor.save') || '保存 (Ctrl+S)'}
         </button>
       </div>
+
+      {isNewFile && (
+        <div
+          style={{
+            padding: '6px 12px',
+            backgroundColor: 'rgba(245, 158, 11, 0.12)',
+            borderBottom: '1px solid rgba(245, 158, 11, 0.3)',
+            color: '#f59e0b',
+            fontSize: '0.75rem',
+          }}
+        >
+          配置文件尚未创建，已加载默认模板，保存后将自动新建文件
+        </div>
+      )}
 
       <div style={{ flex: 1, minHeight: 0, width: '100%' }}>
         <Editor

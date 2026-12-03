@@ -540,6 +540,9 @@ export const getLoomCliStatus = (): Promise<CliInstallStatus> =>
 export const getAgentDiscoveryStatus = (): Promise<AgentDiscoveryStatus> =>
 	invoke("get_agent_discovery_status");
 
+export const getAgentConfigPath = (agentName: string): Promise<string> =>
+	invoke("get_agent_config_path", { agentName });
+
 export const checkAgentLatestVersion = (agentName: string): Promise<string> =>
 	invoke("check_agent_latest_version", { agentName });
 

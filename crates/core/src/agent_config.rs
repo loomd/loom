@@ -8,6 +8,7 @@ pub struct AgentDiscoveryStatus {
     pub installed: bool,
     pub version: Option<String>,
     pub executable_path: Option<String>,
+    pub config_path: Option<String>,
     pub install_command: String,
     pub download_url: String,
 }
@@ -502,6 +503,7 @@ pub fn discover_agents() -> DiscoveryOverview {
         installed: mcode_installed,
         version: mcode_version,
         executable_path: mcode_path,
+        config_path: mcode_config_path().ok().map(|p| p.to_string_lossy().to_string()),
         install_command: "irm https://filecdn.minimax.chat/public/install.ps1 | iex".to_string(),
         download_url: "https://www.minimaxi.com/".to_string(),
     });
@@ -521,6 +523,7 @@ pub fn discover_agents() -> DiscoveryOverview {
         installed: zcode_installed,
         version: zcode_version,
         executable_path: zcode_path,
+        config_path: zcode_config_path().ok().map(|p| p.to_string_lossy().to_string()),
         install_command: "npm install -g zcode-app-cli@latest".to_string(),
         download_url: "https://www.npmjs.com/package/zcode-app-cli".to_string(),
     });
@@ -566,6 +569,7 @@ pub fn discover_agents() -> DiscoveryOverview {
         installed: agy_installed,
         version: agy_version,
         executable_path: agy_path,
+        config_path: agy_config_path().ok().map(|p| p.to_string_lossy().to_string()),
         install_command: if cfg!(target_os = "windows") {
             "irm https://antigravity.google/cli/install.ps1 | iex".to_string()
         } else {
@@ -591,6 +595,7 @@ pub fn discover_agents() -> DiscoveryOverview {
         installed: opencode_installed,
         version: opencode_version,
         executable_path: opencode_path,
+        config_path: opencode_config_path().ok().map(|p| p.to_string_lossy().to_string()),
         install_command: "npm install -g opencode-ai".to_string(),
         download_url: "https://opencode.ai/docs/zh-cn".to_string(),
     });
@@ -776,6 +781,52 @@ pub fn build_provider_config(
     }
 }
 
+pub fn opencode_config_path() -> Result<PathBuf, String> {
+    let home = dirs::home_dir().ok_or_else(|| "Could not find user home directory".to_string())?;
+    Ok(home.join(".config").join("opencode").join("opencode.json"))
+}
+
+pub fn mcode_config_path() -> Result<PathBuf, String> {
+    let minimax_dir = match std::env::var("MINIMAX_DATA_DIR") {
+        Ok(dir) if !dir.trim().is_empty() => PathBuf::from(dir.trim()),
+        _ => {
+            let home = dirs::home_dir().ok_or_else(|| "Could not find user home directory".to_string())?;
+            home.join(".minimax")
+        }
+    };
+    Ok(minimax_dir.join("config.yaml"))
+}
+
+pub fn agy_config_path() -> Result<PathBuf, String> {
+    let home = dirs::home_dir().ok_or_else(|| "Could not find user home directory".to_string())?;
+    Ok(home.join(".gemini").join("antigravity-cli").join("settings.json"))
+}
+
+pub fn zcode_config_path() -> Result<PathBuf, String> {
+    if let Ok(custom_path) = std::env::var("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE") {
+        let trimmed = custom_path.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed));
+        }
+    }
+    let home = dirs::home_dir().ok_or_else(|| "Could not find user home directory".to_string())?;
+    let base_dir = match std::env::var("ZCODE_DATA_BASE_DIR") {
+        Ok(dir) if !dir.trim().is_empty() => PathBuf::from(dir.trim()),
+        _ => home.join(".zcode"),
+    };
+    Ok(base_dir.join("v2").join("provider_config.json"))
+}
+
+pub fn get_agent_config_path(agent_name: &str) -> Result<PathBuf, String> {
+    match agent_name.trim().to_ascii_lowercase().as_str() {
+        "mcode" | "minimax" | "minimax code" => mcode_config_path(),
+        "zcode" => zcode_config_path(),
+        "agy" | "antigravity" | "antigravity cli" => agy_config_path(),
+        "opencode" => opencode_config_path(),
+        other => Err(format!("Unsupported agent: {}", other)),
+    }
+}
+
 pub fn write_opencode_config(
     provider_name: &str,
     protocol: &str,
@@ -783,11 +834,10 @@ pub fn write_opencode_config(
     api_key: &str,
     selected_models: &[String],
 ) -> Result<String, String> {
-    let home = dirs::home_dir().ok_or_else(|| "Could not find user home directory".to_string())?;
-    let opencode_config_dir = home.join(".config").join("opencode");
-    fs::create_dir_all(&opencode_config_dir).map_err(|e| format!("Failed to create config dir: {}", e))?;
-
-    let config_file = opencode_config_dir.join("opencode.json");
+    let config_file = opencode_config_path()?;
+    if let Some(opencode_config_dir) = config_file.parent() {
+        fs::create_dir_all(opencode_config_dir).map_err(|e| format!("Failed to create config dir: {}", e))?;
+    }
 
     let mut existing_config: serde_json::Value = if config_file.exists() {
         let content = fs::read_to_string(&config_file).unwrap_or_else(|_| "{}".to_string());
@@ -1129,13 +1179,7 @@ pub fn write_mcode_config(
     api_key: &str,
     selected_models: &[String],
 ) -> Result<String, String> {
-    let minimax_dir = if let Ok(dir) = std::env::var("MINIMAX_DATA_DIR") {
-        std::path::PathBuf::from(dir)
-    } else {
-        let home = dirs::home_dir().ok_or_else(|| "Could not find user home directory".to_string())?;
-        home.join(".minimax")
-    };
-    let config_file = minimax_dir.join("config.yaml");
+    let config_file = mcode_config_path()?;
     write_mcode_config_to_path(&config_file, provider_name, protocol, base_url, api_key, selected_models)
 }
 
@@ -1247,8 +1291,7 @@ pub fn write_agy_config(
     selected_models: &[String],
     default_model: Option<&str>,
 ) -> Result<String, String> {
-    let home = dirs::home_dir().ok_or_else(|| "Could not find user home directory".to_string())?;
-    let config_file = home.join(".gemini").join("antigravity-cli").join("settings.json");
+    let config_file = agy_config_path()?;
     write_agy_config_to_path(&config_file, selected_models, default_model)
 }
 
@@ -1454,26 +1497,7 @@ pub fn write_zcode_config(
     api_key: &str,
     selected_models: &[String],
 ) -> Result<String, String> {
-    if let Ok(custom_path) = std::env::var("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE") {
-        let trimmed = custom_path.trim();
-        if !trimmed.is_empty() {
-            return write_zcode_config_to_path(
-                std::path::Path::new(trimmed),
-                provider_name,
-                protocol,
-                base_url,
-                api_key,
-                selected_models,
-            );
-        }
-    }
-
-    let home = dirs::home_dir().ok_or_else(|| "Could not find user home directory".to_string())?;
-    let base_dir = match std::env::var("ZCODE_DATA_BASE_DIR") {
-        Ok(dir) if !dir.trim().is_empty() => std::path::PathBuf::from(dir.trim()),
-        _ => home.join(".zcode"),
-    };
-    let config_file = base_dir.join("v2").join("provider_config.json");
+    let config_file = zcode_config_path()?;
     write_zcode_config_to_path(&config_file, provider_name, protocol, base_url, api_key, selected_models)
 }
 
@@ -1958,5 +1982,31 @@ mod tests {
             assert!(!ver.is_empty());
             assert!(ver.contains('.'));
         }
+    }
+
+    #[test]
+    fn test_get_agent_config_path_and_discover_config_paths() {
+        let mcode_path = get_agent_config_path("mcode").unwrap();
+        assert_eq!(mcode_path.file_name().unwrap(), "config.yaml");
+
+        let zcode_path = get_agent_config_path("zcode").unwrap();
+        assert_eq!(zcode_path.file_name().unwrap(), "provider_config.json");
+
+        let agy_path = get_agent_config_path("agy").unwrap();
+        assert_eq!(agy_path.file_name().unwrap(), "settings.json");
+
+        let opencode_path = get_agent_config_path("opencode").unwrap();
+        assert_eq!(opencode_path.file_name().unwrap(), "opencode.json");
+
+        assert!(get_agent_config_path("unknown").is_err());
+
+        let overview = discover_agents();
+        for agent in &overview.agents {
+            assert!(agent.config_path.as_ref().is_some_and(|p| !p.is_empty()));
+        }
+        assert!(overview.agents[0].config_path.as_ref().unwrap().ends_with("config.yaml"));
+        assert!(overview.agents[1].config_path.as_ref().unwrap().ends_with("provider_config.json"));
+        assert!(overview.agents[2].config_path.as_ref().unwrap().ends_with("settings.json"));
+        assert!(overview.agents[3].config_path.as_ref().unwrap().ends_with("opencode.json"));
     }
 }
