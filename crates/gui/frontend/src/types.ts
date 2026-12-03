@@ -150,12 +150,18 @@ export interface AgentNotificationPayload {
 	title: string;
 }
 
+export interface AgentConfigFile {
+  label: string;
+  path: string;
+}
+
 export interface SingleAgentDiscovery {
   name: string;
   installed: boolean;
   version?: string;
   executable_path?: string;
   config_path?: string;
+  extra_config_paths?: AgentConfigFile[];
   install_command: string;
   download_url: string;
 }

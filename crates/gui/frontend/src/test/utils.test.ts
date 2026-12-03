@@ -172,6 +172,27 @@ describe("buildAgyResumeArgs", () => {
     expect(buildAgyResumeArgs(undefined, "conv-123")).toEqual(["--conversation", "conv-123"]);
     expect(buildAgyResumeArgs([], "conv-123")).toEqual(["--conversation", "conv-123"]);
   });
+
+  it("retains --settings path when resuming isolated gemini session", () => {
+    const raw = [
+      "--settings",
+      "C:\\Users\\Test User\\.gemini\\antigravity-cli\\settings.gemini.json",
+      "--model",
+      "gemini-4-hydrogen-high",
+      "--dangerously-skip-permissions",
+      "--conversation",
+      "old-id",
+    ];
+    expect(buildAgyResumeArgs(raw, "new-id")).toEqual([
+      "--settings",
+      "C:\\Users\\Test User\\.gemini\\antigravity-cli\\settings.gemini.json",
+      "--model",
+      "gemini-4-hydrogen-high",
+      "--dangerously-skip-permissions",
+      "--conversation",
+      "new-id",
+    ]);
+  });
 });
 
 describe("buildZcodeResumeArgs", () => {

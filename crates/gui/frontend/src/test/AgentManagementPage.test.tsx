@@ -294,7 +294,7 @@ describe("AgentManagementPage", () => {
         ];
       }
       if (cmd === "configure_agy_provider") {
-        return "C:\\Users\\test\\.gemini\\antigravity-cli\\settings.json";
+        return "C:\\Users\\test\\.gemini\\antigravity-cli\\settings.gemini.json";
       }
       if (cmd === "get_cli_tools") {
         return [{ id: "cli-agy-id", name: "agy", path: "C:\\bin\\agy.cmd" }];
@@ -307,7 +307,7 @@ describe("AgentManagementPage", () => {
           id: "tpl-1",
           cli_id: "cli-agy-id",
           name: "agy gemini-2.5-pro",
-          args: ["--model", "gemini-2.5-pro", "--dangerously-skip-permissions"],
+          args: ["--settings", "C:\\Users\\test\\.gemini\\antigravity-cli\\settings.gemini.json", "--model", "gemini-2.5-pro", "--dangerously-skip-permissions"],
           env: {},
           env_var_ids: [],
           created_at: 1000,
@@ -340,12 +340,18 @@ describe("AgentManagementPage", () => {
     fireEvent.click(modelItem);
 
     // 点击保存并创建模板
-    const saveBtn = await findByText(/写入 settings\.json & 自动创建 Loom 运行模板/);
+    const saveBtn = await findByText(/写入 settings\.gemini\.json & 自动创建 Loom 运行模板/);
     fireEvent.click(saveBtn);
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("create_template", expect.objectContaining({
-        args: ["--model", "gemini-2.5-pro", "--dangerously-skip-permissions"],
+        args: [
+          "--settings",
+          "C:\\Users\\test\\.gemini\\antigravity-cli\\settings.gemini.json",
+          "--model",
+          "gemini-2.5-pro",
+          "--dangerously-skip-permissions",
+        ],
       }));
     });
   });
@@ -480,7 +486,7 @@ describe("AgentManagementPage", () => {
       return null;
     });
 
-    const { findByText, findAllByText, findByTestId } = render(
+    const { findByText, findAllByText, findByTestId, container } = render(
       <TestWrapper>
         <AgentManagementPage active={true} theme="gray" />
       </TestWrapper>
@@ -491,6 +497,15 @@ describe("AgentManagementPage", () => {
     fireEvent.click(editBtn);
 
     expect(await findByText("编辑 MiniMax Code 配置文件")).toBeDefined();
+    // 弹窗应限制在配置引导页右侧内容区域内，不覆盖左侧边栏
+    const overlay = container.querySelector(".modal-overlay") as HTMLElement | null;
+    expect(overlay).toBeTruthy();
+    expect(overlay?.style.position).toBe("absolute");
+    const modal = container.querySelector(".modal") as HTMLElement | null;
+    expect(modal).toBeTruthy();
+    expect(modal?.style.width).toBe("100%");
+    expect(modal?.style.maxWidth).toBe("900px");
+    expect(modal?.style.maxHeight).toBe("100%");
     const editor = (await findByTestId("monaco-editor")) as HTMLTextAreaElement;
     expect(editor.value).toBe("defaultModel: minimax/MiniMax-M3\n");
     expect(editor.dataset.language).toBe("yaml");
@@ -581,5 +596,71 @@ describe("AgentManagementPage", () => {
     const selectorGrid = container.querySelector(".guide-agent-selector-grid") as HTMLElement | null;
     expect(selectorGrid).toBeTruthy();
     expect(selectorGrid?.style.gridTemplateColumns).toBe("");
+  });
+
+  it("支持在配置引导页直接打开并编辑 Antigravity CLI 的独立配置 settings.gemini.json", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "get_agent_discovery_status") {
+        return {
+          agents: [
+            {
+              name: "agy",
+              installed: true,
+              version: "1.5.9",
+              executable_path: "C:\\bin\\agy.cmd",
+              config_path: "C:\\Users\\test\\.gemini\\antigravity-cli\\settings.json",
+              extra_config_paths: [
+                {
+                  label: "自定义 API 配置",
+                  path: "C:\\Users\\test\\.gemini\\antigravity-cli\\settings.gemini.json",
+                },
+              ],
+              install_command: "irm https://antigravity.google/cli/install.ps1 | iex",
+              download_url: "https://antigravity.google/product/antigravity-cli",
+            },
+          ],
+          npm_installed: true,
+          npm_path: "C:\\bin\\npm.cmd",
+          node_install_command: "winget install NodeJS",
+          node_download_url: "https://nodejs.org",
+        };
+      }
+      if (cmd === "check_agent_latest_version") return "1.5.9";
+      if (cmd === "get_injected_skill_paths") return [];
+      if (cmd === "get_loom_skill_version") return "0.8.25";
+      if (cmd === "get_loom_cli_status") return { installed: true, version: "0.8.25" };
+      if (cmd === "get_cli_tools") return [];
+      if (cmd === "get_agent_config_path") {
+        const payload = args as { agentName?: string };
+        if (payload?.agentName === "agy-gemini") {
+          return "C:\\Users\\test\\.gemini\\antigravity-cli\\settings.gemini.json";
+        }
+        return "C:\\Users\\test\\.gemini\\antigravity-cli\\settings.json";
+      }
+      if (cmd === "read_text_file") return "{\"modelProvider\":\"gemini\"}";
+      return null;
+    });
+
+    const { findAllByText, findByText, findByTestId } = render(
+      <TestWrapper>
+        <AgentManagementPage active={true} />
+      </TestWrapper>
+    );
+
+    // 左侧卡片应同时显示 settings.gemini.json 路径与编辑按钮
+    expect(await findByText("C:\\Users\\test\\.gemini\\antigravity-cli\\settings.gemini.json")).toBeDefined();
+
+    // 选中右侧 Antigravity CLI，右上角应出现编辑 settings.gemini.json 按钮
+    const agyLabels = await findAllByText("Antigravity CLI");
+    fireEvent.click(agyLabels[0]);
+
+    const editGeminiBtns = await findAllByText("编辑 settings.gemini.json");
+    expect(editGeminiBtns.length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(editGeminiBtns[editGeminiBtns.length - 1]);
+
+    expect(await findByText("编辑 Antigravity CLI (自定义 API) 配置文件")).toBeDefined();
+    const editor = (await findByTestId("monaco-editor")) as HTMLTextAreaElement;
+    expect(editor.value).toBe("{\"modelProvider\":\"gemini\"}");
+    expect(editor.dataset.language).toBe("json");
   });
 });

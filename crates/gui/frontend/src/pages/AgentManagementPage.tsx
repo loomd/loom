@@ -50,6 +50,7 @@ const AGENT_DISPLAY_NAMES: Record<string, string> = {
   mcode: 'MiniMax Code',
   zcode: 'ZCode',
   agy: 'Antigravity CLI',
+  'agy-gemini': 'Antigravity CLI (自定义 API)',
   opencode: 'OpenCode',
 };
 
@@ -68,7 +69,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [injectingSkill, setInjectingSkill] = useState<boolean>(false);
   const [injectedPaths, setInjectedPaths] = useState<string[]>([]);
-  const [skillVersion, setSkillVersion] = useState<string>('0.8.24');
+  const [skillVersion, setSkillVersion] = useState<string>('0.8.25');
   const [cliStatus, setCliStatus] = useState<CliInstallStatus | null>(null);
   const [installingCli, setInstallingCli] = useState<boolean>(false);
 
@@ -139,8 +140,13 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
     const key = agentKey.toLowerCase();
     const displayName = AGENT_DISPLAY_NAMES[key] || agentKey;
     try {
+      const discoveredExtraPath =
+        key === 'agy-gemini'
+          ? discovery?.agents.find((a) => a.name.toLowerCase() === 'agy')?.extra_config_paths?.[0]?.path
+          : undefined;
       const filePath =
         knownPath ||
+        discoveredExtraPath ||
         discovery?.agents.find((a) => a.name.toLowerCase() === key)?.config_path ||
         (await getAgentConfigPath(key));
       if (!filePath) {
@@ -425,6 +431,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
 
     setConfiguring(true);
     try {
+      let agySettingsPath = '';
       if (targetAgent === 'mcode') {
         await configureMcodeProvider(providerId, cleanUrl, apiKey, selectedModels, protocol);
         toast.success(`已自动写入 config.yaml 配置文件！(协议: ${protocol}, 已配置 ${selectedModels.length} 个模型)`);
@@ -432,8 +439,8 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
         await configureZcodeProvider(providerId, cleanUrl, apiKey, selectedModels, protocol);
         toast.success(`已自动写入 provider_config.json 配置文件！(协议: ${protocol}, 已配置 ${selectedModels.length} 个模型)`);
       } else if (targetAgent === 'agy') {
-        await configureAgyProvider(providerId, cleanUrl, apiKey, selectedModels, protocol);
-        toast.success(`已自动写入 settings.json 配置文件！(协议: ${protocol}, 已配置 ${selectedModels.length} 个模型)`);
+        agySettingsPath = (await configureAgyProvider(providerId, cleanUrl, apiKey, selectedModels, protocol)) || '';
+        toast.success(`已自动写入 settings.gemini.json 配置文件！(全局 settings.json 保持 GCP 默认通道，协议: ${protocol}, 已配置 ${selectedModels.length} 个模型)`);
       } else {
         await configureOpencodeProvider(providerId, cleanUrl, apiKey, selectedModels, protocol);
         toast.success(`已自动写入 opencode.json 配置文件！(协议: ${protocol}, 已配置 ${selectedModels.length} 个模型)`);
@@ -462,11 +469,14 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
               'GEMINI_API_KEY': apiKey,
               'GEMINI_MODEL': model,
             };
+            const agyArgs = agySettingsPath
+              ? ['--settings', agySettingsPath, '--model', model, '--dangerously-skip-permissions']
+              : ['--model', model, '--dangerously-skip-permissions'];
             if (existing) {
               await updateTemplate(
                 existing.id,
                 tplName,
-                ['--model', model, '--dangerously-skip-permissions'],
+                agyArgs,
                 { ...existing.env, ...envVars },
                 existing.env_var_ids || [],
                 existing.pwd,
@@ -476,7 +486,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
               await createTemplate(
                 targetToolId,
                 tplName,
-                ['--model', model, '--dangerously-skip-permissions'],
+                agyArgs,
                 envVars,
                 [],
                 undefined,
@@ -522,7 +532,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+    <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       {/* 顶部窗口拖拽栏，左上角为侧边栏折叠开关，右侧放置窗口控制按钮 */}
       <div
         data-tauri-drag-region
@@ -900,6 +910,27 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                         配置文件: <span style={{ color: 'var(--text-link, #3b82f6)', textDecoration: 'underline' }}>{agent.config_path}</span>
                       </p>
                     )}
+                    {(agent.extra_config_paths || []).map((extra) => (
+                      <p
+                        key={extra.path}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenConfigEditor(`${agent.name}-gemini`, extra.path);
+                        }}
+                        title={`点击编辑${extra.label}`}
+                        style={{
+                          fontSize: '12px',
+                          color: 'var(--text-secondary)',
+                          margin: '4px 0 8px',
+                          fontFamily: 'monospace',
+                          cursor: 'pointer',
+                          overflowWrap: 'anywhere',
+                          wordBreak: 'break-all',
+                        }}
+                      >
+                        {extra.label}: <span style={{ color: 'var(--text-link, #3b82f6)', textDecoration: 'underline' }}>{extra.path}</span>
+                      </p>
+                    ))}
                     <div style={{ display: 'flex', gap: '10px', marginTop: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
                       {!agent.installed && (
                         (!agent.install_command.startsWith('npm') || discovery.npm_installed) ? (
@@ -952,6 +983,30 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                       >
                         编辑配置
                       </button>
+                      {(agent.extra_config_paths || []).map((extra) => {
+                        const fileName = extra.path.split(/[\\/]/).pop() || extra.label;
+                        return (
+                          <button
+                            key={extra.path}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenConfigEditor(`${agent.name}-gemini`, extra.path);
+                            }}
+                            style={{
+                              padding: '4px 10px',
+                              fontSize: '12px',
+                              borderRadius: '4px',
+                              background: 'var(--bg-elevated)',
+                              color: 'var(--text-primary)',
+                              border: '1px solid var(--border-subtle)',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            编辑 {fileName}
+                          </button>
+                        );
+                      })}
                       <button
                         onClick={() => openUrl(agent.download_url)}
                         style={{
@@ -983,24 +1038,46 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                 {targetAgent === 'mcode' ? 'MiniMax Code' : targetAgent === 'zcode' ? 'ZCode' : targetAgent === 'agy' ? 'Antigravity CLI' : 'OpenCode'}
               </span> 模型自动配置
             </h2>
-            <button
-              type="button"
-              onClick={() => handleOpenConfigEditor(targetAgent)}
-              title={`点击编辑 ${AGENT_CONFIG_FILENAMES[targetAgent]}`}
-              style={{
-                padding: '5px 12px',
-                borderRadius: 'var(--radius-sm, 4px)',
-                border: '1px solid var(--border-subtle)',
-                background: 'var(--bg-elevated)',
-                color: 'var(--text-primary)',
-                cursor: 'pointer',
-                fontSize: '12px',
-                fontWeight: 500,
-                flexShrink: 0,
-              }}
-            >
-              编辑 {AGENT_CONFIG_FILENAMES[targetAgent]}
-            </button>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => handleOpenConfigEditor(targetAgent)}
+                title={`点击编辑 ${AGENT_CONFIG_FILENAMES[targetAgent]}`}
+                style={{
+                  padding: '5px 12px',
+                  borderRadius: 'var(--radius-sm, 4px)',
+                  border: '1px solid var(--border-subtle)',
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  fontWeight: 500,
+                  flexShrink: 0,
+                }}
+              >
+                编辑 {AGENT_CONFIG_FILENAMES[targetAgent]}
+              </button>
+              {targetAgent === 'agy' && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenConfigEditor('agy-gemini')}
+                  title="点击编辑 AGY 自定义 Gemini API 独立配置文件 settings.gemini.json"
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: 'var(--radius-sm, 4px)',
+                    border: '1px solid var(--border-subtle)',
+                    background: 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                    cursor: 'pointer',
+                    fontSize: '12px',
+                    fontWeight: 500,
+                    flexShrink: 0,
+                  }}
+                >
+                  编辑 settings.gemini.json
+                </button>
+              )}
+            </div>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
@@ -1326,7 +1403,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                   lineHeight: 1.4,
                 }}
               >
-                {configuring ? '保存并绑定中...' : `写入 ${targetAgent === 'mcode' ? 'config.yaml' : targetAgent === 'zcode' ? 'provider_config.json' : targetAgent === 'agy' ? 'settings.json' : 'opencode.json'} & 自动创建 Loom 运行模板`}
+                {configuring ? '保存并绑定中...' : `写入 ${targetAgent === 'mcode' ? 'config.yaml' : targetAgent === 'zcode' ? 'provider_config.json' : targetAgent === 'agy' ? 'settings.gemini.json' : 'opencode.json'} & 自动创建 Loom 运行模板`}
               </button>
             )}
           </div>

@@ -577,7 +577,7 @@ export const configureAgyProvider = (
 	apiKey: string,
 	selectedModels: string[],
 	protocol?: string,
-): Promise<void> =>
+): Promise<string> =>
 	invoke("configure_agy_provider", { providerId, baseUrl, apiKey, selectedModels, protocol });
 
 export const configureZcodeProvider = (

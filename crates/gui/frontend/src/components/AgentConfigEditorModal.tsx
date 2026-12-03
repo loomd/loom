@@ -78,15 +78,23 @@ export default function AgentConfigEditorModal({
       role="dialog"
       aria-modal="true"
       aria-label={`编辑 ${agentName} 配置文件`}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        zIndex: 50,
+        padding: '16px',
+      }}
       onClick={handleRequestClose}
     >
       <div
         className="modal"
         style={{
-          width: '900px',
-          maxWidth: '92vw',
+          width: '100%',
+          maxWidth: '900px',
           height: '80vh',
-          maxHeight: '88vh',
+          maxHeight: '100%',
+          padding: '20px',
+          boxSizing: 'border-box',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',

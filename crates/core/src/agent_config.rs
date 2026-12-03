@@ -3,12 +3,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AgentConfigFile {
+    pub label: String,
+    pub path: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AgentDiscoveryStatus {
     pub name: String,
     pub installed: bool,
     pub version: Option<String>,
     pub executable_path: Option<String>,
     pub config_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_config_paths: Vec<AgentConfigFile>,
     pub install_command: String,
     pub download_url: String,
 }
@@ -504,6 +512,7 @@ pub fn discover_agents() -> DiscoveryOverview {
         version: mcode_version,
         executable_path: mcode_path,
         config_path: mcode_config_path().ok().map(|p| p.to_string_lossy().to_string()),
+        extra_config_paths: Vec::new(),
         install_command: "irm https://filecdn.minimax.chat/public/install.ps1 | iex".to_string(),
         download_url: "https://www.minimaxi.com/".to_string(),
     });
@@ -524,6 +533,7 @@ pub fn discover_agents() -> DiscoveryOverview {
         version: zcode_version,
         executable_path: zcode_path,
         config_path: zcode_config_path().ok().map(|p| p.to_string_lossy().to_string()),
+        extra_config_paths: Vec::new(),
         install_command: "npm install -g zcode-app-cli@latest".to_string(),
         download_url: "https://www.npmjs.com/package/zcode-app-cli".to_string(),
     });
@@ -570,6 +580,13 @@ pub fn discover_agents() -> DiscoveryOverview {
         version: agy_version,
         executable_path: agy_path,
         config_path: agy_config_path().ok().map(|p| p.to_string_lossy().to_string()),
+        extra_config_paths: agy_gemini_config_path()
+            .ok()
+            .map(|p| vec![AgentConfigFile {
+                label: "自定义 API 配置".to_string(),
+                path: p.to_string_lossy().to_string(),
+            }])
+            .unwrap_or_default(),
         install_command: if cfg!(target_os = "windows") {
             "irm https://antigravity.google/cli/install.ps1 | iex".to_string()
         } else {
@@ -596,6 +613,7 @@ pub fn discover_agents() -> DiscoveryOverview {
         version: opencode_version,
         executable_path: opencode_path,
         config_path: opencode_config_path().ok().map(|p| p.to_string_lossy().to_string()),
+        extra_config_paths: Vec::new(),
         install_command: "npm install -g opencode-ai".to_string(),
         download_url: "https://opencode.ai/docs/zh-cn".to_string(),
     });
@@ -802,6 +820,12 @@ pub fn agy_config_path() -> Result<PathBuf, String> {
     Ok(home.join(".gemini").join("antigravity-cli").join("settings.json"))
 }
 
+/// agy 自定义 Gemini API 模式的独立会话配置文件路径（配合 `--settings` 使用，避免污染全局 settings.json）。
+pub fn agy_gemini_config_path() -> Result<PathBuf, String> {
+    let home = dirs::home_dir().ok_or_else(|| "Could not find user home directory".to_string())?;
+    Ok(home.join(".gemini").join("antigravity-cli").join("settings.gemini.json"))
+}
+
 pub fn zcode_config_path() -> Result<PathBuf, String> {
     if let Ok(custom_path) = std::env::var("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE") {
         let trimmed = custom_path.trim();
@@ -822,6 +846,7 @@ pub fn get_agent_config_path(agent_name: &str) -> Result<PathBuf, String> {
         "mcode" | "minimax" | "minimax code" => mcode_config_path(),
         "zcode" => zcode_config_path(),
         "agy" | "antigravity" | "antigravity cli" => agy_config_path(),
+        "agy-gemini" | "agy_gemini" | "agy:gemini" | "settings.gemini.json" => agy_gemini_config_path(),
         "opencode" => opencode_config_path(),
         other => Err(format!("Unsupported agent: {}", other)),
     }
@@ -1223,8 +1248,8 @@ pub fn normalize_agy_base_url(base_url: &str) -> String {
     trimmed.to_string()
 }
 
-/// 写入 agy 的 settings.json 配置文件。
-/// 严格保留现有配置字段（如 trustedWorkspaces 等），原子写入。
+/// 写入 agy 的自定义 Gemini API 会话配置文件（如 settings.gemini.json）。
+/// 严格保留该文件现有字段并增量合入 customModelsConfig，原子写入。
 pub fn write_agy_config_to_path(
     config_file: &std::path::Path,
     selected_models: &[String],
@@ -1287,12 +1312,44 @@ pub fn write_agy_config_to_path(
     Ok(config_file.to_string_lossy().to_string())
 }
 
+/// 写入 agy 独立的自定义 Gemini API 会话配置（settings.gemini.json），
+/// 同时清理全局 settings.json 中可能遗留的 `modelProvider` 字段，确保 GCP 默认通道不受影响。
+pub fn write_agy_config_to_paths(
+    global_settings_file: &std::path::Path,
+    gemini_settings_file: &std::path::Path,
+    selected_models: &[String],
+    default_model: Option<&str>,
+) -> Result<String, String> {
+    let written_path = write_agy_config_to_path(gemini_settings_file, selected_models, default_model)?;
+
+    if global_settings_file.exists() {
+        if let Ok(content) = fs::read_to_string(global_settings_file) {
+            if let Ok(mut global_json) = serde_json::from_str::<serde_json::Value>(&content) {
+                if let Some(obj) = global_json.as_object_mut() {
+                    if obj.remove("modelProvider").is_some() {
+                        let formatted_global = serde_json::to_string_pretty(&global_json)
+                            .map_err(|e| format!("Failed to serialize global settings.json: {}", e))?;
+                        let tmp_global = global_settings_file.with_extension("json.tmp");
+                        fs::write(&tmp_global, &formatted_global)
+                            .map_err(|e| format!("Failed to write tmp global settings.json: {}", e))?;
+                        fs::rename(&tmp_global, global_settings_file)
+                            .map_err(|e| format!("Failed to rename global settings.json: {}", e))?;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(written_path)
+}
+
 pub fn write_agy_config(
     selected_models: &[String],
     default_model: Option<&str>,
 ) -> Result<String, String> {
-    let config_file = agy_config_path()?;
-    write_agy_config_to_path(&config_file, selected_models, default_model)
+    let global_file = agy_config_path()?;
+    let gemini_file = agy_gemini_config_path()?;
+    write_agy_config_to_paths(&global_file, &gemini_file, selected_models, default_model)
 }
 
 /// zcode 的接入协议映射。
@@ -1971,6 +2028,48 @@ mod tests {
     }
 
     #[test]
+    fn test_write_agy_config_to_paths_isolates_gemini_and_cleans_global_provider() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let global_path = tmp_dir.path().join("settings.json");
+        let gemini_path = tmp_dir.path().join("settings.gemini.json");
+
+        // 模拟全局 settings.json 遗留了 modelProvider: "gemini"，同时还有 GCP 的 projectId 与 model
+        let global_initial = r#"{
+  "modelProvider": "gemini",
+  "model": "Gemini 4 Hydrogen (Medium)",
+  "projectId": "gen-lang-client-123",
+  "trustedWorkspaces": ["D:\\Develop\\loom"]
+}"#;
+        fs::write(&global_path, global_initial).unwrap();
+
+        let new_models = vec!["gemini-4-hydrogen-high".to_string()];
+        let returned_path = write_agy_config_to_paths(
+            &global_path,
+            &gemini_path,
+            &new_models,
+            Some("gemini-4-hydrogen-high"),
+        )
+        .unwrap();
+        assert_eq!(returned_path, gemini_path.to_string_lossy().to_string());
+
+        // 1. settings.gemini.json 应包含 modelProvider: "gemini"、选中模型与 customModelsConfig
+        let gemini_parsed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&gemini_path).unwrap()).unwrap();
+        assert_eq!(gemini_parsed["modelProvider"], "gemini");
+        assert_eq!(gemini_parsed["model"], "gemini-4-hydrogen-high");
+        assert_eq!(
+            gemini_parsed["customModelsConfig"]["customModels"]["gemini-4-hydrogen-high"]["modelName"],
+            "gemini-4-hydrogen-high"
+        );
+
+        // 2. 全局 settings.json 应移除 modelProvider，且保留 projectId / model / trustedWorkspaces
+        let global_parsed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&global_path).unwrap()).unwrap();
+        assert!(global_parsed.get("modelProvider").is_none());
+        assert_eq!(global_parsed["model"], "Gemini 4 Hydrogen (Medium)");
+        assert_eq!(global_parsed["projectId"], "gen-lang-client-123");
+        assert_eq!(global_parsed["trustedWorkspaces"][0], "D:\\Develop\\loom");
+    }
+
+    #[test]
     fn test_fetch_agent_latest_version_unsupported() {
         let res = fetch_agent_latest_version("unknown_agent");
         assert!(res.is_err());
@@ -1995,6 +2094,9 @@ mod tests {
         let agy_path = get_agent_config_path("agy").unwrap();
         assert_eq!(agy_path.file_name().unwrap(), "settings.json");
 
+        let agy_gemini_path = get_agent_config_path("agy-gemini").unwrap();
+        assert_eq!(agy_gemini_path.file_name().unwrap(), "settings.gemini.json");
+
         let opencode_path = get_agent_config_path("opencode").unwrap();
         assert_eq!(opencode_path.file_name().unwrap(), "opencode.json");
 
@@ -2007,6 +2109,8 @@ mod tests {
         assert!(overview.agents[0].config_path.as_ref().unwrap().ends_with("config.yaml"));
         assert!(overview.agents[1].config_path.as_ref().unwrap().ends_with("provider_config.json"));
         assert!(overview.agents[2].config_path.as_ref().unwrap().ends_with("settings.json"));
+        assert_eq!(overview.agents[2].extra_config_paths.len(), 1);
+        assert!(overview.agents[2].extra_config_paths[0].path.ends_with("settings.gemini.json"));
         assert!(overview.agents[3].config_path.as_ref().unwrap().ends_with("opencode.json"));
     }
 }
