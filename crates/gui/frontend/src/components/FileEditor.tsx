@@ -224,13 +224,15 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, 
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
+        gap: '8px',
         padding: '6px 12px',
         backgroundColor: 'var(--bg-elevated, rgba(255,255,255,0.01))',
         borderBottom: '1px solid var(--border-subtle)',
         fontSize: '0.75rem',
-        color: 'var(--text-secondary)'
+        color: 'var(--text-secondary)',
+        minWidth: 0,
       }}>
-        <span style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '70%' }} title={filePath}>
+        <span style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }} title={filePath}>
           {filePath}
         </span>
         <button
@@ -245,6 +247,7 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, 
             cursor: !isNewFile && content === initialContent ? 'not-allowed' : 'pointer',
             fontSize: '0.72rem',
             fontWeight: 500,
+            flexShrink: 0,
             transition: 'background 0.2s'
           }}
         >
