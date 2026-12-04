@@ -2237,7 +2237,21 @@ fn get_window_state_path() -> std::path::PathBuf {
     path.join("window_state.json")
 }
 
+fn is_invalid_or_minimized_geometry(
+    is_minimized: bool,
+    pos_x: i32,
+    pos_y: i32,
+    width: u32,
+    height: u32,
+) -> bool {
+    is_minimized || width == 0 || height == 0 || pos_x <= -30000 || pos_y <= -30000
+}
+
 fn save_window_state(window: &tauri::Window) {
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
+
     let maximized = window.is_maximized().unwrap_or(false);
     let fullscreen = window.is_fullscreen().unwrap_or(false);
 
@@ -2256,6 +2270,9 @@ fn save_window_state(window: &tauri::Window) {
             }
         }
     } else if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
+        if is_invalid_or_minimized_geometry(false, pos.x, pos.y, size.width, size.height) {
+            return;
+        }
         #[derive(serde::Serialize)]
         struct WinState {
             x: i32,
@@ -2841,6 +2858,17 @@ fn main() {
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Resized(size) => {
                 if window.label() == "main" {
+                    if window.is_minimized().unwrap_or(false)
+                        || size.width == 0
+                        || size.height == 0
+                    {
+                        return;
+                    }
+                    if let Ok(pos) = window.outer_position() {
+                        if pos.x <= -30000 || pos.y <= -30000 {
+                            return;
+                        }
+                    }
                     if !window.is_maximized().unwrap_or(false)
                         && !window.is_fullscreen().unwrap_or(false)
                         && (size.width < MIN_WINDOW_WIDTH || size.height < MIN_WINDOW_HEIGHT)
@@ -2852,17 +2880,27 @@ fn main() {
                     save_window_state(window);
                 }
             }
-            tauri::WindowEvent::Moved(_) => {
+            tauri::WindowEvent::Moved(pos) => {
                 if window.label() == "main" {
+                    if window.is_minimized().unwrap_or(false)
+                        || pos.x <= -30000
+                        || pos.y <= -30000
+                    {
+                        return;
+                    }
                     save_window_state(window);
                 }
             }
             tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
-                if let (Ok(pos), Ok(sz)) = (window.outer_position(), window.outer_size()) {
-                    println!("[WindowEvent] CloseRequested: hiding to tray, pos=({},{}), size=({}x{})",
-                        pos.x, pos.y, sz.width, sz.height);
+                if !window.is_minimized().unwrap_or(false) {
+                    if let (Ok(pos), Ok(sz)) = (window.outer_position(), window.outer_size()) {
+                        println!("[WindowEvent] CloseRequested: hiding to tray, pos=({},{}), size=({}x{})",
+                            pos.x, pos.y, sz.width, sz.height);
+                    }
+                    save_window_state(window);
+                } else {
+                    println!("[WindowEvent] CloseRequested while minimized: hiding to tray without overwriting window state");
                 }
-                save_window_state(window);
                 api.prevent_close();
                 let _ = window.hide();
             }
@@ -3149,5 +3187,17 @@ mod tests {
         assert_eq!(en_labels.maximize, "Maximize");
         assert_eq!(en_labels.minimize, "Minimize");
         assert_eq!(en_labels.quit, "Quit");
+    }
+
+    #[test]
+    fn test_is_invalid_or_minimized_geometry() {
+        assert!(is_invalid_or_minimized_geometry(true, 100, 100, 1200, 800));
+        assert!(is_invalid_or_minimized_geometry(false, 100, 100, 0, 800));
+        assert!(is_invalid_or_minimized_geometry(false, 100, 100, 1200, 0));
+        assert!(is_invalid_or_minimized_geometry(false, -32000, -32000, 160, 28));
+        assert!(is_invalid_or_minimized_geometry(false, -32000, 100, 800, 560));
+        assert!(is_invalid_or_minimized_geometry(false, 100, -32000, 800, 560));
+        assert!(!is_invalid_or_minimized_geometry(false, 583, 162, 1857, 1069));
+        assert!(!is_invalid_or_minimized_geometry(false, -1920, 0, 1920, 1080));
     }
 }
