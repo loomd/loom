@@ -17,6 +17,7 @@ import type {
 	FetchedModel,
 	PersistedTerminal,
 	AgentHistoryEntry,
+	AgentHistoryPage,
 } from "./types";
 
 // ─── CLI Tools ────────────────────────────────────────────
@@ -613,8 +614,12 @@ export const getRestoreTerminals = (): Promise<boolean> =>
 export const setRestoreTerminals = (enabled: boolean): Promise<void> =>
 	invoke("set_restore_terminals", { enabled });
 
-export const getProjectAgentHistory = (projectId: string): Promise<AgentHistoryEntry[]> =>
-	invoke("get_project_agent_history", { projectId });
+export const getProjectAgentHistory = (
+	projectId: string,
+	offset = 0,
+	limit = 20
+): Promise<AgentHistoryPage> =>
+	invoke("get_project_agent_history", { projectId, offset, limit });
 
 export const saveProjectAgentHistory = (projectId: string, entry: AgentHistoryEntry): Promise<void> =>
 	invoke("save_project_agent_history", { projectId, entry });

@@ -110,10 +110,54 @@ const [restoreReady, setRestoreReady] = useState(false);
 const gridCount = layoutMode ? gridCellCount(layoutMode) : 0;
 
 // ─── Agent 历史会话 ────────────────────────────────────────
+const HISTORY_PAGE_SIZE = 20;
 const [agentHistory, setAgentHistory] = useState<AgentHistoryEntry[]>([]);
-useEffect(() => {
-  getProjectAgentHistory(project.id).then(setAgentHistory).catch(() => {});
+const [historyTotal, setHistoryTotal] = useState(0);
+const [historyHasMore, setHistoryHasMore] = useState(false);
+const [loadingMoreHistory, setLoadingMoreHistory] = useState(false);
+const loadedHistoryLimitRef = useRef<number>(HISTORY_PAGE_SIZE);
+const lastSavedHistoryRef = useRef<Map<string, { title: string; sessionTitle?: string; savedAt: number }>>(new Map());
+
+const refreshAgentHistory = useCallback(() => {
+  const limit = Math.max(HISTORY_PAGE_SIZE, loadedHistoryLimitRef.current);
+  return getProjectAgentHistory(project.id, 0, limit)
+    .then((page) => {
+      setAgentHistory(page.items);
+      setHistoryTotal(page.total);
+      setHistoryHasMore(page.has_more);
+    })
+    .catch(() => {});
 }, [project.id]);
+
+useEffect(() => {
+  loadedHistoryLimitRef.current = HISTORY_PAGE_SIZE;
+  lastSavedHistoryRef.current.clear();
+  refreshAgentHistory();
+}, [project.id, refreshAgentHistory]);
+
+const handleLoadMoreHistory = useCallback(() => {
+  if (loadingMoreHistory || !historyHasMore) return;
+  setLoadingMoreHistory(true);
+  getProjectAgentHistory(project.id, agentHistory.length, HISTORY_PAGE_SIZE)
+    .then((page) => {
+      setAgentHistory((prev) => {
+        const seen = new Set(prev.map((item) => item.session_id));
+        const merged = [...prev];
+        for (const item of page.items) {
+          if (!seen.has(item.session_id)) {
+            seen.add(item.session_id);
+            merged.push(item);
+          }
+        }
+        loadedHistoryLimitRef.current = Math.max(HISTORY_PAGE_SIZE, merged.length);
+        return merged;
+      });
+      setHistoryTotal(page.total);
+      setHistoryHasMore(page.has_more);
+    })
+    .catch(() => {})
+    .finally(() => setLoadingMoreHistory(false));
+}, [project.id, agentHistory.length, historyHasMore, loadingMoreHistory]);
 
 // 历史会话右键菜单
 const [historyCtxMenu, setHistoryCtxMenu] = useState<{ x: number; y: number; sessionId: string } | null>(null);
@@ -459,23 +503,41 @@ const closeActiveByShortcut = useCallback(() => {
               next[term.id] = info;
               return next;
             });
-            // 有 session_id 时写入历史记录
+            // 有 session_id 时按需写入历史记录（相同会话未变更标题时 60 秒节流，避免每 2 秒全量写盘）
             if (info.session_id) {
-              const agentType = getTerminalAgentType(term) || 'mcode';
-              const entry: AgentHistoryEntry = {
-                session_id: info.session_id,
-                title: term.title || info.session_id,
-                session_title: info.session_title,
-                agent_type: agentType,
-                cwd: term.cwd,
-                command: term.command,
-                args: term.args,
-                env: term.env,
-                last_seen: Math.floor(Date.now() / 1000),
-              };
-              saveProjectAgentHistory(project.id, entry)
-                .then(() => getProjectAgentHistory(project.id).then(setAgentHistory))
-                .catch(() => {});
+              const nowSec = Math.floor(Date.now() / 1000);
+              const title = term.title || info.session_id;
+              const lastSaved = lastSavedHistoryRef.current.get(info.session_id);
+              const shouldSave =
+                !lastSaved ||
+                lastSaved.title !== title ||
+                (info.session_title && lastSaved.sessionTitle !== info.session_title) ||
+                nowSec - lastSaved.savedAt >= 60;
+
+              if (shouldSave) {
+                lastSavedHistoryRef.current.set(info.session_id, {
+                  title,
+                  sessionTitle: info.session_title ?? lastSaved?.sessionTitle,
+                  savedAt: nowSec,
+                });
+                const resolvedAgentType = getTerminalAgentType(term) || 'mcode';
+                const entry: AgentHistoryEntry = {
+                  session_id: info.session_id,
+                  title,
+                  session_title: info.session_title,
+                  agent_type: resolvedAgentType,
+                  cwd: term.cwd,
+                  command: term.command,
+                  args: term.args,
+                  env: term.env,
+                  last_seen: nowSec,
+                };
+                saveProjectAgentHistory(project.id, entry)
+                  .then(() => refreshAgentHistory())
+                  .catch(() => {
+                    lastSavedHistoryRef.current.delete(info.session_id!);
+                  });
+              }
             }
           }
         } catch { /* DB not available */ }
@@ -483,7 +545,7 @@ const closeActiveByShortcut = useCallback(() => {
     }, 2000);
 
     return () => clearInterval(interval);
-  }, [project.id, project.name, project.root_path, opencodeTermIds, getTerminalAgentType]);
+  }, [project.id, project.name, project.root_path, opencodeTermIds, getTerminalAgentType, refreshAgentHistory]);
 
   // 2. 基于当前存活终端全量快照投影，同步项目综合状态
   useEffect(() => {
@@ -1028,6 +1090,29 @@ const closeActiveByShortcut = useCallback(() => {
                         </button>
                       );
                     })}
+                    {historyHasMore && (
+                      <button
+                        onClick={handleLoadMoreHistory}
+                        disabled={loadingMoreHistory}
+                        style={{
+                          padding: '7px 12px',
+                          borderRadius: 'var(--radius-sm, 6px)',
+                          border: '1px solid var(--border-subtle, #27272a)',
+                          backgroundColor: 'transparent',
+                          color: 'var(--text-secondary)',
+                          cursor: loadingMoreHistory ? 'default' : 'pointer',
+                          fontSize: '0.78rem',
+                          textAlign: 'center',
+                          width: '100%',
+                          flexShrink: 0,
+                          opacity: loadingMoreHistory ? 0.6 : 1,
+                        }}
+                      >
+                        {loadingMoreHistory
+                          ? '正在加载...'
+                          : `显示更早对话（还有 ${Math.max(0, historyTotal - agentHistory.length)} 条）`}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -1054,7 +1139,10 @@ const closeActiveByShortcut = useCallback(() => {
                       const { sessionId } = historyCtxMenu;
                       setHistoryCtxMenu(null);
                       deleteProjectAgentHistory(project.id, sessionId)
-                        .then(() => getProjectAgentHistory(project.id).then(setAgentHistory))
+                        .then(() => {
+                          lastSavedHistoryRef.current.delete(sessionId);
+                          return refreshAgentHistory();
+                        })
                         .catch(() => {});
                     }}
                     style={{

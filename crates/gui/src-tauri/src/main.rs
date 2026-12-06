@@ -10,7 +10,7 @@ use loom_core::agent_config::{discover_agents, fetch_agent_latest_version, fetch
 use loom_core::cli_install::{self as cli_install, CliInstallStatus};
 use loom_core::git::{check_git_status, pull_git_project as core_pull_git_project, GitProjectStatus, GitPullResult};
 use loom_core::skills::{get_existing_skill_paths, inject_loom_skills, LOOM_SKILL_VERSION};
-use loom_core::storage::{self as cstore, AgentDoc, AgentHistoryEntry, AgentInstance, Category, CliTool, GlobalDocTemplate, GlobalEnvVar, GlobalSkillTemplate, PersistedTerminal, Project, ProjectSkill, ScanResult, Template};
+use loom_core::storage::{self as cstore, AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, Category, CliTool, GlobalDocTemplate, GlobalEnvVar, GlobalSkillTemplate, PersistedTerminal, Project, ProjectSkill, ScanResult, Template};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
@@ -1264,14 +1264,20 @@ fn clear_project_terminals(project_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_project_agent_history(project_id: String) -> Result<Vec<AgentHistoryEntry>, String> {
-    let mut list = cstore::get_project_agent_history(&project_id);
-    for entry in &mut list {
+fn get_project_agent_history(
+    project_id: String,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<AgentHistoryPage, String> {
+    let offset = offset.unwrap_or(0);
+    let limit = limit.unwrap_or(20).clamp(1, cstore::MAX_PROJECT_AGENT_HISTORY);
+    let mut page = cstore::get_project_agent_history_page(&project_id, offset, limit);
+    for entry in &mut page.items {
         if entry.session_title.is_none() {
             entry.session_title = agent_monitor::get_session_title(&entry.agent_type, &entry.session_id);
         }
     }
-    Ok(list)
+    Ok(page)
 }
 
 #[tauri::command]

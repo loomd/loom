@@ -630,13 +630,16 @@ fn test_agent_notification_setting() {
 #[test]
 fn test_save_project_agent_history_limit() {
     run_test_with_temp_config(|_config_path| {
-        use super::manager::{delete_project_agent_history, get_project_agent_history, save_project_agent_history};
+        use super::manager::{
+            delete_project_agent_history, get_project_agent_history, get_project_agent_history_page,
+            save_project_agent_history, MAX_PROJECT_AGENT_HISTORY,
+        };
         use crate::storage::AgentHistoryEntry;
 
         let proj_id = "proj_test_history";
 
-        // Insert 12 entries with increasing timestamps
-        for i in 1..=12 {
+        // Insert 105 entries with increasing timestamps
+        for i in 1..=105 {
             let entry = AgentHistoryEntry {
                 session_id: format!("ses_{}", i),
                 title: format!("Title {}", i),
@@ -652,17 +655,37 @@ fn test_save_project_agent_history_limit() {
         }
 
         let history = get_project_agent_history(proj_id);
-        // Should truncate to maximum 10 items
-        assert_eq!(history.len(), 10);
+        // Should truncate to maximum 100 items
+        assert_eq!(history.len(), MAX_PROJECT_AGENT_HISTORY);
         // Should be sorted descending by last_seen
-        assert_eq!(history[0].session_id, "ses_12");
-        assert_eq!(history[9].session_id, "ses_3");
+        assert_eq!(history[0].session_id, "ses_105");
+        assert_eq!(history[99].session_id, "ses_6");
+
+        // Pagination check
+        let page1 = get_project_agent_history_page(proj_id, 0, 20);
+        assert_eq!(page1.total, 100);
+        assert!(page1.has_more);
+        assert_eq!(page1.items.len(), 20);
+        assert_eq!(page1.items[0].session_id, "ses_105");
+        assert_eq!(page1.items[19].session_id, "ses_86");
+
+        let page_last = get_project_agent_history_page(proj_id, 95, 20);
+        assert_eq!(page_last.total, 100);
+        assert!(!page_last.has_more);
+        assert_eq!(page_last.items.len(), 5);
+        assert_eq!(page_last.items[0].session_id, "ses_10");
+        assert_eq!(page_last.items[4].session_id, "ses_6");
+
+        let page_oob = get_project_agent_history_page(proj_id, 200, 20);
+        assert_eq!(page_oob.total, 100);
+        assert!(!page_oob.has_more);
+        assert!(page_oob.items.is_empty());
 
         // Delete one entry
-        delete_project_agent_history(proj_id, "ses_12").unwrap();
+        delete_project_agent_history(proj_id, "ses_105").unwrap();
         let history_after = get_project_agent_history(proj_id);
-        assert_eq!(history_after.len(), 9);
-        assert_eq!(history_after[0].session_id, "ses_11");
+        assert_eq!(history_after.len(), 99);
+        assert_eq!(history_after[0].session_id, "ses_104");
     });
 }
 

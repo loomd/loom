@@ -212,6 +212,12 @@ export interface AgentHistoryEntry {
   last_seen: number; // Unix 秒
 }
 
+export interface AgentHistoryPage {
+  items: AgentHistoryEntry[];
+  total: number;
+  has_more: boolean;
+}
+
 export interface GitProjectStatus {
   is_git: boolean;
   branch: string | null;

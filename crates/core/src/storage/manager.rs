@@ -1,6 +1,6 @@
 use crate::storage::error::{Result, StorageError};
 use crate::storage::models::{
-    AgentDoc, AgentHistoryEntry, AgentInstance, AppConfig, Category, CliTool, CurrentState, GlobalDocTemplate, GlobalEnvVar,
+    AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, AppConfig, Category, CliTool, CurrentState, GlobalDocTemplate, GlobalEnvVar,
     GlobalSkillTemplate, LoomStorage, PersistedTerminal, Project, ProjectSkill, Template,
 };
 use std::collections::HashMap;
@@ -132,12 +132,37 @@ pub fn get_project_layout(project_id: &str) -> Option<String> {
     state.project_layouts.get(project_id).cloned()
 }
 
+pub const MAX_PROJECT_AGENT_HISTORY: usize = 100;
+
 pub fn get_project_agent_history(project_id: &str) -> Vec<AgentHistoryEntry> {
     let state = get_current_state();
     state.project_agent_history.get(project_id).cloned().unwrap_or_default()
 }
 
-/// 追加一条 agent 历史记录，相同 session_id 时更新 last_seen，超过 10 条时淘汰最旧的
+pub fn get_project_agent_history_page(project_id: &str, offset: usize, limit: usize) -> AgentHistoryPage {
+    let state = get_current_state();
+    let list = state
+        .project_agent_history
+        .get(project_id)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let total = list.len();
+    let start = offset.min(total);
+    let end = if limit == 0 {
+        start
+    } else {
+        start.saturating_add(limit).min(total)
+    };
+    let items = list[start..end].to_vec();
+    let has_more = end < total;
+    AgentHistoryPage {
+        items,
+        total,
+        has_more,
+    }
+}
+
+/// 追加一条 agent 历史记录，相同 session_id 时更新 last_seen，超过 100 条时淘汰最旧的
 pub fn save_project_agent_history(project_id: &str, entry: AgentHistoryEntry) -> Result<()> {
     let mut state = get_current_state();
     let list = state.project_agent_history.entry(project_id.to_string()).or_default();
@@ -151,9 +176,9 @@ pub fn save_project_agent_history(project_id: &str, entry: AgentHistoryEntry) ->
     } else {
         list.push(entry);
     }
-    // 按 last_seen 降序排序，只保留最新 6 条
+    // 按 last_seen 降序排序，只保留最新 100 条
     list.sort_by_key(|a| std::cmp::Reverse(a.last_seen));
-    list.truncate(10);
+    list.truncate(MAX_PROJECT_AGENT_HISTORY);
     save_current_state(&state)
 }
 

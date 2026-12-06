@@ -388,6 +388,14 @@ pub struct AgentHistoryEntry {
     pub last_seen: u64,
 }
 
+/// Agent 历史会话分页结果
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentHistoryPage {
+    pub items: Vec<AgentHistoryEntry>,
+    pub total: usize,
+    pub has_more: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CurrentState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -396,7 +404,7 @@ pub struct CurrentState {
     pub project_terminals: HashMap<String, Vec<PersistedTerminal>>,
     #[serde(default)]
     pub project_layouts: HashMap<String, String>,
-    /// 每个项目最近 6 条 agent 历史会话
+    /// 每个项目最近 100 条 agent 历史会话
     #[serde(default)]
     pub project_agent_history: HashMap<String, Vec<AgentHistoryEntry>>,
 }
