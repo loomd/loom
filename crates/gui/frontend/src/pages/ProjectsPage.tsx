@@ -402,7 +402,7 @@ export default function ProjectsPage() {
               </div>
 
               {/* Environment Isolation Toggle */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid var(--border-subtle)', paddingTop: '12px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
                 <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                   🌐 {t('proj.launcher.envMode')}
                 </label>
@@ -537,7 +537,7 @@ export default function ProjectsPage() {
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border-subtle)', paddingTop: '10px' }} onClick={e => e.stopPropagation()}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '4px' }} onClick={e => e.stopPropagation()}>
                         <button
                           className="btn-secondary"
                           onClick={async () => {
@@ -639,7 +639,7 @@ export default function ProjectsPage() {
       {selectedAgentLogs && (
         <div className="modal-backdrop" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1001 }}>
           <div className="modal-content" style={{ backgroundColor: '#0d1117', padding: '20px', borderRadius: 'var(--radius-md)', border: '1px solid #30363d', width: '90%', maxWidth: '800px', height: '80%', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #30363d', paddingBottom: '10px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '2px' }}>
               <h3 style={{ margin: 0, fontSize: '1rem', color: '#c9d1d9', fontFamily: 'monospace' }}>
                 Console: {selectedAgentLogs.command}
               </h3>

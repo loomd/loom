@@ -58,6 +58,8 @@ interface Props {
 	onHermesEnabledChange?: (enabled: boolean) => void;
 	agentsGuideEnabled?: boolean;
 	onAgentsGuideEnabledChange?: (enabled: boolean) => void;
+	isSidebarCollapsed?: boolean;
+	onToggleSidebar?: () => void;
 }
 
 type Tab = "general" | "tools" | "env" | "libs";
@@ -108,6 +110,8 @@ export default function SettingsPage({
 	onHermesEnabledChange,
 	agentsGuideEnabled,
 	onAgentsGuideEnabledChange,
+	isSidebarCollapsed,
+	onToggleSidebar,
 }: Props) {
 	const { t } = useI18n();
 	const [activeSubTab, setActiveSubTab] = useState<Tab>("general");
@@ -121,65 +125,99 @@ export default function SettingsPage({
 		window.addEventListener("tour-navigate", handler);
 		return () => window.removeEventListener("tour-navigate", handler);
 	}, []);
-	const tabStyle = (active: boolean) => ({
-		flex: 1,
-		display: "flex",
-		alignItems: "center",
-		justifyContent: "center",
-		padding: "9px 16px",
-		fontSize: "0.9rem",
-		fontWeight: 500,
-		borderBottom: active ? "2px solid var(--accent-purple)" : "2px solid transparent",
-		cursor: "grab",
-		WebkitAppRegion: "drag" as const,
-	}) as React.CSSProperties;
-	const tabLabelStyle = (active: boolean) => ({
-		cursor: "pointer",
-		color: active ? "var(--text-primary)" : "var(--text-secondary)",
-		userSelect: "none",
-		WebkitAppRegion: "no-drag" as const,
-	}) as React.CSSProperties;
-
 	return (
 		<div
 			style={{
 				display: "flex",
 				flexDirection: "column",
 				height: "100%",
-				gap: "16px",
+				gap: "12px",
 				overflow: "hidden",
 			}}
 		>
-			<div
-				data-tauri-drag-region
-				style={{
-					display: "flex",
-					alignItems: "stretch",
-					borderBottom: "1px solid var(--border-subtle)",
-				}}
-			>
-				<div style={tabStyle(activeSubTab === "general")}>
-					<span onClick={() => setActiveSubTab("general")} style={tabLabelStyle(activeSubTab === "general")}>
-						{t("settings.tab.appearance")}
-					</span>
+			<div className="settings-topbar" data-tauri-drag-region>
+				<div className="settings-topbar-drag" data-tauri-drag-region>
+					{onToggleSidebar && (
+						<button
+							onClick={onToggleSidebar}
+							className="sidebar-toggle-mini-btn"
+							title={isSidebarCollapsed ? t("proj.sidebar.expand") : t("proj.sidebar.collapse")}
+							style={{ marginLeft: "0px", marginRight: "0px" }}
+						>
+							{isSidebarCollapsed ? "▶" : "◀"}
+						</button>
+					)}
 				</div>
-				<div style={tabStyle(activeSubTab === "tools")}>
-					<span onClick={() => setActiveSubTab("tools")} style={tabLabelStyle(activeSubTab === "tools")}>
-						{t("settings.tab.tools")}
-					</span>
+				<div className="settings-topbar-nav" data-tauri-drag-region>
+					<div className="settings-nav-pill" role="tablist">
+						<button
+							type="button"
+							role="tab"
+							aria-selected={activeSubTab === "general"}
+							className={`settings-nav-tab ${activeSubTab === "general" ? "active" : ""}`}
+							onClick={() => setActiveSubTab("general")}
+						>
+							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+								<line x1="4" y1="21" x2="4" y2="14" />
+								<line x1="4" y1="10" x2="4" y2="3" />
+								<line x1="12" y1="21" x2="12" y2="12" />
+								<line x1="12" y1="8" x2="12" y2="3" />
+								<line x1="20" y1="21" x2="20" y2="16" />
+								<line x1="20" y1="12" x2="20" y2="3" />
+								<line x1="1" y1="14" x2="7" y2="14" />
+								<line x1="9" y1="8" x2="15" y2="8" />
+								<line x1="17" y1="16" x2="23" y2="16" />
+							</svg>
+							<span>{t("settings.tab.appearance")}</span>
+						</button>
+						<button
+							type="button"
+							role="tab"
+							aria-selected={activeSubTab === "tools"}
+							className={`settings-nav-tab ${activeSubTab === "tools" ? "active" : ""}`}
+							onClick={() => setActiveSubTab("tools")}
+						>
+							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+								<polyline points="4 17 10 11 4 5" />
+								<line x1="12" y1="19" x2="20" y2="19" />
+							</svg>
+							<span>{t("settings.tab.tools")}</span>
+						</button>
+						<button
+							type="button"
+							role="tab"
+							aria-selected={activeSubTab === "env"}
+							data-tour-target="env-vars-section"
+							className={`settings-nav-tab ${activeSubTab === "env" ? "active" : ""}`}
+							onClick={() => setActiveSubTab("env")}
+						>
+							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+								<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1" />
+								<path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1" />
+							</svg>
+							<span>{t("settings.tab.env")}</span>
+						</button>
+						<button
+							type="button"
+							role="tab"
+							aria-selected={activeSubTab === "libs"}
+							className={`settings-nav-tab ${activeSubTab === "libs" ? "active" : ""}`}
+							onClick={() => setActiveSubTab("libs")}
+						>
+							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+								<polygon points="12 2 2 7 12 12 22 7 12 2" />
+								<polyline points="2 17 12 22 22 17" />
+								<polyline points="2 12 12 17 22 12" />
+							</svg>
+							<span>{t("settings.tab.libs")}</span>
+						</button>
+					</div>
 				</div>
-<div data-tour-target="env-vars-section" style={tabStyle(activeSubTab === "env")}>
-				<span onClick={() => setActiveSubTab("env")} style={tabLabelStyle(activeSubTab === "env")}>
-					{t("settings.tab.env")}
-				</span>
-			</div>
-				<div style={tabStyle(activeSubTab === "libs")}>
-					<span onClick={() => setActiveSubTab("libs")} style={tabLabelStyle(activeSubTab === "libs")}>
-						{t("settings.tab.libs")}
-					</span>
-				</div>
-				<div style={{ display: "flex", gap: "2px", alignItems: "stretch", alignSelf: "stretch" }}>
-					<WindowControlButtons />
+				<div className="settings-topbar-optical-spacer" data-tauri-drag-region />
+				<div className="settings-topbar-right" data-tauri-drag-region>
+					<div className="remote-topbar-right">
+						<WindowControlButtons />
+					</div>
 				</div>
 			</div>
 

@@ -957,26 +957,81 @@ pub fn registry_path_entries() -> Vec<String> {
     entries
 }
 
-pub fn scan_path_env() -> Result<Vec<CliTool>> {
-    let mut paths: Vec<PathBuf> = Vec::new();
-    #[cfg(target_os = "windows")]
-    paths.extend(registry_path_entries().into_iter().map(PathBuf::from));
-    if let Ok(path_val) = env::var("PATH") {
-        paths.extend(env::split_paths(&path_val));
+fn is_executable_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("exe")
+                || ext.eq_ignore_ascii_case("cmd")
+                || ext.eq_ignore_ascii_case("bat")
+                || ext.eq_ignore_ascii_case("ps1")
+        })
+}
+
+fn is_entry_file(entry: &fs::DirEntry, path: &Path) -> bool {
+    match entry.file_type() {
+        Ok(ft) if ft.is_file() => true,
+        Ok(ft) if ft.is_symlink() => path.is_file(),
+        Ok(_) => false,
+        Err(_) => path.is_file(),
     }
-    if paths.is_empty() {
+}
+
+pub fn scan_path_env() -> Result<Vec<CliTool>> {
+    let mut raw_paths: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "windows")]
+    raw_paths.extend(registry_path_entries().into_iter().map(PathBuf::from));
+    if let Ok(path_val) = env::var("PATH") {
+        raw_paths.extend(env::split_paths(&path_val));
+    }
+    if raw_paths.is_empty() {
         return Ok(Vec::new());
+    }
+
+    let mut paths: Vec<PathBuf> = Vec::with_capacity(raw_paths.len());
+    let mut seen_dirs = std::collections::HashSet::new();
+    for dir in raw_paths {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        #[cfg(target_os = "windows")]
+        let key = {
+            let raw = dir.to_string_lossy();
+            let trimmed = raw.trim_end_matches(['\\', '/']);
+            if trimmed.is_empty() {
+                raw.to_lowercase()
+            } else {
+                trimmed.to_lowercase()
+            }
+        };
+        #[cfg(not(target_os = "windows"))]
+        let key = {
+            let raw = dir.to_string_lossy();
+            let trimmed = raw.trim_end_matches('/');
+            if trimmed.is_empty() {
+                raw.into_owned()
+            } else {
+                trimmed.to_string()
+            }
+        };
+        if seen_dirs.insert(key) {
+            paths.push(dir);
+        }
     }
 
     let mut config = load_config()?;
     let mut scanned = Vec::new();
     let mut seen_names = std::collections::HashSet::new();
+    let mut existing_by_path: HashMap<PathBuf, usize> = config
+        .cli_tools
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.path.clone(), i))
+        .collect();
+    let mut dirty = false;
 
     for dir in paths {
-        if !dir.is_dir() {
-            continue;
-        }
-        let entries = match fs::read_dir(dir) {
+        let entries = match fs::read_dir(&dir) {
             Ok(e) => e,
             Err(_) => continue,
         };
@@ -986,76 +1041,50 @@ pub fn scan_path_env() -> Result<Vec<CliTool>> {
                 Err(_) => continue,
             };
             let path = entry.path();
-            if !path.is_file() {
+            if !is_executable_path(&path) || !is_entry_file(&entry, &path) {
                 continue;
             }
 
-            let is_exe = {
-                if let Some(ext) = path.extension() {
-                    let ext = ext.to_string_lossy().to_lowercase();
-                    ext == "exe" || ext == "cmd" || ext == "bat" || ext == "ps1"
-                } else {
-                    false
-                }
-            };
-
-            if is_exe {
-                if let Some(name) = path.file_stem() {
-                    let name_str = name.to_string_lossy().to_string();
-                    if seen_names.insert(name_str.clone()) {
-                        let exists = config.cli_tools.iter().any(|t| t.path == path);
-                        let tool = if exists {
-                            let idx = config
-                                .cli_tools
-                                .iter()
-                                .position(|t| t.path == path)
-                                .ok_or_else(|| {
-                                    StorageError::CliToolNotFound(path.display().to_string())
-                                })?;
-                            let mut existing = config.cli_tools[idx].clone();
-                            if is_likely_agent(&name_str) && !existing.is_agent {
-                                existing.is_agent = true;
-                                config.cli_tools[idx].is_agent = true;
-                            }
-                            existing
-                        } else {
-                            let is_agent = is_likely_agent(&name_str);
-                            let new_tool = CliTool {
-                                id: uuid::Uuid::new_v4().to_string(),
-                                name: name_str,
-                                path: path.clone(),
-                                version: String::new(),
-                                category_id: None,
-                                custom_env: HashMap::new(),
-                                custom_args: Vec::new(),
-                                is_agent,
-                                alias: None,
-                            };
-                            config.cli_tools.push(new_tool.clone());
-                            new_tool
+            if let Some(name) = path.file_stem() {
+                let name_str = name.to_string_lossy().to_string();
+                if seen_names.insert(name_str.clone()) {
+                    let tool = if let Some(&idx) = existing_by_path.get(&path) {
+                        let mut existing = config.cli_tools[idx].clone();
+                        if is_likely_agent(&name_str) && !existing.is_agent {
+                            existing.is_agent = true;
+                            config.cli_tools[idx].is_agent = true;
+                            dirty = true;
+                        }
+                        existing
+                    } else {
+                        let is_agent = is_likely_agent(&name_str);
+                        let new_tool = CliTool {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            name: name_str,
+                            path: path.clone(),
+                            version: String::new(),
+                            category_id: None,
+                            custom_env: HashMap::new(),
+                            custom_args: Vec::new(),
+                            is_agent,
+                            alias: None,
                         };
-                        scanned.push(tool);
-                    }
+                        let new_idx = config.cli_tools.len();
+                        config.cli_tools.push(new_tool.clone());
+                        existing_by_path.insert(path, new_idx);
+                        dirty = true;
+                        new_tool
+                    };
+                    scanned.push(tool);
                 }
             }
         }
     }
 
-    save_config(&config)?;
-    Ok(scanned)
-}
-
-pub fn scan_path_env_auto_register() -> Result<Vec<CliTool>> {
-    let tools = scan_path_env()?;
-    let agents: Vec<(String, String)> = tools
-        .iter()
-        .filter(|t| t.is_agent)
-        .map(|t| (t.id.clone(), t.name.clone()))
-        .collect();
-    if !agents.is_empty() {
-        create_agent_templates(agents).map_err(StorageError::Validation)?;
+    if dirty {
+        save_config(&config)?;
     }
-    Ok(tools)
+    Ok(scanned)
 }
 
 pub fn scan_directory(path: String) -> Result<Vec<CliTool>> {
@@ -1067,17 +1096,34 @@ pub fn scan_directory(path: String) -> Result<Vec<CliTool>> {
         )));
     }
 
-    let mut config = load_config()?;
-    let mut scanned = Vec::new();
-    let mut visited = std::collections::HashSet::new();
+    let config = load_config()?;
+
+    struct WalkCtx {
+        visited: std::collections::HashSet<PathBuf>,
+        existing_by_path: HashMap<PathBuf, usize>,
+        config: AppConfig,
+        scanned: Vec<CliTool>,
+        dirty: bool,
+    }
+
+    let mut ctx = WalkCtx {
+        visited: std::collections::HashSet::new(),
+        existing_by_path: config
+            .cli_tools
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.path.clone(), i))
+            .collect(),
+        config,
+        scanned: Vec::new(),
+        dirty: false,
+    };
 
     fn walk_dir(
         dir: &Path,
         depth: usize,
         max_depth: usize,
-        visited: &mut std::collections::HashSet<PathBuf>,
-        config: &mut AppConfig,
-        scanned: &mut Vec<CliTool>,
+        ctx: &mut WalkCtx,
     ) -> std::io::Result<()> {
         if depth > max_depth {
             return Ok(());
@@ -1087,7 +1133,7 @@ pub fn scan_directory(path: String) -> Result<Vec<CliTool>> {
             Ok(c) => c,
             Err(_) => return Ok(()),
         };
-        if !visited.insert(canonical) {
+        if !ctx.visited.insert(canonical) {
             return Ok(());
         }
 
@@ -1102,57 +1148,51 @@ pub fn scan_directory(path: String) -> Result<Vec<CliTool>> {
                 Err(_) => continue,
             };
             let entry_path = entry.path();
-            if entry_path.is_dir() {
-                let _ = walk_dir(&entry_path, depth + 1, max_depth, visited, config, scanned);
-            } else if entry_path.is_file() {
-                let is_exe = {
-                    if let Some(ext) = entry_path.extension() {
-                        let ext = ext.to_string_lossy().to_lowercase();
-                        ext == "exe" || ext == "cmd" || ext == "bat" || ext == "ps1"
-                    } else {
-                        false
-                    }
-                };
+            let ft = entry.file_type().ok();
+            let is_dir = ft
+                .as_ref()
+                .map(|t| t.is_dir() || (t.is_symlink() && entry_path.is_dir()))
+                .unwrap_or_else(|| entry_path.is_dir());
 
-                if is_exe {
-                    if let Some(name) = entry_path.file_stem() {
-                        let name_str = name.to_string_lossy().to_string();
-                        let exists = config.cli_tools.iter().any(|t| t.path == entry_path);
-                        let tool = if exists {
-                            config
-                                .cli_tools
-                                .iter()
-                                .find(|t| t.path == entry_path)
-                                .expect("tool must exist after .any() check")
-                                .clone()
-                        } else {
-                            let is_agent = is_likely_agent(&name_str);
-                            let new_tool = CliTool {
-                                id: uuid::Uuid::new_v4().to_string(),
-                                name: name_str,
-                                path: entry_path.clone(),
-                                version: String::new(),
-                                category_id: None,
-                                custom_env: HashMap::new(),
-                                custom_args: Vec::new(),
-                                is_agent,
-                                alias: None,
-                            };
-                            config.cli_tools.push(new_tool.clone());
-                            new_tool
+            if is_dir {
+                let _ = walk_dir(&entry_path, depth + 1, max_depth, ctx);
+            } else if is_executable_path(&entry_path) && is_entry_file(&entry, &entry_path) {
+                if let Some(name) = entry_path.file_stem() {
+                    let name_str = name.to_string_lossy().to_string();
+                    let tool = if let Some(&idx) = ctx.existing_by_path.get(&entry_path) {
+                        ctx.config.cli_tools[idx].clone()
+                    } else {
+                        let is_agent = is_likely_agent(&name_str);
+                        let new_tool = CliTool {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            name: name_str,
+                            path: entry_path.clone(),
+                            version: String::new(),
+                            category_id: None,
+                            custom_env: HashMap::new(),
+                            custom_args: Vec::new(),
+                            is_agent,
+                            alias: None,
                         };
-                        scanned.push(tool);
-                    }
+                        let new_idx = ctx.config.cli_tools.len();
+                        ctx.config.cli_tools.push(new_tool.clone());
+                        ctx.existing_by_path.insert(entry_path, new_idx);
+                        ctx.dirty = true;
+                        new_tool
+                    };
+                    ctx.scanned.push(tool);
                 }
             }
         }
         Ok(())
     }
 
-    let _ = walk_dir(&root, 1, 3, &mut visited, &mut config, &mut scanned);
+    let _ = walk_dir(&root, 1, 3, &mut ctx);
 
-    save_config(&config)?;
-    Ok(scanned)
+    if ctx.dirty {
+        save_config(&ctx.config)?;
+    }
+    Ok(ctx.scanned)
 }
 
 pub fn create_category(name: String, desc: String) -> Result<Category> {

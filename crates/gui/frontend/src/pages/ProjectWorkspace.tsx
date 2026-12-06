@@ -1141,7 +1141,7 @@ const closeActiveByShortcut = useCallback(() => {
                 ) : (
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
                     <thead>
-                      <tr style={{ borderBottom: '1px solid var(--border-subtle, #27272a)', textAlign: 'left', color: 'var(--text-secondary)' }}>
+                      <tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}>
                         <th style={{ padding: '10px 14px', fontWeight: 600 }}>文件名</th>
                         <th style={{ padding: '10px 14px', fontWeight: 600 }}>相对路径</th>
                         <th style={{ padding: '10px 14px', fontWeight: 600, width: '80px', textAlign: 'center' }}>操作</th>
@@ -1150,7 +1150,7 @@ const closeActiveByShortcut = useCallback(() => {
                     <tbody>
                       {data.agentDocs.map(doc => (
                         <tr key={doc.absolute_path} onDoubleClick={() => handleOpenFile({ name: doc.file_name, path: doc.absolute_path, is_dir: false, size: 0 }, data.currentPath)}
-                          style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.02)', cursor: 'pointer' }} className="file-row">
+                          style={{ cursor: 'pointer' }} className="file-row">
                           <td style={{ padding: '10px 14px', color: 'var(--text-primary)', fontWeight: 500 }}>📄 {doc.file_name}</td>
                           <td style={{ padding: '10px 14px', color: 'var(--text-tertiary)', fontFamily: 'monospace' }}>{doc.relative_path}</td>
                           <td style={{ padding: '10px 14px', textAlign: 'center' }}>
@@ -1359,8 +1359,7 @@ const closeActiveByShortcut = useCallback(() => {
             {/* 颜色标记快捷选择 */}
             <div
               style={{
-                borderTop: '1px solid var(--border-subtle, #27272a)',
-                margin: '3px 0',
+                margin: '4px 0 0',
                 padding: '6px 8px 4px',
               }}
             >

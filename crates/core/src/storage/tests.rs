@@ -665,3 +665,41 @@ fn test_save_project_agent_history_limit() {
         assert_eq!(history_after[0].session_id, "ses_11");
     });
 }
+
+#[test]
+fn test_scan_path_env_dedup_and_existing_index() {
+    run_test_with_temp_config(|config_path| {
+        use std::env;
+        use super::manager::{get_cli_tools, scan_path_env};
+
+        let temp_dir = config_path.parent().unwrap().join("mock_bin");
+        fs::create_dir_all(&temp_dir).unwrap();
+        fs::write(temp_dir.join("alpha.exe"), b"").unwrap();
+        fs::write(temp_dir.join("notes.dll"), b"").unwrap();
+
+        let prev_path = env::var_os("PATH");
+        // Put the same directory twice (with trailing separator) to verify deduplication.
+        let joined = env::join_paths([temp_dir.clone(), temp_dir.join("")]).unwrap();
+        env::set_var("PATH", &joined);
+
+        let first = scan_path_env().unwrap();
+        assert!(first.iter().any(|t| t.name == "alpha"));
+        assert!(!first.iter().any(|t| t.name == "notes"));
+
+        let saved_after_first = get_cli_tools().unwrap();
+        let alpha_count = saved_after_first.iter().filter(|t| t.name == "alpha").count();
+        assert_eq!(alpha_count, 1);
+
+        // Second scan with unchanged tools should remain idempotent and not duplicate entries.
+        let second = scan_path_env().unwrap();
+        assert!(second.iter().any(|t| t.name == "alpha"));
+        let saved_after_second = get_cli_tools().unwrap();
+        assert_eq!(saved_after_second.len(), saved_after_first.len());
+
+        if let Some(val) = prev_path {
+            env::set_var("PATH", val);
+        } else {
+            env::remove_var("PATH");
+        }
+    });
+}

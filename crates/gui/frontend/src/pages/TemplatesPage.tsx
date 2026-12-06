@@ -28,7 +28,6 @@ export function TemplateModal({
   onSave: () => void;
 }) {
   const { t } = useI18n();
-  const [activeTab, setActiveTab] = useState<'general' | 'env'>('general');
   const [cliId, setCliId] = useState(template?.cli_id ?? defaultCliId ?? (tools[0]?.id ?? ''));
   const [name, setName] = useState(template?.name ?? '');
   const [argsStr, setArgsStr] = useState(template?.args.join(' ') ?? '');
@@ -104,216 +103,165 @@ export function TemplateModal({
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" style={{ maxWidth: 580, maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }} onClick={e => e.stopPropagation()}>
+      <div className="modal template-modal" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <div className="modal-title">{template ? t('temp.modal.editTitle') : t('temp.modal.newTitle')}</div>
           <button className="btn-icon" onClick={onClose}>✕</button>
         </div>
-        
-        {/* Navigation Tabs */}
-        <div className="spec-tabs-header">
-          <button
-            type="button"
-            className={`spec-tab-btn ${activeTab === 'general' ? 'active' : ''}`}
-            onClick={() => setActiveTab('general')}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-              <polyline points="14 2 14 8 20 8" />
-              <line x1="16" y1="13" x2="8" y2="13" />
-              <line x1="16" y1="17" x2="8" y2="17" />
-            </svg>
-            {t('temp.modal.general') || '基本设置'}
-          </button>
-          <button
-            type="button"
-            className={`spec-tab-btn ${activeTab === 'env' ? 'active' : ''}`}
-            onClick={() => setActiveTab('env')}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="4" y1="21" x2="4" y2="14" />
-              <line x1="4" y1="10" x2="4" y2="3" />
-              <line x1="12" y1="21" x2="12" y2="12" />
-              <line x1="12" y1="8" x2="12" y2="3" />
-              <line x1="20" y1="21" x2="20" y2="16" />
-              <line x1="20" y1="12" x2="20" y2="3" />
-              <line x1="1" y1="14" x2="7" y2="14" />
-              <line x1="9" y1="8" x2="15" y2="8" />
-              <line x1="17" y1="16" x2="23" y2="16" />
-            </svg>
-            {t('temp.modal.envTab') || '环境变量'}
-          </button>
-        </div>
 
-        <div className="modal-body" style={{ overflowY: 'auto', flex: 1, minHeight: 0 }}>
-          {/* Double-Bezel nested container holding form fields */}
-          <div className="spec-bezel-outer">
-            <div className="spec-bezel-inner">
-              {activeTab === 'general' && (
-                <>
-                  <div className="form-group">
-                    <label className="form-label">{t('temp.modal.tool')} <span style={{ color: 'var(--accent-red)' }}>*</span></label>
-                    <select className="input" value={cliId} onChange={e => setCliId(e.target.value)} disabled={!!template}>
-                      {tools.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                    </select>
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">{t('temp.modal.name')} <span style={{ color: 'var(--accent-red)' }}>*</span></label>
-                    <input className="input" placeholder={t('temp.modal.namePlaceholder')} value={name} onChange={e => setName(e.target.value)} autoFocus />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">{t('temp.card.args') || '参数'}</label>
-                    <input className="input" placeholder={t('temp.modal.argsPlaceholder')} value={argsStr} onChange={e => setArgsStr(e.target.value)} />
-                  </div>
-                </>
-              )}
+        <div className="modal-body">
+          {/* Single-layer bordered container holding unified general + env fields */}
+          <div className="spec-bezel-inner">
+              {/* Row 1: CLI Tool + Template Name */}
+              <div className="template-modal-grid">
+                <div className="form-group">
+                  <label className="form-label">{t('temp.modal.tool')} <span style={{ color: 'var(--accent-red)' }}>*</span></label>
+                  <select className="input" value={cliId} onChange={e => setCliId(e.target.value)} disabled={!!template}>
+                    {tools.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">{t('temp.modal.name')} <span style={{ color: 'var(--accent-red)' }}>*</span></label>
+                  <input className="input" placeholder={t('temp.modal.namePlaceholder')} value={name} onChange={e => setName(e.target.value)} autoFocus />
+                </div>
+              </div>
 
-              {activeTab === 'env' && (
-                <>
-                  {/* Environment Isolation Mode selection */}
-                  <div className="form-group">
-                    <label className="form-label">{t('proj.launcher.envMode') || 'Environment Mode'}</label>
-                    <div style={{ display: 'flex', gap: '16px', fontSize: '0.85rem', marginTop: '4px', marginBottom: '12px' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: 'var(--text-primary)' }}>
-                        <input 
-                          type="radio" 
-                          name="tplEnvMode" 
-                          value="inherit" 
-                          checked={envMode === 'inherit'}
-                          onChange={() => setEnvMode('inherit')}
-                        />
-                        <span>{t('proj.launcher.envMode.inherit') || 'Inherit'}</span>
-                      </label>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: 'var(--text-primary)' }}>
-                        <input 
-                          type="radio" 
-                          name="tplEnvMode" 
-                          value="isolated" 
-                          checked={envMode === 'isolated'}
-                          onChange={() => setEnvMode('isolated')}
-                        />
-                        <span>{t('proj.launcher.envMode.isolated') || 'Isolated'}</span>
-                      </label>
-                    </div>
-                  </div>
+              {/* Row 2: Run Arguments */}
+              <div className="form-group">
+                <label className="form-label">{t('temp.card.args') || '参数'}</label>
+                <input className="input" placeholder={t('temp.modal.argsPlaceholder')} value={argsStr} onChange={e => setArgsStr(e.target.value)} />
+              </div>
 
-                  {/* Global Env vars — grouped by KEY, mutually exclusive within each group */}
-                  <div className="form-group">
-                    <label className="form-label" style={{ marginBottom: 4 }}>
-                      {t('temp.modal.globalEnvs')}
-                    </label>
-                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 8 }}>
+              {/* Environment Mode inline toggle */}
+              <div className="template-modal-section-header" style={{ marginTop: 4 }}>
+                <span className="form-label">{t('temp.modal.envTab') || '环境变量'}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{t('proj.launcher.envMode') || 'Environment Mode'}</span>
+                  <div className="template-modal-segmented" role="radiogroup" aria-label={t('proj.launcher.envMode') || 'Environment Mode'}>
+                    <button
+                      type="button"
+                      className={`template-modal-seg-btn ${envMode === 'inherit' ? 'active' : ''}`}
+                      onClick={() => setEnvMode('inherit')}
+                      title={t('proj.launcher.envMode.inherit')}
+                    >
+                      {t('temp.modal.envMode.inherit') || 'Inherit'}
+                    </button>
+                    <button
+                      type="button"
+                      className={`template-modal-seg-btn ${envMode === 'isolated' ? 'active' : ''}`}
+                      onClick={() => setEnvMode('isolated')}
+                      title={t('proj.launcher.envMode.isolated')}
+                    >
+                      {t('temp.modal.envMode.isolated') || 'Isolated'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Global Env vars — grouped by KEY, mutually exclusive within each group */}
+              <div className="form-group">
+                <div className="template-modal-section-header">
+                  <label className="form-label" title={t('temp.modal.globalEnvsDesc')}>
+                    {t('temp.modal.globalEnvs')}
+                  </label>
+                  {globalVars.length > 0 && (
+                    <span style={{ fontSize: 10, color: 'var(--text-tertiary)' }}>
                       {t('temp.modal.globalEnvsDesc')}
-                    </div>
-                    {globalVars.length === 0 ? (
-                      <div style={{ fontSize: 12, color: 'var(--text-tertiary)', background: 'var(--bg-elevated)', padding: '10px 12px', borderRadius: 'var(--radius-md)', border: '1px dashed var(--border-subtle)' }}>
-                        {t('temp.modal.noGlobalEnvs')}
-                      </div>
-                    ) : (() => {
-                      // Group by key
-                      const grouped = new Map<string, GlobalEnvVar[]>();
-                      for (const gv of globalVars) {
-                        const arr = grouped.get(gv.key) ?? [];
-                        arr.push(gv);
-                        grouped.set(gv.key, arr);
-                      }
-                      return (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                          {Array.from(grouped.entries()).map(([key, values]) => {
-                            const selectedInGroup = values.find(v => selectedGlobalVarIds.includes(v.id));
-                            return (
-                              <div key={key} style={{
-                                border: '1px solid var(--border-subtle)',
-                                borderRadius: 'var(--radius-md)',
-                                overflow: 'hidden'
-                              }}>
-                                {/* Key label */}
-                                <div style={{
-                                  padding: '5px 10px',
-                                  background: 'var(--bg-elevated)',
-                                  borderBottom: '1px solid var(--border-subtle)',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: 8
-                                }}>
-                                  <span style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 700, color: 'var(--accent-purple)' }}>{key}</span>
-                                  {values.length > 1 && (
-                                    <span style={{ fontSize: 10, color: 'var(--text-tertiary)' }}>{t('env.group.selectOne')}</span>
-                                  )}
-                                  {selectedInGroup && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setSelectedGlobalVarIds(p => p.filter(id => id !== selectedInGroup.id))}
-                                      style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-tertiary)', background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px' }}
-                                    >
-                                      ✕ {t('env.group.clear')}
-                                    </button>
-                                  )}
-                                </div>
-                                {/* Values — single-select within group */}
-                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '8px 10px' }}>
-                                  {values.map(gv => {
-                                    const checked = selectedGlobalVarIds.includes(gv.id);
-                                    return (
-                                      <div
-                                        key={gv.id}
-                                        className={`env-chip ${checked ? 'active' : ''}`}
-                                        onClick={() => {
-                                          // Deselect all siblings in same key group, then select this one
-                                          setSelectedGlobalVarIds(p => {
-                                            const withoutGroup = p.filter(id => !values.some(v => v.id === id));
-                                            return checked ? withoutGroup : [...withoutGroup, gv.id];
-                                          });
-                                        }}
-                                        title={`${gv.key}=${gv.value}${gv.description ? ' — ' + gv.description : ''}`}
-                                        style={{ maxWidth: 200 }}
-                                      >
-                                        <span className="env-chip-check">✓</span>
-                                        <span style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                          {gv.value || <em style={{ color: 'var(--text-tertiary)' }}>(empty)</em>}
-                                        </span>
-                                        {gv.description && (
-                                          <span style={{ color: 'var(--text-tertiary)', fontSize: 10, marginLeft: 2 }}>
-                                            · {gv.description}
-                                          </span>
-                                        )}
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      );
-                    })()}
+                    </span>
+                  )}
+                </div>
+                {globalVars.length === 0 ? (
+                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', background: 'var(--bg-elevated)', padding: '7px 10px', borderRadius: 'var(--radius-md)', border: '1px dashed var(--border-subtle)' }}>
+                    {t('temp.modal.noGlobalEnvs')}
                   </div>
+                ) : (() => {
+                  const grouped = new Map<string, GlobalEnvVar[]>();
+                  for (const gv of globalVars) {
+                    const arr = grouped.get(gv.key) ?? [];
+                    arr.push(gv);
+                    grouped.set(gv.key, arr);
+                  }
+                  return (
+                    <div className="template-modal-global-list">
+                      {Array.from(grouped.entries()).map(([key, values]) => {
+                        const selectedInGroup = values.find(v => selectedGlobalVarIds.includes(v.id));
+                        return (
+                          <div key={key} className="template-modal-env-group">
+                            <div className="template-modal-env-group-head">
+                              <span style={{ fontFamily: 'monospace', fontSize: 11, fontWeight: 700, color: 'var(--accent-purple)' }}>{key}</span>
+                              {values.length > 1 && (
+                                <span style={{ fontSize: 10, color: 'var(--text-tertiary)' }}>{t('env.group.selectOne')}</span>
+                              )}
+                              {selectedInGroup && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedGlobalVarIds(p => p.filter(id => id !== selectedInGroup.id))}
+                                  style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-tertiary)', background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px' }}
+                                >
+                                  ✕ {t('env.group.clear')}
+                                </button>
+                              )}
+                            </div>
+                            <div className="template-modal-env-group-chips">
+                              {values.map(gv => {
+                                const checked = selectedGlobalVarIds.includes(gv.id);
+                                return (
+                                  <div
+                                    key={gv.id}
+                                    className={`env-chip ${checked ? 'active' : ''}`}
+                                    onClick={() => {
+                                      setSelectedGlobalVarIds(p => {
+                                        const withoutGroup = p.filter(id => !values.some(v => v.id === id));
+                                        return checked ? withoutGroup : [...withoutGroup, gv.id];
+                                      });
+                                    }}
+                                    title={`${gv.key}=${gv.value}${gv.description ? ' — ' + gv.description : ''}`}
+                                    style={{ maxWidth: 200 }}
+                                  >
+                                    <span className="env-chip-check">✓</span>
+                                    <span style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                      {gv.value || <em style={{ color: 'var(--text-tertiary)' }}>(empty)</em>}
+                                    </span>
+                                    {gv.description && (
+                                      <span style={{ color: 'var(--text-tertiary)', fontSize: 10, marginLeft: 2 }}>
+                                        · {gv.description}
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
 
-                  {/* Custom Env vars key-values overrides */}
-                  <div className="form-group">
-                    <div className="flex items-center justify-between" style={{ marginBottom: 6 }}>
-                      <label className="form-label" style={{ margin: 0 }}>{t('temp.card.envs')}</label>
-                      <button type="button" className="btn btn-ghost" onClick={addEnv} style={{ fontSize: 11, padding: '4px 10px' }}>＋ {t('temp.modal.btn.addVar')}</button>
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '120px', overflowY: 'auto', paddingRight: '4px' }}>
-                      {envPairs.map((pair, i) => (
-                        <div key={i} className="form-row" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <input className="input" placeholder="KEY" value={pair.k} onChange={e => updateEnv(i, 'k', e.target.value)} style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }} />
-                          <span style={{ color: 'var(--text-tertiary)', fontSize: 14, flexShrink: 0 }}>=</span>
-                          <input className="input" placeholder="value" value={pair.v} onChange={e => updateEnv(i, 'v', e.target.value)} style={{ flex: 1.5, fontFamily: 'monospace', fontSize: 12 }} />
-                          <button type="button" className="btn-icon" onClick={() => removeEnv(i)} style={{ color: 'var(--accent-red)', flexShrink: 0, border: 'none', background: 'transparent' }}>✕</button>
-                        </div>
-                      ))}
-                    </div>
+              {/* Custom Env vars key-values overrides */}
+              <div className="form-group">
+                <div className="template-modal-section-header">
+                  <label className="form-label" style={{ margin: 0 }}>{t('temp.card.envs')}</label>
+                  <button type="button" className="btn btn-ghost" onClick={addEnv} style={{ fontSize: 11, padding: '3px 10px' }}>＋ {t('temp.modal.btn.addVar')}</button>
+                </div>
+                {envPairs.length > 0 && (
+                  <div className="template-modal-custom-list">
+                    {envPairs.map((pair, i) => (
+                      <div key={i} className="form-row" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <input className="input" placeholder="KEY" value={pair.k} onChange={e => updateEnv(i, 'k', e.target.value)} style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }} />
+                        <span style={{ color: 'var(--text-tertiary)', fontSize: 14, flexShrink: 0 }}>=</span>
+                        <input className="input" placeholder="value" value={pair.v} onChange={e => updateEnv(i, 'v', e.target.value)} style={{ flex: 1.5, fontFamily: 'monospace', fontSize: 12 }} />
+                        <button type="button" className="btn-icon" onClick={() => removeEnv(i)} style={{ color: 'var(--accent-red)', flexShrink: 0, border: 'none', background: 'transparent' }}>✕</button>
+                      </div>
+                    ))}
                   </div>
-                </>
-              )}
-            </div>
+                )}
+              </div>
           </div>
-          
+
           {/* Live Execution Preview Terminal */}
-          <div style={{ marginTop: '12px' }}>
-            <div className="spec-preview-terminal">
+          <div className="spec-preview-terminal">
               <div className="spec-preview-terminal-header">
                 <div className="spec-terminal-dot red" />
                 <div className="spec-terminal-dot yellow" />
@@ -339,7 +287,6 @@ export function TemplateModal({
                 })()}
               </div>
             </div>
-          </div>
         </div>
 
         <div className="modal-footer">
@@ -411,7 +358,7 @@ export default function TemplatesPage({ tools, onInstanceLaunched }: Props) {
       <div className="page-body">
         {templates.length === 0 ? (
           <div className="empty-state">
-            <div className="empty-state-icon">▶️</div>
+            <div className="empty-state-icon">▶</div>
             <div className="empty-state-title">{t('temp.empty.noTemps')}</div>
             <div className="empty-state-desc">{t('temp.empty.desc')}</div>
             <button className="btn btn-primary" onClick={() => setShowModal(true)} disabled={tools.length === 0}>＋ {t('temp.empty.btn.createFirst')}</button>

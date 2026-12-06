@@ -218,11 +218,10 @@ export default function GlobalSkillModal({
 					>
 						<div
 							style={{
-								padding: "8px 10px",
+								padding: "8px 10px 4px",
 								fontSize: "0.82rem",
 								fontWeight: 600,
 								color: "var(--text-secondary)",
-								borderBottom: "1px solid var(--border-subtle, #27272a)",
 							}}
 						>
 							{t("libs.modal.fileStructure")}
@@ -314,7 +313,6 @@ export default function GlobalSkillModal({
 						<div
 							style={{
 								padding: "8px",
-								borderTop: "1px solid var(--border-subtle, #27272a)",
 								display: "flex",
 								flexDirection: "column",
 								gap: "6px",

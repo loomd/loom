@@ -69,7 +69,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [injectingSkill, setInjectingSkill] = useState<boolean>(false);
   const [injectedPaths, setInjectedPaths] = useState<string[]>([]);
-  const [skillVersion, setSkillVersion] = useState<string>('0.8.26');
+  const [skillVersion, setSkillVersion] = useState<string>('0.8.27');
   const [cliStatus, setCliStatus] = useState<CliInstallStatus | null>(null);
   const [installingCli, setInstallingCli] = useState<boolean>(false);
 
@@ -533,7 +533,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
 
   return (
     <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      {/* 顶部窗口拖拽栏，左上角为侧边栏折叠开关，右侧放置窗口控制按钮 */}
+      {/* 顶部窗口拖拽栏，左上角为侧边栏折叠开关与页面标题，右侧放置窗口控制按钮 */}
       <div
         data-tauri-drag-region
         style={{
@@ -544,7 +544,10 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', gap: '2px', alignItems: 'center', alignSelf: 'stretch', paddingLeft: '4px' }}>
+        <div
+          data-tauri-drag-region
+          style={{ display: 'flex', gap: '6px', alignItems: 'center', alignSelf: 'stretch', paddingLeft: '4px', minWidth: 0 }}
+        >
           {onToggleSidebar && (
             <button onClick={onToggleSidebar} className="sidebar-toggle-mini-btn"
               title={isSidebarCollapsed ? t('proj.sidebar.expand') : t('proj.sidebar.collapse')}
@@ -552,6 +555,25 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
               {isSidebarCollapsed ? "▶" : "◀"}
             </button>
           )}
+          <h1
+            data-tauri-drag-region
+            onMouseDown={(e) => {
+              if (e.button === 0) {
+                getCurrentWindow().startDragging();
+              }
+            }}
+            style={{
+              margin: 0,
+              paddingLeft: onToggleSidebar ? '2px' : '16px',
+              fontSize: '13px',
+              fontWeight: 600,
+              lineHeight: 1,
+              color: 'var(--text-primary)',
+              userSelect: 'none',
+              cursor: 'default',
+              whiteSpace: 'nowrap',
+            }}
+          >配置引导</h1>
         </div>
         <div style={{ display: 'flex', gap: '2px', alignItems: 'stretch', alignSelf: 'stretch' }}>
           <WindowControlButtons />
@@ -561,47 +583,38 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
       {/* 滚动内容区 */}
       <div className="guide-scroll-container">
         <div data-tauri-drag-region style={{ maxWidth: '1200px', margin: '0 auto', color: 'var(--text-primary)', minWidth: 0 }}>
-          <div data-tauri-drag-region style={{ marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
-        <div style={{ minWidth: 0, flex: '1 1 260px' }}>
-          <h1
-            data-tauri-drag-region
-            onMouseDown={(e) => {
-              if (e.button === 0) {
-                getCurrentWindow().startDragging();
-              }
-            }}
-            style={{ margin: 0, fontSize: '24px', fontWeight: 600, color: 'var(--text-primary)', userSelect: 'none', cursor: 'default' }}
-          >配置引导</h1>
-          <p data-tauri-drag-region style={{ margin: '4px 0 0', color: 'var(--text-secondary)', fontSize: '14px' }}>
-            安装并配置 Agent（MiniMax Code / ZCode / Antigravity CLI / OpenCode）自动注入模型
-          </p>
-          {cliStatus?.installed && injectedPaths.length > 0 && (
-            <div className="rainbow-wave-banner" style={{ marginTop: '10px' }}>
-              <span className="rainbow-wave-text">
-                ✨ 当前已支持Agent直接配置loom，欢迎使用
-              </span>
+          <div data-tauri-drag-region style={{ marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div data-tauri-drag-region style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+              <p data-tauri-drag-region style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '13px', minWidth: 0, flex: '1 1 260px' }}>
+                安装并配置 Agent（MiniMax Code / ZCode / Antigravity CLI / OpenCode）自动注入模型
+              </p>
+              <button
+                onClick={handleRefresh}
+                disabled={refreshing}
+                style={{
+                  padding: '5px 14px',
+                  borderRadius: 'var(--radius-sm, 4px)',
+                  border: '1px solid var(--border-subtle)',
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-secondary)',
+                  cursor: refreshing ? 'default' : 'pointer',
+                  fontSize: '12px',
+                  fontWeight: 500,
+                  flexShrink: 0,
+                  transition: 'background 0.2s'
+                }}
+              >
+                {refreshing ? '检测中...' : '重新检测'}
+              </button>
             </div>
-          )}
-        </div>
-        <button
-          onClick={handleRefresh}
-          disabled={refreshing}
-          style={{
-            padding: '5px 14px',
-            borderRadius: 'var(--radius-sm, 4px)',
-            border: '1px solid var(--border-subtle)',
-            background: 'var(--bg-elevated)',
-            color: 'var(--text-secondary)',
-            cursor: refreshing ? 'default' : 'pointer',
-            fontSize: '12px',
-            fontWeight: 500,
-            flexShrink: 0,
-            transition: 'background 0.2s'
-          }}
-        >
-          {refreshing ? '检测中...' : '重新检测'}
-        </button>
-      </div>
+            {cliStatus?.installed && injectedPaths.length > 0 && (
+              <div className="rainbow-wave-banner" style={{ marginTop: 0 }}>
+                <span className="rainbow-wave-text">
+                  ✨ 当前已支持Agent直接配置loom，欢迎使用
+                </span>
+              </div>
+            )}
+          </div>
 
       <div className="guide-grid">
         {/* Left Column: Environment Discovery */}

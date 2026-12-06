@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useI18n } from "../../I18nContext";
 import { useToast } from "../../ToastContext";
 import { useDialog } from "../../DialogContext";
@@ -10,7 +10,7 @@ import {
 	deleteTemplate,
 	reorderCliTools,
 	toggleCliToolAgent,
-	scanPathEnvAutoRegister,
+	scanPathEnv,
 } from "../../api";
 import type { CliTool, Template } from "../../types";
 import CliToolConfigModal from "../../components/CliToolConfigModal";
@@ -95,15 +95,27 @@ export default function CliToolsTab() {
 		setDragOverIndex(null);
 	};
 
+	const skipSelfRefreshRef = useRef(false);
+
 	const loadToolsAndTemplates = useCallback(async () => {
 		try {
-			const toolsData = await getCliTools();
+			const [toolsData, templatesData] = await Promise.all([
+				getCliTools(),
+				getTemplates(),
+			]);
 			setCliTools(toolsData);
-
-			const templatesData = await getTemplates();
 			setTemplates(templatesData);
 		} catch (e) {
 			console.error("Failed to load tools and templates:", e);
+		}
+	}, []);
+
+	const notifyExternalRefresh = useCallback(() => {
+		skipSelfRefreshRef.current = true;
+		try {
+			window.dispatchEvent(new Event('loom-refresh-data'));
+		} finally {
+			skipSelfRefreshRef.current = false;
 		}
 	}, []);
 
@@ -111,10 +123,14 @@ export default function CliToolsTab() {
 		const timer = setTimeout(() => {
 			loadToolsAndTemplates();
 		}, 0);
-		window.addEventListener('loom-refresh-data', loadToolsAndTemplates);
+		const onRefreshEvent = () => {
+			if (skipSelfRefreshRef.current) return;
+			loadToolsAndTemplates();
+		};
+		window.addEventListener('loom-refresh-data', onRefreshEvent);
 		return () => {
 			clearTimeout(timer);
-			window.removeEventListener('loom-refresh-data', loadToolsAndTemplates);
+			window.removeEventListener('loom-refresh-data', onRefreshEvent);
 		};
 	}, [loadToolsAndTemplates]);
 
@@ -143,9 +159,9 @@ export default function CliToolsTab() {
 	const handleRefresh = async () => {
 		setScanningTools(true);
 		try {
-			const discovered = await scanPathEnvAutoRegister();
+			const discovered = await scanPathEnv();
 			await loadToolsAndTemplates();
-			window.dispatchEvent(new Event('loom-refresh-data'));
+			notifyExternalRefresh();
 			toast.success(t("db.toast.scanSuccess", { count: discovered.length }));
 		} catch (e) {
 			toast.error(String(e) || t("db.toast.scanFailed"));
@@ -163,7 +179,7 @@ export default function CliToolsTab() {
 		try {
 			await importCliTool(path.trim());
 			await loadToolsAndTemplates();
-			window.dispatchEvent(new Event('loom-refresh-data'));
+			notifyExternalRefresh();
 			toast.success(t("db.toast.imported"));
 		} catch (e) {
 			toast.error(String(e) || t("db.toast.importFailed"));
@@ -183,7 +199,7 @@ export default function CliToolsTab() {
 				} catch { /* localStorage may be unavailable */ }
 			}
 			await loadToolsAndTemplates();
-			window.dispatchEvent(new Event('loom-refresh-data'));
+			notifyExternalRefresh();
 			toast.success(t("db.toast.removed"));
 		} catch (e) {
 			toast.error(String(e) || t("db.toast.removeFailed"));
@@ -195,7 +211,7 @@ export default function CliToolsTab() {
 		try {
 			await toggleCliToolAgent(toolId);
 			await loadToolsAndTemplates();
-			window.dispatchEvent(new Event('loom-refresh-data'));
+			notifyExternalRefresh();
 		} catch (e) {
 			toast.error(String(e) || "Failed to toggle agent status");
 		} finally {
@@ -209,7 +225,7 @@ export default function CliToolsTab() {
 		try {
 			await deleteTemplate(id);
 			await loadToolsAndTemplates();
-			window.dispatchEvent(new Event('loom-refresh-data'));
+			notifyExternalRefresh();
 			toast.success(t("temp.toast.deleted"));
 		} catch (e) {
 			toast.error(String(e) || "Failed to delete template");
@@ -237,9 +253,15 @@ export default function CliToolsTab() {
 		await handleToggleAgent(tool.id);
 	};
 
+	const toolIndexMap = useMemo(() => {
+		const map = new Map<string, number>();
+		cliTools.forEach((t, i) => map.set(t.id, i));
+		return map;
+	}, [cliTools]);
+
 	// ─── Render a single tool item (shared between agent and other sections) ──
 	const renderToolItem = (tool: CliTool, isAgent: boolean) => {
-		const index = cliTools.findIndex((t) => t.id === tool.id);
+		const index = toolIndexMap.get(tool.id) ?? -1;
 		const isSelected = selectedTool?.id === tool.id;
 		const isDragging = index === draggedIndex;
 		const isDragOver = index === dragOverIndex;
@@ -423,7 +445,10 @@ export default function CliToolsTab() {
 				height: "100%",
 				gap: "16px",
 				minHeight: 0,
-				marginLeft: "28px",
+				width: "100%",
+				maxWidth: "1080px",
+				margin: "0 auto",
+				padding: "0 28px",
 			}}
 		>
 			{/* Left Column: CLI Tools */}
@@ -433,8 +458,7 @@ export default function CliToolsTab() {
 					display: "flex",
 					flexDirection: "column",
 					gap: "12px",
-					borderRight: "1px solid var(--border-subtle)",
-					paddingRight: "16px",
+					paddingRight: "8px",
 					overflowY: "auto",
 				}}
 			>
@@ -621,8 +645,7 @@ export default function CliToolsTab() {
 								display: "flex",
 								justifyContent: "space-between",
 								alignItems: "center",
-								borderBottom: "1px solid var(--border-subtle)",
-								paddingBottom: "10px",
+								paddingBottom: "4px",
 							}}
 						>
 							<div
@@ -823,7 +846,7 @@ export default function CliToolsTab() {
 						}}
 						onSave={() => {
 							loadToolsAndTemplates();
-							window.dispatchEvent(new Event('loom-refresh-data'));
+							notifyExternalRefresh();
 						}}
 					/>
 				)}
@@ -835,7 +858,7 @@ export default function CliToolsTab() {
 						onClose={() => setEditingToolConfig(null)}
 						onSave={() => {
 							loadToolsAndTemplates();
-							window.dispatchEvent(new Event('loom-refresh-data'));
+							notifyExternalRefresh();
 						}}
 					/>
 				)}
