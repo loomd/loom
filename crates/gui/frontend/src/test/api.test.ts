@@ -743,6 +743,27 @@ describe("api - File Explorer", () => {
       isWindowFocused: false,
     });
   });
+
+  it("getProjectAgentHistory passes default and explicit pagination args", async () => {
+    const page = { items: [], total: 25, has_more: true };
+    mockInvoke.mockResolvedValueOnce(page);
+    const { getProjectAgentHistory } = await import("../api");
+    const res = await getProjectAgentHistory("proj-1");
+    expect(mockInvoke).toHaveBeenCalledWith("get_project_agent_history", {
+      projectId: "proj-1",
+      offset: 0,
+      limit: 20,
+    });
+    expect(res).toEqual(page);
+
+    mockInvoke.mockResolvedValueOnce({ items: [], total: 25, has_more: false });
+    await getProjectAgentHistory("proj-1", 20, 20);
+    expect(mockInvoke).toHaveBeenCalledWith("get_project_agent_history", {
+      projectId: "proj-1",
+      offset: 20,
+      limit: 20,
+    });
+  });
 });
 
 describe("api - Error Propagation", () => {
