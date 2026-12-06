@@ -735,6 +735,8 @@ function App() {
 						<div style={{ display: page === "settings" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
 							<SettingsPage
 								theme={theme.theme}
+								isSidebarCollapsed={actualCollapsed}
+								onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined}
 								onThemeChange={theme.handleThemeChange}
 								projectColumnAlign={theme.projectColumnAlign}
 								onProjectColumnAlignChange={theme.handleProjectColumnAlignChange}

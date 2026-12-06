@@ -448,7 +448,9 @@ export default function GeneralSettingsTab({
 		<div
 			className="page-body"
 			style={{
+				width: "100%",
 				maxWidth: "800px",
+				margin: "0 auto",
 				display: "flex",
 				flexDirection: "column",
 				gap: "24px",
@@ -709,9 +711,7 @@ export default function GeneralSettingsTab({
 				{/* Check Interval Setting */}
 				<div
 					style={{
-						marginTop: "16px",
-						paddingTop: "16px",
-						borderTop: "1px solid var(--border-subtle)",
+						marginTop: "8px",
 					}}
 				>
 					<div
@@ -1426,9 +1426,6 @@ export default function GeneralSettingsTab({
 							display: "flex",
 							alignItems: "center",
 							justifyContent: "space-between",
-							marginTop: "16px",
-							paddingTop: "16px",
-							borderTop: "1px solid var(--border-subtle)",
 						}}
 					>
 						<div>
@@ -1471,9 +1468,6 @@ export default function GeneralSettingsTab({
 							display: "flex",
 							alignItems: "center",
 							justifyContent: "space-between",
-							marginTop: "16px",
-							paddingTop: "16px",
-							borderTop: "1px solid var(--border-subtle)",
 						}}
 					>
 						<div>
@@ -1536,9 +1530,6 @@ export default function GeneralSettingsTab({
 							display: "flex",
 							alignItems: "center",
 							justifyContent: "space-between",
-							marginTop: "16px",
-							paddingTop: "16px",
-							borderTop: "1px solid var(--border-subtle)",
 						}}
 					>
 						<div>
@@ -1601,9 +1592,6 @@ export default function GeneralSettingsTab({
 							display: "flex",
 							alignItems: "center",
 							justifyContent: "space-between",
-							marginTop: "16px",
-							paddingTop: "16px",
-							borderTop: "1px solid var(--border-subtle)",
 						}}
 					>
 						<div>
@@ -1666,9 +1654,6 @@ export default function GeneralSettingsTab({
 							display: "flex",
 							alignItems: "center",
 							justifyContent: "space-between",
-							marginTop: "16px",
-							paddingTop: "16px",
-							borderTop: "1px solid var(--border-subtle)",
 						}}
 					>
 						<div>
@@ -1732,8 +1717,6 @@ export default function GeneralSettingsTab({
 							display: "flex",
 							alignItems: "center",
 							justifyContent: "space-between",
-							paddingTop: "16px",
-							borderTop: "1px solid var(--border-subtle)",
 						}}
 					>
 						<div>
@@ -1797,8 +1780,6 @@ export default function GeneralSettingsTab({
 							display: "flex",
 							alignItems: "center",
 							justifyContent: "space-between",
-							paddingTop: "16px",
-							borderTop: "1px solid var(--border-subtle)",
 						}}
 					>
 						<div>
@@ -1862,8 +1843,6 @@ export default function GeneralSettingsTab({
 							display: "flex",
 							alignItems: "center",
 							justifyContent: "space-between",
-							paddingTop: "16px",
-							borderTop: "1px solid var(--border-subtle)",
 						}}
 					>
 						<div>
@@ -1928,8 +1907,6 @@ export default function GeneralSettingsTab({
 							display: "flex",
 							alignItems: "center",
 							justifyContent: "space-between",
-							paddingTop: "16px",
-							borderTop: "1px solid var(--border-subtle)",
 						}}
 					>
 						<div>
@@ -1996,8 +1973,6 @@ export default function GeneralSettingsTab({
 							display: "flex",
 							alignItems: "center",
 							justifyContent: "space-between",
-							paddingTop: "16px",
-							borderTop: "1px solid var(--border-subtle)",
 						}}
 					>
 						<div>
@@ -2069,8 +2044,6 @@ export default function GeneralSettingsTab({
 							display: "flex",
 							alignItems: "center",
 							justifyContent: "space-between",
-							paddingTop: "16px",
-							borderTop: "1px solid var(--border-subtle)",
 						}}
 					>
 						<div>
@@ -2133,9 +2106,6 @@ export default function GeneralSettingsTab({
 							display: "flex",
 							alignItems: "center",
 							justifyContent: "space-between",
-							marginTop: "16px",
-							paddingTop: "16px",
-							borderTop: "1px solid var(--border-subtle)",
 						}}
 					>
 						<div>

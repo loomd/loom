@@ -76,7 +76,8 @@ Execute the following commands from the project root directory:
 - **推送授权**: **严禁未经用户明确指示就 `git push`（含 `git push --tags`）或对远端仓库做写操作（创建/修改 Secret、Release、PR 等）。本地 `commit` 后须立即向用户汇报提交内容。**
 - **Version Updates**: 不再限制每 21 个小版本必须升级次版本，小版本号（patch）持续自然递增（如 `0.8.21` -> `0.8.22` ...），仅在发生重大架构重构或突破性变更时才提升次版本（minor）。
 - **GitHub Operations**: Perform all repository, issues, and PR interactions via the GitHub CLI (`gh`) tool.
-- **Emoji Usage**: Do not use emojis in responses or code unless explicitly requested by the user. When modifying the UI, do not add emojis to interface elements without explicit permission.
+- **Emoji Usage**: 尽量减少 Emoji 的使用。Do not use emojis in responses or code unless explicitly requested by the user. When modifying the UI, do not add emojis to interface elements without explicit permission.
+- **UI 分割线克制原则**: 尽量减少界面中分割线（`<hr>`、`.divider`、装饰性 `border-top` / `border-bottom` / `border-left` / `border-right`）的使用。过多的分割线会导致页面视觉割裂；应优先通过留白间距（`gap` / `margin`）、背景色层级或卡片容器自然区分内容区块，避免在列表项、表单行、设置项或弹窗页脚之间堆叠分割线。
 - **严格遵循用户指令范围**: 严禁擅自扩展用户的操作意图。如果用户只吩咐了单一指令（如“拉取代码”、“查看某个文件”），完成该操作并汇报结果即可，严禁自行衍生触发编译、测试、格式化或不相关的深度巡检。
 
 ### 2. Rust Idioms

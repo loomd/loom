@@ -111,6 +111,19 @@ describe("CliToolsTab", () => {
     expect(screen.getByText((c: string) => c.includes("刷新列表"))).toBeInTheDocument();
     expect(screen.getByText((c: string) => c.includes("导入可执行文件"))).toBeInTheDocument();
   });
+
+  it("refresh button invokes scan_path_env without auto-creating templates", async () => {
+    await act(async () => {
+      renderWithProviders(<CliToolsTab />);
+    });
+    const refreshBtn = screen.getByText((c: string) => c.includes("刷新列表"));
+    await act(async () => {
+      fireEvent.click(refreshBtn);
+    });
+    expect(invoke).toHaveBeenCalledWith("scan_path_env");
+    expect(invoke).not.toHaveBeenCalledWith("scan_path_env_auto_register");
+    expect(invoke).not.toHaveBeenCalledWith("create_agent_templates", expect.anything());
+  });
 });
 
 describe("LibsTab", () => {
@@ -317,5 +330,20 @@ describe("SettingsPage", () => {
       );
     });
     expect(screen.getByText("正在准备安装...")).toBeInTheDocument();
+  });
+
+  it("renders sidebar collapse button in top-left when onToggleSidebar is provided", async () => {
+    const onToggleSidebar = vi.fn();
+    let container!: HTMLElement;
+    await act(async () => {
+      ({ container } = renderWithProviders(
+        <SettingsPage {...defaultProps} isSidebarCollapsed={false} onToggleSidebar={onToggleSidebar} />,
+      ));
+    });
+    const btn = container.querySelector(".sidebar-toggle-mini-btn") as HTMLButtonElement;
+    expect(btn).toBeTruthy();
+    expect(btn.textContent).toBe("◀");
+    await act(async () => { fireEvent.click(btn); });
+    expect(onToggleSidebar).toHaveBeenCalledTimes(1);
   });
 });

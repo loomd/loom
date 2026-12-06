@@ -27,9 +27,6 @@ export const importCliTool = (path: string): Promise<CliTool> =>
 
 export const scanPathEnv = (): Promise<CliTool[]> => invoke("scan_path_env");
 
-export const scanPathEnvAutoRegister = (): Promise<CliTool[]> =>
-	invoke("scan_path_env_auto_register");
-
 export const scanDirectory = (path: string): Promise<CliTool[]> =>
 	invoke("scan_directory", { path });
 

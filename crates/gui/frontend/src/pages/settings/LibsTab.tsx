@@ -80,8 +80,10 @@ export default function LibsTab() {
 				height: "100%",
 				gap: "20px",
 				minHeight: 0,
-				paddingLeft: "28px",
-				paddingRight: "12px",
+				width: "100%",
+				maxWidth: "1080px",
+				margin: "0 auto",
+				padding: "0 28px",
 			}}
 		>
 			{/* Left Column: Global Skills */}
@@ -91,8 +93,7 @@ export default function LibsTab() {
 					display: "flex",
 					flexDirection: "column",
 					gap: "12px",
-					borderRight: "1px solid var(--border-subtle)",
-					paddingRight: "20px",
+					paddingRight: "8px",
 					overflowY: "auto",
 				}}
 			>
@@ -101,8 +102,7 @@ export default function LibsTab() {
 						display: "flex",
 						justifyContent: "space-between",
 						alignItems: "center",
-						borderBottom: "1px solid var(--border-subtle)",
-						paddingBottom: "8px",
+						paddingBottom: "4px",
 					}}
 				>
 					<h3
@@ -291,8 +291,7 @@ export default function LibsTab() {
 						display: "flex",
 						justifyContent: "space-between",
 						alignItems: "center",
-						borderBottom: "1px solid var(--border-subtle)",
-						paddingBottom: "8px",
+						paddingBottom: "4px",
 					}}
 				>
 					<h3

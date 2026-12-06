@@ -261,7 +261,7 @@ export function FileExplorerPanel({
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
             <thead>
-              <tr style={{ borderBottom: '1px solid var(--border-subtle, #27272a)', textAlign: 'left', color: 'var(--text-secondary)' }}>
+              <tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}>
                 <th style={{ padding: '10px 14px', fontWeight: 600 }}>Name</th>
                 <th style={{ padding: '10px 14px', fontWeight: 600, width: '100px', textAlign: 'right' }}>Size</th>
               </tr>
@@ -273,7 +273,6 @@ export function FileExplorerPanel({
                   onDoubleClick={() => onFileDoubleClick(file)}
                   onContextMenu={(e) => onContextMenu(e, file)}
                   style={{
-                    borderBottom: '1px solid rgba(255, 255, 255, 0.02)',
                     cursor: 'pointer',
                   }}
                   className="file-row"
@@ -329,8 +328,7 @@ export function FileExplorerPanel({
                 padding: '4px 8px 6px 8px',
                 fontSize: '0.75rem',
                 color: 'var(--text-tertiary)',
-                borderBottom: '1px solid var(--border-subtle, #27272a)',
-                marginBottom: '4px',
+                marginBottom: '2px',
                 userSelect: 'none',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',

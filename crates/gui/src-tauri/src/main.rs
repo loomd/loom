@@ -137,18 +137,20 @@ fn import_cli_tool(path: String) -> Result<CliTool, String> {
 }
 
 #[tauri::command]
-fn scan_path_env() -> Result<Vec<CliTool>, String> {
-    cstore::scan_path_env().map_err(|e| e.to_string())
+async fn scan_path_env() -> Result<Vec<CliTool>, String> {
+    // PATH 目录遍历与配置写入为阻塞 IO，放到阻塞线程池执行，避免阻塞 UI 主线程。
+    tauri::async_runtime::spawn_blocking(cstore::scan_path_env)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn scan_path_env_auto_register() -> Result<Vec<CliTool>, String> {
-    cstore::scan_path_env_auto_register().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn scan_directory(path: String) -> Result<Vec<CliTool>, String> {
-    cstore::scan_directory(path).map_err(|e| e.to_string())
+async fn scan_directory(path: String) -> Result<Vec<CliTool>, String> {
+    tauri::async_runtime::spawn_blocking(move || cstore::scan_directory(path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1352,18 +1354,14 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
             serde_json::to_string(&res).map_err(|e| e.to_string())
         }
         "scan_path_env" => {
-            let res = scan_path_env()?;
-            serde_json::to_string(&res).map_err(|e| e.to_string())
-        }
-        "scan_path_env_auto_register" => {
-            let res = scan_path_env_auto_register()?;
+            let res = cstore::scan_path_env().map_err(|e| e.to_string())?;
             serde_json::to_string(&res).map_err(|e| e.to_string())
         }
         "scan_directory" => {
             let path = args["path"]
                 .as_str()
                 .ok_or_else(|| "Missing argument 'path'".to_string())?;
-            let res = scan_directory(path.to_string())?;
+            let res = cstore::scan_directory(path.to_string()).map_err(|e| e.to_string())?;
             serde_json::to_string(&res).map_err(|e| e.to_string())
         }
         "create_category" => {
@@ -2924,7 +2922,6 @@ fn main() {
             get_categories,
             import_cli_tool,
             scan_path_env,
-            scan_path_env_auto_register,
             scan_directory,
             create_category,
             assign_cli_category,

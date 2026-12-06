@@ -130,7 +130,7 @@ export default function EnvVarsPage() {
   };
 
 	return (
-		<div data-tour-target="env-vars-page" style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+		<div data-tour-target="env-vars-page" style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, width: '100%', maxWidth: '960px', margin: '0 auto' }}>
 			<div className="page-header">
 				<div>
 					<div className="page-title">{t('env.title')}</div>
@@ -187,7 +187,7 @@ export default function EnvVarsPage() {
                   style={{
                     display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                     padding: '10px 14px',
-                    borderBottom: isExpanded ? '1px solid var(--border-subtle)' : 'none',
+                    background: isExpanded ? 'var(--bg-elevated)' : 'transparent',
                     cursor: 'pointer', userSelect: 'none'
                   }}
                 >
@@ -229,14 +229,14 @@ export default function EnvVarsPage() {
 
                 {/* Values list */}
                 {isExpanded && (
-                <div style={{ padding: '0 14px' }}>
+                <div style={{ padding: '4px 14px 10px' }}>
                   {/* Column header */}
                   <div style={{
                     display: 'grid',
                     gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto',
                     gap: 12,
                     alignItems: 'center',
-                    padding: '8px 10px'
+                    padding: '6px 10px'
                   }}>
                     <span style={{ ...columnHeaderStyle, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t('env.table.value')}</span>
                     <span style={{ ...columnHeaderStyle, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t('env.table.desc')}</span>
@@ -250,8 +250,8 @@ export default function EnvVarsPage() {
                         gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto',
                         gap: 12,
                         alignItems: 'center',
-                        padding: '7px 10px',
-                        borderTop: '1px solid var(--border-subtle)'
+                        padding: '6px 10px',
+                        borderRadius: 'var(--radius-sm)'
                       }}
                     >
                       <div style={{ fontFamily: 'monospace', fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

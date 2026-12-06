@@ -176,6 +176,9 @@ const zhDict: Dictionary = {
 	"temp.modal.general": "常规配置",
 	"temp.modal.argsTab": "执行参数与工作目录",
 	"temp.modal.envTab": "环境变量",
+	"temp.modal.preview": "执行预览",
+	"temp.modal.envMode.inherit": "继承",
+	"temp.modal.envMode.isolated": "隔离",
 	"db.tool.alias": "自定义指令名（Alias）",
 	"db.tool.aliasPlaceholder":
 		"例如：gemini1（设置后可用 loom gemini1 直接运行此工具）",
@@ -739,6 +742,9 @@ const enDict: Dictionary = {
 	"temp.modal.general": "General Config",
 	"temp.modal.argsTab": "Arguments & Working Directory",
 	"temp.modal.envTab": "Environment Variables",
+	"temp.modal.preview": "Execution Preview",
+	"temp.modal.envMode.inherit": "Inherit",
+	"temp.modal.envMode.isolated": "Isolated",
 	"db.tool.alias": "Custom Alias",
 	"db.tool.aliasPlaceholder":
 		"e.g. gemini1 (allows running this tool via loom gemini1)",
