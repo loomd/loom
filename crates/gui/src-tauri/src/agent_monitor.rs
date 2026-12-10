@@ -521,8 +521,9 @@ pub fn is_zcode_session_id(session_id: &str) -> bool {
     session_id.starts_with(ZCODE_SESSION_PREFIX)
 }
 
-/// zcode 回合超过该时长仍未结束即视为陈旧（进程被强杀时不会写结束事件）。
-const ZCODE_TURN_STALE_MS: i64 = 15 * 60 * 1000;
+/// zcode 回合超过该时长仍没有任何新事件即视为不再进行
+/// （进程被强杀时不会写结束事件，需要兜底清理）。
+const ZCODE_TURN_STALE_MS: i64 = 2 * 60 * 60 * 1000;
 
 /// 读取 zcode 运行时日志目录（`~/.zcode/cli/log`）。
 fn get_zcode_log_dir() -> Option<PathBuf> {
@@ -574,6 +575,35 @@ fn parse_iso8601_utc_ms(ts: &str) -> Option<i64> {
     Some((days * 86400 + hour * 3600 + minute * 60 + second) * 1000 + millis)
 }
 
+/// zcode 回合生命周期事件分类。
+#[derive(Clone, Copy, PartialEq)]
+enum ZcodeTurnEvent {
+    /// 回合开始（`turn.started`）
+    Started,
+    /// 回合进行中（`turn.phase.started` / `turn.phase.completed`）
+    Phase,
+    /// 回合结束（`turn.completed` / `turn.failed`）
+    Completed,
+}
+
+/// 判断运行时日志里的事件是否为回合生命周期事件。
+fn classify_zcode_turn_event(event: &str) -> Option<ZcodeTurnEvent> {
+    match event {
+        "turn.started" => Some(ZcodeTurnEvent::Started),
+        "turn.phase.started" | "turn.phase.completed" => Some(ZcodeTurnEvent::Phase),
+        "turn.completed" | "turn.failed" => Some(ZcodeTurnEvent::Completed),
+        _ => None,
+    }
+}
+
+/// zcode 会话 -> (回合起始时间戳, 最近一次回合事件时间戳)。
+///
+/// zcode 运行时日志按天累积，且被本机所有 zcode 进程共享（Loom 里的终端与独立客户端
+/// 写同一份日志），单次轮询只看文件尾部 2MB 窗口，长回合的 `turn.started`
+/// 会被后续输出挤出窗口，导致灯态在回合中途误回落为「停顿中」。
+/// 这里跨轮询保留在飞回合，直到日志里出现对应的 `turn.completed` / `turn.failed`。
+static ZCODE_TURN_ACTIVITY: OnceLock<Mutex<HashMap<String, (i64, i64)>>> = OnceLock::new();
+
 /// 扫描 zcode 运行时日志，返回「已开始但未结束」的回合：`session_id -> 回合起始时间戳(ms)`。
 ///
 /// zcode 的 `turn_usage` / `model_usage` / `tool_usage` 都是回合结束后才落库，
@@ -611,13 +641,10 @@ fn zcode_busy_turns() -> Option<HashMap<String, i64>> {
         }
         files.push((modified, path));
     }
-    if files.is_empty() {
-        return Some(HashMap::new());
-    }
     files.sort_by_key(|f| f.0);
 
-    // (session_id, turn_id) -> 起始时间戳
-    let mut started: HashMap<(String, String), i64> = HashMap::new();
+    // 每个会话在尾部窗口内最后一次出现的回合生命周期事件
+    let mut last_event: HashMap<String, (ZcodeTurnEvent, i64)> = HashMap::new();
 
     for (_, path) in files {
         let content = match std::fs::read_to_string(&path) {
@@ -639,7 +666,7 @@ fn zcode_busy_turns() -> Option<HashMap<String, i64>> {
 
         for line in tail.lines() {
             // 先做廉价的字符串预筛，避免对绝大多数行做 JSON 解析
-            if !(line.contains("turn.started") || line.contains("turn.completed") || line.contains("turn.failed")) {
+            if !line.contains("turn.") {
                 continue;
             }
             let value: serde_json::Value = match serde_json::from_str(line) {
@@ -647,38 +674,58 @@ fn zcode_busy_turns() -> Option<HashMap<String, i64>> {
                 Err(_) => continue,
             };
             let event = value.get("event").and_then(|v| v.as_str()).unwrap_or("");
+            let kind = match classify_zcode_turn_event(event) {
+                Some(k) => k,
+                None => continue,
+            };
             let session_id = value.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
-            let turn_id = value.get("turnId").and_then(|v| v.as_str()).unwrap_or("");
-            if session_id.is_empty() || turn_id.is_empty() {
+            if session_id.is_empty() {
                 continue;
             }
-            let key = (session_id.to_string(), turn_id.to_string());
-            match event {
-                "turn.started" => {
-                    let ts = value
-                        .get("timestamp")
-                        .and_then(|v| v.as_str())
-                        .and_then(parse_iso8601_utc_ms)
-                        .unwrap_or_else(now_ms);
-                    started.insert(key, ts);
-                }
-                "turn.completed" | "turn.failed" => {
-                    started.remove(&key);
-                }
-                _ => {}
+            let ts = value
+                .get("timestamp")
+                .and_then(|v| v.as_str())
+                .and_then(parse_iso8601_utc_ms)
+                .unwrap_or_else(now_ms);
+            let entry = last_event.entry(session_id.to_string()).or_insert((kind, ts));
+            if ts >= entry.1 {
+                *entry = (kind, ts);
             }
         }
     }
 
-    let now = now_ms();
-    let mut busy: HashMap<String, i64> = HashMap::new();
-    for ((session_id, _turn_id), ts) in started {
-        if now - ts > ZCODE_TURN_STALE_MS {
-            continue;
+    // 跨轮询合并：回合开始的记为在飞，回合结束的清除，
+    // 进行中（阶段事件）的刷新最近活动时间。
+    let mut activity = ZCODE_TURN_ACTIVITY
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    for (session_id, (kind, ts)) in last_event {
+        match kind {
+            ZcodeTurnEvent::Completed => {
+                activity.remove(&session_id);
+            }
+            ZcodeTurnEvent::Started => {
+                activity.insert(session_id, (ts, ts));
+            }
+            ZcodeTurnEvent::Phase => {
+                activity
+                    .entry(session_id)
+                    .and_modify(|e| e.1 = e.1.max(ts))
+                    .or_insert((ts, ts));
+            }
         }
-        let entry = busy.entry(session_id).or_insert(ts);
-        if *entry < ts {
-            *entry = ts;
+    }
+
+    // 兜底清理：进程被强杀时不会写结束事件
+    let now = now_ms();
+    activity.retain(|_, (_, last_at)| now - *last_at <= ZCODE_TURN_STALE_MS);
+
+    let mut busy: HashMap<String, i64> = HashMap::new();
+    for (session_id, (started_at, _)) in activity.iter() {
+        let entry = busy.entry(session_id.clone()).or_insert(*started_at);
+        if *entry < *started_at {
+            *entry = *started_at;
         }
     }
     Some(busy)
@@ -2715,6 +2762,7 @@ mod tests {
     #[test]
     fn test_zcode_busy_turns_from_runtime_log() {
         let _lock = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        clear_zcode_turn_activity();
 
         let tmp_dir = std::env::temp_dir().join(format!("loom-zcode-log-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp_dir);
@@ -2747,6 +2795,133 @@ mod tests {
         assert!(busy.contains_key("sess_busy"));
         // 已经完成 → 不在忙碌集合里
         assert!(!busy.contains_key("sess_done"));
+        clear_zcode_turn_activity();
+    }
+
+    /// 清空跨轮询缓存的在飞回合状态，避免用例之间互相影响。
+    fn clear_zcode_turn_activity() {
+        ZCODE_TURN_ACTIVITY
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    /// 构造 zcode 运行时日志目录，返回 (临时根目录, 日志文件路径)。
+    fn setup_zcode_log_dir(tag: &str) -> (PathBuf, PathBuf) {
+        let tmp_dir = std::env::temp_dir().join(format!("loom-zcode-log-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let log_dir = tmp_dir.join("cli").join("log");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let log_path = log_dir.join("zcode-2026-12-10.jsonl");
+        (tmp_dir, log_path)
+    }
+
+    #[test]
+    fn test_zcode_busy_turns_survives_log_window_advance() {
+        let _lock = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        clear_zcode_turn_activity();
+
+        let (tmp_dir, log_path) = setup_zcode_log_dir("window");
+        let turn_started = format!(
+            r#"{{"timestamp":"{}","event":"turn.started","sessionId":"sess_long","turnId":"turn_1"}}"#,
+            iso8601_utc_now()
+        );
+        std::fs::write(&log_path, format!("{}\n", turn_started)).unwrap();
+
+        let previous = std::env::var("ZCODE_DATA_BASE_DIR").ok();
+        std::env::set_var("ZCODE_DATA_BASE_DIR", &tmp_dir);
+
+        // 首轮：turn.started 位于尾部窗口内 → 回合进行中
+        let busy = zcode_busy_turns().expect("应能读取运行时日志");
+        assert!(busy.contains_key("sess_long"));
+
+        // 追加超过尾部窗口（2MB）的无关输出，把 turn.started 挤出窗口
+        let filler = "x".repeat(64 * 1024);
+        let mut content = std::fs::read_to_string(&log_path).unwrap();
+        for _ in 0..40 {
+            content.push_str(&filler);
+            content.push('\n');
+        }
+        std::fs::write(&log_path, content).unwrap();
+
+        // 次轮：即使 turn.started 已滑出窗口，仍在进行的回合也必须保持判定
+        let busy = zcode_busy_turns().expect("应能读取运行时日志");
+        assert!(busy.contains_key("sess_long"));
+
+        match previous {
+            Some(v) => std::env::set_var("ZCODE_DATA_BASE_DIR", v),
+            None => std::env::remove_var("ZCODE_DATA_BASE_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        clear_zcode_turn_activity();
+    }
+
+    #[test]
+    fn test_zcode_busy_turns_from_phase_events() {
+        let _lock = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        clear_zcode_turn_activity();
+
+        let (tmp_dir, log_path) = setup_zcode_log_dir("phase");
+        // turn.started 已滑出窗口，只剩进行中的阶段事件
+        let phase = format!(
+            r#"{{"timestamp":"{}","event":"turn.phase.started","sessionId":"sess_phase","turnId":"turn_1","context":{{"phase":"context_initialization"}}}}"#,
+            iso8601_utc_now()
+        );
+        std::fs::write(&log_path, format!("{}\n", phase)).unwrap();
+
+        let previous = std::env::var("ZCODE_DATA_BASE_DIR").ok();
+        std::env::set_var("ZCODE_DATA_BASE_DIR", &tmp_dir);
+
+        let busy = zcode_busy_turns().expect("应能读取运行时日志");
+        assert!(busy.contains_key("sess_phase"));
+
+        match previous {
+            Some(v) => std::env::set_var("ZCODE_DATA_BASE_DIR", v),
+            None => std::env::remove_var("ZCODE_DATA_BASE_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        clear_zcode_turn_activity();
+    }
+
+    #[test]
+    fn test_zcode_busy_turns_cleared_after_completion() {
+        let _lock = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        clear_zcode_turn_activity();
+
+        let (tmp_dir, log_path) = setup_zcode_log_dir("complete");
+        let turn_started = format!(
+            r#"{{"timestamp":"{}","event":"turn.started","sessionId":"sess_finish","turnId":"turn_1"}}"#,
+            iso8601_utc_now()
+        );
+        std::fs::write(&log_path, format!("{}\n", turn_started)).unwrap();
+
+        let previous = std::env::var("ZCODE_DATA_BASE_DIR").ok();
+        std::env::set_var("ZCODE_DATA_BASE_DIR", &tmp_dir);
+
+        // 回合进行中
+        let busy = zcode_busy_turns().expect("应能读取运行时日志");
+        assert!(busy.contains_key("sess_finish"));
+
+        // 回合结束事件写入后应立即解除
+        let turn_completed = format!(
+            r#"{{"timestamp":"{}","event":"turn.completed","sessionId":"sess_finish","turnId":"turn_1"}}"#,
+            iso8601_utc_now()
+        );
+        let mut content = std::fs::read_to_string(&log_path).unwrap();
+        content.push_str(&turn_completed);
+        content.push('\n');
+        std::fs::write(&log_path, content).unwrap();
+
+        let busy = zcode_busy_turns().expect("应能读取运行时日志");
+        assert!(!busy.contains_key("sess_finish"));
+
+        match previous {
+            Some(v) => std::env::set_var("ZCODE_DATA_BASE_DIR", v),
+            None => std::env::remove_var("ZCODE_DATA_BASE_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        clear_zcode_turn_activity();
     }
 
     #[test]

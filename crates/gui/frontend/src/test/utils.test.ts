@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildZcodeResumeArgs, isUuidFormat, mergeCliArgs, projectPathKey } from "../utils";
+import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, isUuidFormat, mergeCliArgs, projectPathKey } from "../utils";
 
 describe("mergeCliArgs", () => {
   it("merges empty arrays", () => {
@@ -242,4 +242,30 @@ describe("isUuidFormat", () => {
   });
 });
 
+describe("detectAgentTypeFromText", () => {
+  it("识别 zcode 模板名中的模型厂商后缀，不会被误判成 mcode", () => {
+    // zcode 模板名带 MiniMax 后缀，小写后含 "minimax"，必须优先命中 zcode
+    expect(detectAgentTypeFromText("zcode minimax-m3.1-flash")).toBe("zcode");
+    expect(detectAgentTypeFromText("zcode MiniMax-M3.1-Flash")).toBe("zcode");
+    expect(detectAgentTypeFromText("zcode MiniMax-M4")).toBe("zcode");
+    expect(detectAgentTypeFromText("zcode minimax-m4 --model loom/MiniMax-M4")).toBe("zcode");
+  });
 
+  it("识别 mcode 终端", () => {
+    expect(detectAgentTypeFromText("mcode minimax-m3.1-flash")).toBe("mcode");
+    expect(detectAgentTypeFromText("c:\\users\\me\\.minimax-code\\mcode.cmd")).toBe("mcode");
+  });
+
+  it("识别 agy 与 opencode 终端", () => {
+    expect(detectAgentTypeFromText("agy gemini-4-hydrogen-high")).toBe("agy");
+    expect(detectAgentTypeFromText("antigravity-cli")).toBe("agy");
+    expect(detectAgentTypeFromText("opencode")).toBe("opencode");
+  });
+
+  it("非 Agent 终端返回 undefined", () => {
+    expect(detectAgentTypeFromText("powershell -NoLogo")).toBeUndefined();
+    expect(detectAgentTypeFromText("")).toBeUndefined();
+    expect(detectAgentTypeFromText(undefined)).toBeUndefined();
+    expect(detectAgentTypeFromText(null)).toBeUndefined();
+  });
+});
