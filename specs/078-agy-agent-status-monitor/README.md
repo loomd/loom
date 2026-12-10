@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: complete
 created: 2026-11-15
 priority: high
 tags:
@@ -8,7 +8,15 @@ tags:
 - backend
 - frontend
 - agy
+created_at: 2026-12-10T03:36:38.543717500Z
+updated_at: 2026-12-10T03:36:38.543717500Z
+completed_at: 2026-12-10T03:36:38.543717500Z
+transitions:
+- status: complete
+  at: 2026-12-10T03:36:38.543717500Z
 ---
+
+
 
 # 078: Antigravity CLI (agy) 灯态与会话监控体系适配
 
@@ -22,9 +30,7 @@ Loom 现已在侧边栏终端全面支持 OpenCode 与 MiniMax Code (mcode) 的�
 - **工作区匹配**：`workspace_uris LIKE '%<project_root_path>%'`（兼容 URL 编码及反斜杠/正斜杠差异）
 - **状态字段映射**：
   - `status == "CASCADE_RUN_STATUS_RUNNING"` 或 `not_fully_idle == 1`：映射为 `AgentState::Running`（翠绿呼吸灯）
-  - `status == "CASCADE_RUN_STATUS_IDLE"`：
-    - 更新时间在 15 秒内：映射为 `AgentState::Waiting`（天蓝静灯）
-    - 超过 15 秒无更新：映射为 `AgentState::Idle`（紫色静灯）
+  - `status == "CASCADE_RUN_STATUS_IDLE"`（或其他非运行/非错误态）：统一映射为 `AgentState::Waiting`（天蓝静灯，当前版本已统一使用 `Waiting` 表示空闲/待输入，不再单独使用紫色 `Idle` 灯态）
   - `killed == 1`：映射为 `AgentState::Error`（红静灯）
 - **会话标题查询**：
   - 优先读取 `title`，若为空则取 `preview` 的前 30 个字符作为会话名称。

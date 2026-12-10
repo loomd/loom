@@ -1,11 +1,15 @@
 ---
-status: planned
+status: complete
 created: 2026-08-19
 priority: high
 tags:
 - gui updater frontend rust
 created_at: 2026-08-19T08:19:23.316852100Z
-updated_at: 2026-08-19T08:19:23.316852100Z
+updated_at: 2026-12-10T03:41:17.962274200Z
+completed_at: 2026-12-10T03:41:17.962274200Z
+transitions:
+- status: complete
+  at: 2026-12-10T03:41:17.962274200Z
 ---
 
 # 更新后 What's New 通知
@@ -17,8 +21,8 @@ updated_at: 2026-08-19T08:19:23.316852100Z
 ## Requirements
 
 ### 子功能拆分
-- [ ] 064-063a-whats-new-rust-storage：Rust 侧持久化上次运行版本 + whats-new 内容文件读取命令
-- [ ] 065-063b-whats-new-frontend-dialog：前端启动对比逻辑 + What's New 弹窗展示
+- [x] 064-063a-whats-new-rust-storage：Rust 侧持久化上次运行版本 + whats-new 内容文件读取命令
+- [x] 065-063b-whats-new-frontend-dialog：前端启动对比逻辑 + What's New 弹窗展示
 
 ## Non-Goals
 
@@ -37,8 +41,8 @@ updated_at: 2026-08-19T08:19:23.316852100Z
 
 ## Acceptance Criteria
 
-- [ ] 更新后重启首次启动弹出 What's New 弹窗，展示当前版本对应 md 内容
-- [ ] 全新安装与版本未变化时不弹窗
-- [ ] 弹窗关闭后记录最新版本，下次启动不再重复弹出
-- [ ] 本地 debug 可强制弹出验证内容效果
-- [ ] 全部测试通过（cargo test / clippy、前端 build / test / lint）
+- [x] 更新后重启首次启动弹出 What's New 弹窗，展示当前版本对应 md 内容
+- [x] 全新安装与版本未变化时不弹窗
+- [x] 弹窗关闭后记录最新版本，下次启动不再重复弹出
+- [x] 本地 debug 可强制弹出验证内容效果
+- [x] 全部测试通过（cargo test / clippy、前端 build / test / lint）

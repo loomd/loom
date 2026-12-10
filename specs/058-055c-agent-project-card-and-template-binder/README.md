@@ -1,5 +1,5 @@
 ---
-status: planned
+status: archived
 created: 2026-08-13
 priority: high
 tags:
@@ -10,8 +10,9 @@ tags:
 - gui
 parent: 055-agent-auto-config-skill-ecosystem
 created_at: 2026-08-13T13:58:04.075489800Z
-updated_at: 2026-08-13T13:58:04.186638500Z
+updated_at: 2026-12-10T03:40:49.874511200Z
 ---
+
 
 # 项目面板 Agent 快捷卡片与自动模板绑定及操作闭环
 

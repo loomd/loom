@@ -1,5 +1,5 @@
 ---
-status: planned
+status: complete
 created: 2026-10-27
 priority: high
 tags:
@@ -10,7 +10,11 @@ tags:
 - tauri
 - hermes
 created_at: 2026-10-27T01:52:59.459502800Z
-updated_at: 2026-10-27T01:52:59.459502800Z
+updated_at: 2026-12-10T03:41:17.967811100Z
+completed_at: 2026-12-10T03:41:17.967811100Z
+transitions:
+- status: complete
+  at: 2026-12-10T03:41:17.967811100Z
 ---
 
 # 077-feishu-bot-agent-bridge: 飞书机器人 Agent 对话桥接（Hermes 页面）
@@ -80,29 +84,29 @@ updated_at: 2026-10-27T01:52:59.459502800Z
 ## Requirements
 
 ### 侧边栏与页面
-- [ ] 新增 Page 类型 `"hermes"`，`Sidebar.tsx` 中在「+ 注册项目」按钮与「远程连接」按钮之间新增「Hermes」按钮。
-- [ ] `App.tsx` 中注册 `"hermes"` 页面路由，渲染 `HermesPage` 组件。
-- [ ] 页面布局：顶部凭证配置 → 中部工作区选择 → 核心启停按钮 → 状态指示 → 消息日志。
+- [x] 新增 Page 类型 `"hermes"`，`Sidebar.tsx` 中在「+ 注册项目」按钮与「远程连接」按钮之间新增「Hermes」按钮。
+- [x] `App.tsx` 中注册 `"hermes"` 页面路由，渲染 `HermesPage` 组件。
+- [x] 页面布局：顶部凭证配置 → 中部工作区选择 → 核心启停按钮 → 状态指示 → 消息日志。
 
 ### 飞书连接与消息处理
-- [ ] 飞书事件接收：支持 WebSocket 长连接模式，订阅 `im.message.receive_v1` 事件，解析 @机器人 的文本消息。
-- [ ] 飞书消息回复：通过飞书 API（`POST /open-apis/im/v1/messages`）将 Agent 回复发送回对应的聊天（支持单聊直接回复和群聊 reply 回复）。
-- [ ] 流式回复策略：Agent 输出较长时，先发送「正在思考...」占位消息，完成后通过 `PATCH /open-apis/im/v1/messages/:message_id` 更新为最终内容；超长内容分段发送。
+- [x] 飞书事件接收：支持 WebSocket 长连接模式，订阅 `im.message.receive_v1` 事件，解析 @机器人 的文本消息。
+- [x] 飞书消息回复：通过飞书 API（`POST /open-apis/im/v1/messages`）将 Agent 回复发送回对应的聊天（支持单聊直接回复和群聊 reply 回复）。
+- [x] 流式回复策略：Agent 输出较长时，先发送「正在思考...」占位消息，完成后通过 `PATCH /open-apis/im/v1/messages/:message_id` 更新为最终内容；超长内容分段发送。
 
 ### ACP 协议桥接
-- [ ] ACP 子进程管理：拉起 `mcode acp` 子进程，完成 ACP 握手（`initialize` → `notifications/initialized` → `session/new`），管理会话生命周期。
-- [ ] ACP 协议翻译：将飞书用户消息翻译为 `session/prompt`，将 `session/update` 的 `agent_message_chunk` 增量流聚合为完整回复文本。
-- [ ] 多会话隔离：按飞书 `chat_id` + `user_id` 维度隔离 ACP 会话，不同用户/群的对话互不干扰。每个隔离维度独立维护一个 ACP session。
-- [ ] 权限请求处理：ACP `session/request_permission` 事件转化为飞书交互卡片（card message），用户点击按钮完成审批，响应回传至 ACP。
+- [x] ACP 子进程管理：拉起 `mcode acp` 子进程，完成 ACP 握手（`initialize` → `notifications/initialized` → `session/new`），管理会话生命周期。
+- [x] ACP 协议翻译：将飞书用户消息翻译为 `session/prompt`，将 `session/update` 的 `agent_message_chunk` 增量流聚合为完整回复文本。
+- [x] 多会话隔离：按飞书 `chat_id` + `user_id` 维度隔离 ACP 会话，不同用户/群的对话互不干扰。每个隔离维度独立维护一个 ACP session。
+- [x] 权限请求处理：ACP `session/request_permission` 事件转化为飞书交互卡片（card message），用户点击按钮完成审批，响应回传至 ACP。
 
 ### 配置与持久化
-- [ ] Hermes 配置（App ID、App Secret、默认工作区路径、是否自启动）持久化到 `loom.json` 的 `hermes` 字段或独立的 `hermes-config.json`。
-- [ ] App Secret 在前端脱敏显示（仅显示末四位），存储时加密或使用系统密钥链。
+- [x] Hermes 配置（App ID、App Secret、默认工作区路径、是否自启动）持久化到 `loom.json` 的 `hermes` 字段或独立的 `hermes-config.json`（实际为 `hermes.json`）。
+- [x] App Secret 在前端脱敏显示（仅显示末四位），存储时加密或使用系统密钥链。
 
 ### 异常处理与自愈
-- [ ] ACP 子进程崩溃自动重启（最多 3 次，之后提示用户手动重启）。
-- [ ] 飞书长连接断线自动重连（指数退避，最大间隔 30 秒）。
-- [ ] 错误状态实时反馈到 Hermes 页面（连接失败原因、子进程退出码等）。
+- [x] ACP 子进程崩溃自动重启（最多 3 次，之后提示用户手动重启）。
+- [x] 飞书长连接断线自动重连（指数退避，最大间隔 30 秒）。
+- [x] 错误状态实时反馈到 Hermes 页面（连接失败原因、子进程退出码等）。
 
 ## Non-Goals
 - 不修改 `mcode acp` 本身，仅通过 stdin/stdout 与其交互。
@@ -148,12 +152,12 @@ updated_at: 2026-10-27T01:52:59.459502800Z
 ```
 
 ## Acceptance Criteria
-- [ ] 侧边栏在「+ 注册项目」与「远程连接」之间显示「Hermes」按钮，点击进入 Hermes 管理页面。
-- [ ] 在 Hermes 页面填入飞书 App ID / App Secret 并选择工作区后，点击启动，飞书机器人能成功上线。
-- [ ] 用户在飞书单聊中向机器人发送消息，Loom 通过 `mcode acp` 产出 Agent 回复，回复显示在飞书聊天中。
-- [ ] 用户在飞书群聊中 @机器人 发消息，机器人能识别并以回复消息的形式响应。
-- [ ] Agent 输出较长时，用户先看到「正在思考...」占位消息，完成后更新为最终内容。
-- [ ] 不同用户/群的对话互相隔离，不会串会话。
-- [ ] ACP 子进程异常退出后能自动重启并恢复服务，Hermes 页面实时显示错误状态。
-- [ ] 飞书长连接断线后能自动重连，页面状态指示同步更新。
-- [ ] 点击停止服务时，子进程和飞书连接干净退出。
+- [x] 侧边栏在「+ 注册项目」与「远程连接」之间显示「Hermes」按钮，点击进入 Hermes 管理页面。
+- [x] 在 Hermes 页面填入飞书 App ID / App Secret 并选择工作区后，点击启动，飞书机器人能成功上线。
+- [x] 用户在飞书单聊中向机器人发送消息，Loom 通过 `mcode acp` 产出 Agent 回复，回复显示在飞书聊天中。
+- [x] 用户在飞书群聊中 @机器人 发消息，机器人能识别并以回复消息的形式响应。
+- [x] Agent 输出较长时，用户先看到「正在思考...」占位消息，完成后更新为最终内容。
+- [x] 不同用户/群的对话互相隔离，不会串会话。
+- [x] ACP 子进程异常退出后能自动重启并恢复服务，Hermes 页面实时显示错误状态。
+- [x] 飞书长连接断线后能自动重连，页面状态指示同步更新。
+- [x] 点击停止服务时，子进程和飞书连接干净退出。

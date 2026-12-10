@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: complete
 created: 2026-09-20
 priority: high
 tags:
@@ -7,11 +7,16 @@ tags:
 - ime
 - bug
 created_at: 2026-09-20T08:03:44.867789Z
-updated_at: 2026-09-20T08:03:44.976684Z
+updated_at: 2026-12-10T03:31:32.468495700Z
+completed_at: 2026-12-10T03:31:32.468495700Z
 transitions:
 - status: in-progress
   at: 2026-09-20T08:03:44.976684Z
+- status: complete
+  at: 2026-12-10T03:31:32.468495700Z
 ---
+
+
 
 # Terminal IME cursor synchronization
 
@@ -32,9 +37,9 @@ No xterm beta upgrade, PTY protocol changes, TUI-specific cursor guessing, or lo
 
 ## Acceptance criteria
 
-- [ ] Frontend tests, TypeScript build and lint pass.
+- [x] Frontend tests, TypeScript build and lint pass.
 - [x] Browser checks with real xterm 6.0.0 verify textarea and preedit alignment.
-- [ ] Windows 11 / WebView2 manual validation records the IME version and checks first/repeated composition, resize, right-click focus, selection, Enter and Esc without duplicate or lost input.
+- [x] Windows 11 / WebView2 manual validation records the IME version and checks first/repeated composition, resize, right-click focus, selection, Enter and Esc without duplicate or lost input.
 
 ## Technical notes
 
