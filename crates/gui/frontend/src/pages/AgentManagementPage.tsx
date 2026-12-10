@@ -50,7 +50,6 @@ const AGENT_DISPLAY_NAMES: Record<string, string> = {
   mcode: 'MiniMax Code',
   zcode: 'ZCode',
   agy: 'Antigravity CLI',
-  'agy-gemini': 'Antigravity CLI (自定义 API)',
   opencode: 'OpenCode',
 };
 
@@ -58,6 +57,14 @@ const AGENT_CONFIG_FILENAMES: Record<'mcode' | 'zcode' | 'agy' | 'opencode', str
   mcode: 'config.yaml',
   zcode: 'provider_config.json',
   agy: 'settings.json',
+  opencode: 'opencode.json',
+};
+
+/** 「保存并绑定」按钮上标注的目标配置文件名：agy 实际写入的是独立的 settings.gemini.json。 */
+const AGENT_SAVE_CONFIG_FILENAMES: Record<'mcode' | 'zcode' | 'agy' | 'opencode', string> = {
+  mcode: 'config.yaml',
+  zcode: 'provider_config.json',
+  agy: 'settings.gemini.json',
   opencode: 'opencode.json',
 };
 
@@ -138,7 +145,10 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
 
   const handleOpenConfigEditor = useCallback(async (agentKey: string, knownPath?: string) => {
     const key = agentKey.toLowerCase();
-    const displayName = AGENT_DISPLAY_NAMES[key] || agentKey;
+    const displayName =
+      key === 'agy-gemini'
+        ? t('agents.displayName.agyGemini')
+        : AGENT_DISPLAY_NAMES[key] || agentKey;
     try {
       const discoveredExtraPath =
         key === 'agy-gemini'
@@ -150,14 +160,14 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
         discovery?.agents.find((a) => a.name.toLowerCase() === key)?.config_path ||
         (await getAgentConfigPath(key));
       if (!filePath) {
-        toast.error(`未能获取 ${displayName} 的配置文件路径`);
+        toast.error(t('agents.toast.configPathFailed', { name: displayName }));
         return;
       }
       setEditingConfig({ agentName: displayName, filePath });
     } catch (err) {
-      toast.error(`打开配置文件失败: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(t('agents.toast.openConfigFailed', { error: err instanceof Error ? err.message : String(err) }));
     }
-  }, [discovery, toast]);
+  }, [discovery, toast, t]);
 
   const handleSelectTargetAgent = (agentKey: 'opencode' | 'mcode' | 'agy' | 'zcode') => {
     setTargetAgent(agentKey);
@@ -229,9 +239,9 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
       setDiscovery(res);
       await syncDiscoveredAgents(res.agents);
     } catch (err) {
-      toast.error(err?.toString() || '加载 Agent 发现状态失败');
+      toast.error(err?.toString() || t('agents.toast.loadDiscoveryFailed'));
     }
-  }, [toast, syncDiscoveredAgents]);
+  }, [toast, syncDiscoveredAgents, t]);
 
   const checkLatestVersions = useCallback(async () => {
     const agentsToCheck = ['mcode', 'zcode', 'agy', 'opencode'];
@@ -289,7 +299,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
           }
         })
         .catch(err => {
-          if (!cancelled) toast.error(err?.toString() || '加载 Agent 发现状态失败');
+          if (!cancelled) toast.error(err?.toString() || t('agents.toast.loadDiscoveryFailed'));
         });
 
       Promise.resolve().then(() => {
@@ -320,7 +330,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
     return () => {
       cancelled = true;
     };
-  }, [active, toast, syncDiscoveredAgents, checkLatestVersions]);
+  }, [active, toast, syncDiscoveredAgents, checkLatestVersions, t]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -339,9 +349,9 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
     try {
       const updatedCount = await triggerInjectLoomSkills();
       await loadSkillPaths();
-      toast.success(`Skill 注入/检查完成！修改或更新了 ${updatedCount} 个文件`);
+      toast.success(t('agents.toast.skillInjectSuccess', { count: updatedCount }));
     } catch (err: unknown) {
-      toast.error(`Skill 注入失败: ${err}`);
+      toast.error(t('agents.toast.skillInjectFailed', { error: String(err) }));
     } finally {
       setInjectingSkill(false);
     }
@@ -352,9 +362,9 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
     try {
       const s = await installLoomCli();
       setCliStatus(s);
-      toast.success(`loom CLI v${s.version} 安装成功`);
+      toast.success(t('agents.toast.cliInstallSuccess', { version: s.version }));
     } catch (err: unknown) {
-      toast.error(`loom CLI 安装失败: ${err}`);
+      toast.error(t('agents.toast.cliInstallFailed', { error: String(err) }));
     } finally {
       setInstallingCli(false);
     }
@@ -363,7 +373,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
   const handleFetchModels = async () => {
     const rawUrl = baseUrl.trim();
     if (!rawUrl) {
-      toast.error('请输入 Base URL');
+      toast.error(t('agents.toast.baseUrlRequired'));
       return;
     }
     const cleanUrl = targetAgent === 'agy' ? normalizeAgyBaseUrl(rawUrl) : cleanBaseUrlComment(rawUrl);
@@ -377,12 +387,12 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
       setModels(res);
       if (res.length > 0) {
         setSelectedModels([]);
-        toast.success(`获取成功！检索到 ${res.length} 个可用模型`);
+        toast.success(t('agents.toast.fetchModelsSuccess', { count: res.length }));
       } else {
-        toast.error('未检索到任何可用模型，请检查 Base URL / Key / 协议兼容性');
+        toast.error(t('agents.toast.fetchModelsEmpty'));
       }
     } catch (err: unknown) {
-      toast.error(`模型拉取失败: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(t('agents.toast.fetchModelsFailed', { error: err instanceof Error ? err.message : String(err) }));
     } finally {
       setFetchingModels(false);
     }
@@ -410,22 +420,22 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
     }
 
     if (!providerId.trim() || !cleanUrl.trim() || selectedModels.length === 0) {
-      toast.error('请完整填写 Provider、Base URL 并至少选择一个模型');
+      toast.error(t('agents.toast.formIncomplete'));
       return;
     }
 
     if (targetAgent === 'mcode' && protocol === 'gemini') {
-      toast.error('mcode 暂不支持 Gemini 协议，请选择 OpenAI 兼容或 Anthropic 协议');
+      toast.error(t('agents.toast.mcodeNoGemini'));
       return;
     }
 
     if (targetAgent === 'zcode' && protocol === 'gemini') {
-      toast.error('zcode 暂不支持 Gemini 协议，请选择 OpenAI 兼容或 Anthropic 协议');
+      toast.error(t('agents.toast.zcodeNoGemini'));
       return;
     }
 
     if (targetAgent === 'agy' && protocol !== 'gemini') {
-      toast.error('agy 暂时仅支持 Gemini 协议');
+      toast.error(t('agents.toast.agyOnlyGemini'));
       return;
     }
 
@@ -434,16 +444,16 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
       let agySettingsPath = '';
       if (targetAgent === 'mcode') {
         await configureMcodeProvider(providerId, cleanUrl, apiKey, selectedModels, protocol);
-        toast.success(`已自动写入 config.yaml 配置文件！(协议: ${protocol}, 已配置 ${selectedModels.length} 个模型)`);
+        toast.success(t('agents.toast.savedConfig', { file: 'config.yaml', protocol, count: selectedModels.length }));
       } else if (targetAgent === 'zcode') {
         await configureZcodeProvider(providerId, cleanUrl, apiKey, selectedModels, protocol);
-        toast.success(`已自动写入 provider_config.json 配置文件！(协议: ${protocol}, 已配置 ${selectedModels.length} 个模型)`);
+        toast.success(t('agents.toast.savedConfig', { file: 'provider_config.json', protocol, count: selectedModels.length }));
       } else if (targetAgent === 'agy') {
         agySettingsPath = (await configureAgyProvider(providerId, cleanUrl, apiKey, selectedModels, protocol)) || '';
-        toast.success(`已自动写入 settings.gemini.json 配置文件！(全局 settings.json 保持 GCP 默认通道，协议: ${protocol}, 已配置 ${selectedModels.length} 个模型)`);
+        toast.success(t('agents.toast.savedAgyConfig', { protocol, count: selectedModels.length }));
       } else {
         await configureOpencodeProvider(providerId, cleanUrl, apiKey, selectedModels, protocol);
-        toast.success(`已自动写入 opencode.json 配置文件！(协议: ${protocol}, 已配置 ${selectedModels.length} 个模型)`);
+        toast.success(t('agents.toast.savedConfig', { file: 'opencode.json', protocol, count: selectedModels.length }));
       }
 
       const cliTools = await getCliTools();
@@ -521,11 +531,11 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
             }
           }
         }
-        toast.success(`已自动创建/同步 ${selectedModels.length} 个 ${targetAgent} 运行模板！`);
+        toast.success(t('agents.toast.templatesSynced', { count: selectedModels.length, agent: targetAgent }));
         window.dispatchEvent(new Event('loom-refresh-data'));
       }
     } catch (err: unknown) {
-      toast.error(`配置失败: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(t('agents.toast.configFailed', { error: err instanceof Error ? err.message : String(err) }));
     } finally {
       setConfiguring(false);
     }
@@ -573,7 +583,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
               cursor: 'default',
               whiteSpace: 'nowrap',
             }}
-          >配置引导</h1>
+          >{t('agents.title')}</h1>
         </div>
         <div style={{ display: 'flex', gap: '2px', alignItems: 'stretch', alignSelf: 'stretch' }}>
           <WindowControlButtons />
@@ -586,7 +596,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
           <div data-tauri-drag-region style={{ marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <div data-tauri-drag-region style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
               <p data-tauri-drag-region style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '13px', minWidth: 0, flex: '1 1 260px' }}>
-                安装并配置 Agent（MiniMax Code / ZCode / Antigravity CLI / OpenCode）自动注入模型
+                {t('agents.subtitle')}
               </p>
               <button
                 onClick={handleRefresh}
@@ -604,13 +614,13 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                   transition: 'background 0.2s'
                 }}
               >
-                {refreshing ? '检测中...' : '重新检测'}
+                {refreshing ? t('agents.detecting') : t('agents.reDetect')}
               </button>
             </div>
             {cliStatus?.installed && injectedPaths.length > 0 && (
               <div className="rainbow-wave-banner" style={{ marginTop: 0 }}>
                 <span className="rainbow-wave-text">
-                  ✨ 当前已支持Agent直接配置loom，欢迎使用
+                  ✨ {t('agents.readyBanner')}
                 </span>
               </div>
             )}
@@ -620,16 +630,16 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
         {/* Left Column: Environment Discovery */}
         <section className="guide-section">
           <h2 style={{ fontSize: '18px', marginTop: 0, marginBottom: '16px', color: 'var(--text-primary)' }}>
-            环境检测
+            {t('agents.envSection')}
           </h2>
           {!discovery ? (
-            <div style={{ color: 'var(--text-secondary)' }}>检测中...</div>
+            <div style={{ color: 'var(--text-secondary)' }}>{t('agents.detecting')}</div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ padding: '16px', borderRadius: 'var(--radius-sm, 6px)', border: '1px solid var(--border-subtle)', background: 'var(--bg-surface)', minWidth: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', minWidth: 0 }}>
-                    <h3 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '15px' }}>loom CLI 全局命令</h3>
+                    <h3 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '15px' }}>{t('agents.cliTitle')}</h3>
                     {cliStatus && cliStatus.version && (
                       <span className="badge badge-emerald" style={{ fontSize: '11px', fontFamily: 'monospace' }}>v{cliStatus.version}</span>
                     )}
@@ -651,25 +661,25 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                       flexShrink: 0,
                     }}
                   >
-                    {installingCli ? '正在安装...' : cliStatus?.is_dev ? 'dev 环境' : '安装 / 修复'}
+                    {installingCli ? t('agents.installing') : cliStatus?.is_dev ? t('agents.devEnv') : t('agents.installRepair')}
                   </button>
                 </div>
                 {cliStatus?.is_dev ? (
                   <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '8px' }}>
-                    dev 环境，无法操作（发布版安装后自动注入全局 CLI）
+                    {t('agents.devHint')}
                   </div>
                 ) : cliStatus?.installed ? (
                   <div style={{ fontSize: '12px', color: 'var(--text-secondary)', fontFamily: 'monospace', marginTop: '8px', overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
                     {cliStatus.cli_path}
                     {cliStatus.bundled_version && cliStatus.version !== cliStatus.bundled_version && (
                       <span style={{ display: 'block', color: '#f59e0b', marginTop: '4px' }}>
-                        内置版本 v{cliStatus.bundled_version} 与已装版本 v{cliStatus.version} 不一致，可点击“安装 / 修复”更新
+                        {t('agents.cliMismatch', { bundled: cliStatus.bundled_version, installed: cliStatus.version })}
                       </span>
                     )}
                   </div>
                 ) : (
                   <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '8px' }}>
-                    未检测到全局 loom CLI，请点击右侧“安装 / 修复”使其进入 PATH
+                    {t('agents.cliMissing')}
                   </div>
                 )}
               </div>
@@ -677,7 +687,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
               <div style={{ padding: '16px', borderRadius: 'var(--radius-sm, 6px)', border: '1px solid var(--border-subtle)', background: 'var(--bg-surface)', minWidth: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', minWidth: 0 }}>
-                    <h3 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '15px' }}>loom skill自动注入</h3>
+                    <h3 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '15px' }}>{t('agents.skillTitle')}</h3>
                     <span className="badge badge-emerald" style={{ fontSize: '11px', fontFamily: 'monospace' }}>v{skillVersion}</span>
                   </div>
                   <button
@@ -696,7 +706,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                       flexShrink: 0,
                     }}
                   >
-                    {injectingSkill ? '正在注入...' : '手动注入'}
+                    {injectingSkill ? t('agents.injecting') : t('agents.manualInject')}
                   </button>
                 </div>
                 {injectedPaths.length > 0 ? (
@@ -709,14 +719,14 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                   </div>
                 ) : (
                   <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '8px' }}>
-                    未检测到已注入的 Skill 目录，请点击右侧“手动注入”
+                    {t('agents.skillMissing')}
                   </div>
                 )}
               </div>
 
               <div style={{ padding: '16px', borderRadius: 'var(--radius-sm, 6px)', border: '1px solid var(--border-subtle)', background: 'var(--bg-surface)', minWidth: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                  <h3 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '15px' }}>node / npm 环境</h3>
+                  <h3 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '15px' }}>{t('agents.nodeTitle')}</h3>
                   <span style={{
                     padding: '2px 8px',
                     borderRadius: '12px',
@@ -726,11 +736,11 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                     border: `1px solid ${discovery.npm_installed ? 'rgba(16, 185, 129, 0.3)' : 'rgba(245, 158, 11, 0.3)'}`,
                     flexShrink: 0,
                   }}>
-                    {discovery.npm_installed ? '已就绪' : '未检测到'}
+                    {discovery.npm_installed ? t('agents.status.ready') : t('agents.status.notDetected')}
                   </span>
                 </div>
                 <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: '8px 0 0', overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
-                  {discovery.npm_installed ? `路径: ${discovery.npm_path}` : '未检测到全局 npm 包管理器，建议先安装 Node.js'}
+                  {discovery.npm_installed ? t('agents.nodePath', { path: discovery.npm_path || '' }) : t('agents.nodeMissing')}
                 </p>
                 {!discovery.npm_installed && (
                   <div style={{ display: 'flex', gap: '10px', marginTop: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -746,7 +756,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                         cursor: 'pointer'
                       }}
                     >
-                      点击安装
+                      {t('agents.btn.install')}
                     </button>
                     <button
                       onClick={() => openUrl(discovery.node_download_url)}
@@ -761,7 +771,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                         textDecoration: 'none'
                       }}
                     >
-                      查看官方文档
+                      {t('agents.btn.officialDocs')}
                     </button>
                   </div>
                 )}
@@ -787,7 +797,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                   <div
                     key={agent.name}
                     onDoubleClick={() => handleOpenConfigEditor(agent.name, agent.config_path)}
-                    title="双击编辑配置文件"
+                    title={t('agents.card.dblClickTip')}
                     style={{ padding: '16px', borderRadius: 'var(--radius-sm, 6px)', border: '1px solid var(--border-subtle)', background: 'var(--bg-surface)', minWidth: 0 }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
@@ -802,7 +812,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                             color: 'var(--accent-emerald, #10b981)',
                             border: '1px solid rgba(16, 185, 129, 0.3)'
                           }}>
-                            已是最新
+                            {t('agents.badge.latest')}
                           </span>
                         )}
                         {hasNewVersion && (
@@ -814,7 +824,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                             color: '#f59e0b',
                             border: '1px solid rgba(245, 158, 11, 0.3)'
                           }}>
-                            有新版本
+                            {t('agents.badge.updateAvailable')}
                           </span>
                         )}
                         <span style={{
@@ -825,7 +835,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                           color: agent.installed ? 'var(--accent-emerald, #10b981)' : '#f59e0b',
                           border: `1px solid ${agent.installed ? 'rgba(16, 185, 129, 0.3)' : 'rgba(245, 158, 11, 0.3)'}`
                         }}>
-                          {agent.installed ? '已就绪' : '未检测到'}
+                          {agent.installed ? t('agents.status.ready') : t('agents.status.notDetected')}
                         </span>
                       </div>
                     </div>
@@ -833,16 +843,16 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                     {/* 当前版本与最新版本状态栏 */}
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px', marginTop: '8px', fontSize: '12px' }}>
                       <div>
-                        <span style={{ color: 'var(--text-secondary)' }}>当前版本: </span>
+                        <span style={{ color: 'var(--text-secondary)' }}>{t('agents.version.current')}</span>
                         <span style={{ fontFamily: 'monospace', fontWeight: 500, color: agent.installed ? 'var(--text-primary)' : 'var(--text-tertiary)' }}>
-                          {agent.installed ? (agent.version ? `v${agent.version}` : '已安装 (未知版本)') : '未安装'}
+                          {agent.installed ? (agent.version ? `v${agent.version}` : t('agents.version.unknown')) : t('agents.version.notInstalled')}
                         </span>
                       </div>
                       <span style={{ color: 'var(--border-subtle)' }}>•</span>
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <span style={{ color: 'var(--text-secondary)' }}>最新版本: </span>
+                        <span style={{ color: 'var(--text-secondary)' }}>{t('agents.version.latest')}</span>
                         <span style={{ fontFamily: 'monospace', fontWeight: 500, color: 'var(--text-primary)' }}>
-                          {latestInfo?.loading ? '检测中...' : latestInfo?.version ? `v${latestInfo.version}` : (latestInfo?.error ? '检测失败' : '--')}
+                          {latestInfo?.loading ? t('agents.detecting') : latestInfo?.version ? `v${latestInfo.version}` : (latestInfo?.error ? t('agents.version.checkFailed') : '--')}
                         </span>
                         {latestInfo?.error && (
                           <button
@@ -858,7 +868,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                               textDecoration: 'underline'
                             }}
                           >
-                            重试
+                            {t('agents.btn.retry')}
                           </button>
                         )}
                       </div>
@@ -879,7 +889,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                         gap: '8px'
                       }}>
                         <span style={{ fontSize: '12px', color: '#f59e0b', minWidth: 0, flex: '1 1 180px' }}>
-                          检测到新版本 v{latestInfo?.version}（当前 v{agent.version}），可点击右侧更新
+                          {t('agents.updateBanner', { latest: latestInfo?.version || '', current: agent.version || '' })}
                         </span>
                         <button
                           onClick={() => onOpenTerminal?.(agentKey === 'agy' ? 'agy update' : agent.install_command)}
@@ -895,13 +905,13 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                             flexShrink: 0
                           }}
                         >
-                          点击更新
+                          {t('agents.btn.update')}
                         </button>
                       </div>
                     )}
 
                     <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: '8px 0', overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
-                      {agent.installed ? `路径: ${agent.executable_path}` : `建议命令: ${agent.install_command}`}
+                      {agent.installed ? t('agents.pathLine', { path: agent.executable_path || '' }) : t('agents.suggestedCmd', { cmd: agent.install_command })}
                     </p>
                     {agent.config_path && (
                       <p
@@ -909,7 +919,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                           e.stopPropagation();
                           handleOpenConfigEditor(agent.name, agent.config_path);
                         }}
-                        title="点击编辑配置文件"
+                        title={t('agents.clickEditConfigTip')}
                         style={{
                           fontSize: '12px',
                           color: 'var(--text-secondary)',
@@ -920,7 +930,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                           wordBreak: 'break-all',
                         }}
                       >
-                        配置文件: <span style={{ color: 'var(--text-link, #3b82f6)', textDecoration: 'underline' }}>{agent.config_path}</span>
+                        {t('agents.configFileLabel')}<span style={{ color: 'var(--text-link, #3b82f6)', textDecoration: 'underline' }}>{agent.config_path}</span>
                       </p>
                     )}
                     {(agent.extra_config_paths || []).map((extra) => (
@@ -930,7 +940,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                           e.stopPropagation();
                           handleOpenConfigEditor(`${agent.name}-gemini`, extra.path);
                         }}
-                        title={`点击编辑${extra.label}`}
+                        title={t('agents.clickEditExtraTip', { label: extra.label })}
                         style={{
                           fontSize: '12px',
                           color: 'var(--text-secondary)',
@@ -959,7 +969,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                               cursor: 'pointer'
                             }}
                           >
-                            点击安装
+                            {t('agents.btn.install')}
                           </button>
                         ) : (
                           <button
@@ -974,7 +984,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                               cursor: 'not-allowed'
                             }}
                           >
-                            需先安装 Node.js
+                            {t('agents.btn.needNode')}
                           </button>
                         )
                       )}
@@ -994,7 +1004,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                           cursor: 'pointer'
                         }}
                       >
-                        编辑配置
+                        {t('agents.btn.editConfig')}
                       </button>
                       {(agent.extra_config_paths || []).map((extra) => {
                         const fileName = extra.path.split(/[\\/]/).pop() || extra.label;
@@ -1016,7 +1026,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                               cursor: 'pointer'
                             }}
                           >
-                            编辑 {fileName}
+                            {t('agents.btn.editFile', { file: fileName })}
                           </button>
                         );
                       })}
@@ -1033,7 +1043,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                           textDecoration: 'none'
                         }}
                       >
-                        查看官方文档
+                        {t('agents.btn.officialDocs')}
                       </button>
                     </div>
                   </div>
@@ -1048,14 +1058,15 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '16px' }}>
             <h2 style={{ fontSize: '18px', margin: 0, color: 'var(--text-primary)', minWidth: 0 }}>
               <span style={{ color: 'var(--accent-primary, #3b82f6)', fontWeight: 600 }}>
-                {targetAgent === 'mcode' ? 'MiniMax Code' : targetAgent === 'zcode' ? 'ZCode' : targetAgent === 'agy' ? 'Antigravity CLI' : 'OpenCode'}
-              </span> 模型自动配置
+                {AGENT_DISPLAY_NAMES[targetAgent]}
+              </span>{' '}
+              {t('agents.modelSectionSuffix')}
             </h2>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
               <button
                 type="button"
                 onClick={() => handleOpenConfigEditor(targetAgent)}
-                title={`点击编辑 ${AGENT_CONFIG_FILENAMES[targetAgent]}`}
+                title={t('agents.btn.editFile', { file: AGENT_CONFIG_FILENAMES[targetAgent] })}
                 style={{
                   padding: '5px 12px',
                   borderRadius: 'var(--radius-sm, 4px)',
@@ -1068,13 +1079,13 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                   flexShrink: 0,
                 }}
               >
-                编辑 {AGENT_CONFIG_FILENAMES[targetAgent]}
+                {t('agents.btn.editFile', { file: AGENT_CONFIG_FILENAMES[targetAgent] })}
               </button>
               {targetAgent === 'agy' && (
                 <button
                   type="button"
                   onClick={() => handleOpenConfigEditor('agy-gemini')}
-                  title="点击编辑 AGY 自定义 Gemini API 独立配置文件 settings.gemini.json"
+                  title={t('agents.editAgyGeminiTip')}
                   style={{
                     padding: '5px 12px',
                     borderRadius: 'var(--radius-sm, 4px)',
@@ -1087,7 +1098,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                     flexShrink: 0,
                   }}
                 >
-                  编辑 settings.gemini.json
+                  {t('agents.btn.editFile', { file: 'settings.gemini.json' })}
                 </button>
               )}
             </div>
@@ -1097,7 +1108,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
             {/* Target Agent Selector: 自适应网格点选切换 */}
             <div>
               <label style={{ display: 'block', fontSize: '14px', marginBottom: '8px', fontWeight: 500, color: 'var(--text-secondary)' }}>
-                选择配置目标 Agent
+                {t('agents.selectTargetLabel')}
               </label>
               <div className="guide-agent-selector-grid">
                 {[
@@ -1128,7 +1139,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                       key={agentItem.key}
                       onClick={() => handleSelectTargetAgent(agentItem.key)}
                       onDoubleClick={() => handleOpenConfigEditor(agentItem.key)}
-                      title="单击切换，双击编辑配置文件"
+                      title={t('agents.agentCardTip')}
                       style={{
                         display: 'flex',
                         alignItems: 'center',
@@ -1166,7 +1177,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                           {agentItem.name}
                         </div>
                         <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
-                          {agentItem.installed ? '已就绪' : '未检测到'}
+                          {agentItem.installed ? t('agents.status.ready') : t('agents.status.notDetected')}
                         </div>
                       </div>
                     </div>
@@ -1178,20 +1189,20 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
             {/* Protocol Selector (mcode does not support gemini, agy only supports gemini) */}
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '6px' }}>
-                <label style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-secondary)' }}>接口兼容性</label>
+                <label style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-secondary)' }}>{t('agents.protocol.label')}</label>
                 {targetAgent === 'mcode' && (
                   <span style={{ fontSize: '11px', color: 'var(--text-tertiary, #9ca3af)' }}>
-                    mcode 仅支持 OpenAI 兼容 / Anthropic
+                    {t('agents.protocol.mcodeHint')}
                   </span>
                 )}
                 {targetAgent === 'zcode' && (
                   <span style={{ fontSize: '11px', color: 'var(--text-tertiary, #9ca3af)' }}>
-                    zcode 仅支持 OpenAI 兼容 / Anthropic
+                    {t('agents.protocol.zcodeHint')}
                   </span>
                 )}
                 {targetAgent === 'agy' && (
                   <span style={{ fontSize: '11px', color: 'var(--text-tertiary, #9ca3af)' }}>
-                    agy 暂时仅支持 Gemini 原生接口
+                    {t('agents.protocol.agyHint')}
                   </span>
                 )}
               </div>
@@ -1209,7 +1220,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                 {(targetAgent === 'agy' ? [
                   { id: 'gemini', label: 'Gemini' }
                 ] : [
-                  { id: 'openai', label: 'OpenAI 兼容' },
+                  { id: 'openai', label: t('agents.protocol.openai') },
                   { id: 'anthropic', label: 'Anthropic' },
                   ...(targetAgent === 'opencode' ? [{ id: 'gemini', label: 'Gemini' }] : []),
                 ]).map(p => {
@@ -1240,7 +1251,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '14px', marginBottom: '6px', fontWeight: 500, color: 'var(--text-secondary)' }}>Provider 标识</label>
+              <label style={{ display: 'block', fontSize: '14px', marginBottom: '6px', fontWeight: 500, color: 'var(--text-secondary)' }}>{t('agents.providerIdLabel')}</label>
               <input
                 type="text"
                 value={providerId}
@@ -1255,12 +1266,12 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                   color: 'var(--text-primary)',
                   outline: 'none'
                 }}
-                placeholder="例如 loom, deepseek, siliconflow"
+                placeholder={t('agents.providerIdPlaceholder')}
               />
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '14px', marginBottom: '6px', fontWeight: 500, color: 'var(--text-secondary)' }}>Base URL</label>
+              <label style={{ display: 'block', fontSize: '14px', marginBottom: '6px', fontWeight: 500, color: 'var(--text-secondary)' }}>{t('agents.field.baseUrl')}</label>
               <input
                 type="text"
                 value={baseUrl}
@@ -1283,18 +1294,18 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                 }}
                 placeholder={
                   targetAgent === 'agy'
-                    ? '请输入站点根路径'
+                    ? t('agents.baseUrlPlaceholder.agy')
                     : protocol === 'anthropic'
-                    ? 'https://api.anthropic.com/v1 或兼容端点'
+                    ? t('agents.baseUrlPlaceholder.anthropic')
                     : protocol === 'gemini'
-                    ? 'https://generativelanguage.googleapis.com/v1beta 或兼容端点'
-                    : 'https://api.openai.com/v1 或兼容端点'
+                    ? t('agents.baseUrlPlaceholder.gemini')
+                    : t('agents.baseUrlPlaceholder.openai')
                 }
               />
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '14px', marginBottom: '6px', fontWeight: 500, color: 'var(--text-secondary)' }}>API Key</label>
+              <label style={{ display: 'block', fontSize: '14px', marginBottom: '6px', fontWeight: 500, color: 'var(--text-secondary)' }}>{t('agents.field.apiKey')}</label>
               <input
                 type="password"
                 value={apiKey}
@@ -1309,7 +1320,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                   color: 'var(--text-primary)',
                   outline: 'none'
                 }}
-                placeholder="sk-..."
+                placeholder={t('agents.placeholder.apiKey')}
               />
             </div>
 
@@ -1326,7 +1337,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                   cursor: 'pointer'
                 }}
               >
-                {fetchingModels ? '拉取中...' : '获取模型列表'}
+                {fetchingModels ? t('agents.btn.fetchingModels') : t('agents.btn.fetchModels')}
               </button>
             </div>
 
@@ -1334,7 +1345,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
                   <label style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-secondary)' }}>
-                    选择模型 ({selectedModels.length}/{models.length})
+                    {t('agents.selectModels', { selected: selectedModels.length, total: models.length })}
                   </label>
                   <button
                     onClick={handleSelectAllModels}
@@ -1348,7 +1359,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                       cursor: 'pointer'
                     }}
                   >
-                    {selectedModels.length === models.length ? '取消全选' : '全选'}
+                    {selectedModels.length === models.length ? t('onboard.btn.unselectAll') : t('onboard.btn.selectAll')}
                   </button>
                 </div>
                 <div
@@ -1416,7 +1427,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
                   lineHeight: 1.4,
                 }}
               >
-                {configuring ? '保存并绑定中...' : `写入 ${targetAgent === 'mcode' ? 'config.yaml' : targetAgent === 'zcode' ? 'provider_config.json' : targetAgent === 'agy' ? 'settings.gemini.json' : 'opencode.json'} & 自动创建 Loom 运行模板`}
+                {configuring ? t('agents.btn.savingAndBinding') : t('agents.btn.saveAndBind', { file: AGENT_SAVE_CONFIG_FILENAMES[targetAgent] })}
               </button>
             )}
           </div>

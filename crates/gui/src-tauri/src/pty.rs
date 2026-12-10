@@ -279,10 +279,12 @@ fn create_pipe_pair() -> std::io::Result<(HANDLE, HANDLE)> {
 }
 
 fn open_conpty(cols: u16, rows: u16) -> Result<ConPty, String> {
-    let (stdin_read, stdin_write) =
-        create_pipe_pair().map_err(|e| format!("Failed to create stdin pipe: {}", e))?;
-    let (stdout_read, stdout_write) =
-        create_pipe_pair().map_err(|e| format!("Failed to create stdout pipe: {}", e))?;
+    let (stdin_read, stdin_write) = create_pipe_pair().map_err(|e| {
+        loom_core::i18n::msgf("pty.create_stdin_pipe_failed", &[("detail", &e.to_string())])
+    })?;
+    let (stdout_read, stdout_write) = create_pipe_pair().map_err(|e| {
+        loom_core::i18n::msgf("pty.create_stdout_pipe_failed", &[("detail", &e.to_string())])
+    })?;
 
     let coord = COORD {
         X: cols as i16,
@@ -298,7 +300,10 @@ fn open_conpty(cols: u16, rows: u16) -> Result<ConPty, String> {
     }
 
     if hr != 0 {
-        return Err(format!("CreatePseudoConsole failed: HRESULT 0x{:08X}", hr));
+        return Err(loom_core::i18n::msgf(
+            "pty.create_pseudo_console_failed",
+            &[("code", &format!("{:08X}", hr))],
+        ));
     }
 
     Ok(ConPty {
@@ -550,9 +555,9 @@ fn create_process_with_pty(
 
         let ok = InitializeProcThreadAttributeList(attr_list, 1, 0, &mut attr_list_size);
         if ok == 0 {
-            return Err(format!(
-                "InitializeProcThreadAttributeList failed: {}",
-                std::io::Error::last_os_error()
+            return Err(loom_core::i18n::msgf(
+                "pty.init_attr_list_failed",
+                &[("detail", &std::io::Error::last_os_error().to_string())],
             ));
         }
 
@@ -567,9 +572,9 @@ fn create_process_with_pty(
         );
         if ok == 0 {
             DeleteProcThreadAttributeList(attr_list);
-            return Err(format!(
-                "UpdateProcThreadAttribute failed: {}",
-                std::io::Error::last_os_error()
+            return Err(loom_core::i18n::msgf(
+                "pty.update_attr_failed",
+                &[("detail", &std::io::Error::last_os_error().to_string())],
             ));
         }
 
@@ -602,9 +607,9 @@ fn create_process_with_pty(
         DeleteProcThreadAttributeList(attr_list);
 
         if ok == 0 {
-            return Err(format!(
-                "CreateProcessW failed: {}",
-                std::io::Error::last_os_error()
+            return Err(loom_core::i18n::msgf(
+                "pty.create_process_failed",
+                &[("detail", &std::io::Error::last_os_error().to_string())],
             ));
         }
 
@@ -649,7 +654,7 @@ pub fn pty_write(
         .unwrap()
         .get(&session_id)
         .cloned()
-        .ok_or_else(|| "Session not found".to_string())?;
+        .ok_or_else(|| loom_core::i18n::msg("pty.session_not_found"))?;
 
     if !data.is_empty() && data[0] != 0x1B {
         crate::agent_monitor::mark_pty_active(&session_id);
@@ -667,7 +672,10 @@ pub fn pty_write(
         )
     };
     if ok == 0 {
-        return Err(format!("Failed to write: {}", std::io::Error::last_os_error()));
+        return Err(loom_core::i18n::msgf(
+            "pty.write_failed",
+            &[("detail", &std::io::Error::last_os_error().to_string())],
+        ));
     }
     Ok(())
 }
@@ -685,7 +693,7 @@ pub fn pty_resize(
         .unwrap()
         .get(&session_id)
         .cloned()
-        .ok_or_else(|| "Session not found".to_string())?;
+        .ok_or_else(|| loom_core::i18n::msg("pty.session_not_found"))?;
 
     let conpty = session.conpty.lock().unwrap();
     let coord = COORD {
@@ -694,7 +702,10 @@ pub fn pty_resize(
     };
     let hr = unsafe { ResizePseudoConsole(conpty.hpc, coord) };
     if hr != 0 {
-        return Err(format!("Resize failed: HRESULT 0x{:08X}", hr));
+        return Err(loom_core::i18n::msgf(
+            "pty.resize_failed",
+            &[("code", &format!("{:08X}", hr))],
+        ));
     }
     Ok(())
 }
@@ -710,7 +721,7 @@ pub fn pty_history(
         .unwrap()
         .get(&session_id)
         .cloned()
-        .ok_or_else(|| "Session not found".to_string())?;
+        .ok_or_else(|| loom_core::i18n::msg("pty.session_not_found"))?;
     let history = session.buffer.lock().unwrap().get_history();
     Ok(history)
 }

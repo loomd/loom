@@ -110,7 +110,7 @@ export default function RightSidebar({
               fontStyle: "italic",
             }}
           >
-            No projects linked
+            {t("proj.sidebar.empty")}
           </div>
         )}
         {projects.map((p, index) => {
@@ -282,7 +282,7 @@ export default function RightSidebar({
                 gap: "6px",
               }}
             >
-              配置引导
+              {t("nav.modelConfig")}
             </span>
           </button>
         )}

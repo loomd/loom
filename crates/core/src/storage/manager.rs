@@ -1,3 +1,4 @@
+use crate::i18n;
 use crate::storage::error::{Result, StorageError};
 use crate::storage::models::{
     AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, AppConfig, Category, CliTool, CurrentState, GlobalDocTemplate, GlobalEnvVar,
@@ -253,9 +254,9 @@ pub struct ScanResult {
 
 pub fn scan_and_classify_agents() -> std::result::Result<Vec<ScanResult>, String> {
     let tools = scan_path_env()
-        .map_err(|e| format!("Failed to scan PATH: {}", e))?;
+        .map_err(|e| i18n::msgf("storage.error.scan_path", &[("detail", &e.to_string())]))?;
     let config = load_config()
-        .map_err(|e| format!("Failed to load config: {}", e))?;
+        .map_err(|e| i18n::msgf("storage.error.load_config", &[("detail", &e.to_string())]))?;
     let mut results = Vec::new();
     let mut found_agents = std::collections::HashSet::new();
 
@@ -314,16 +315,16 @@ pub fn scan_and_classify_agents() -> std::result::Result<Vec<ScanResult>, String
 
 pub fn get_onboarded_status() -> std::result::Result<bool, String> {
     let config = load_config()
-        .map_err(|e| format!("Failed to load config: {}", e))?;
+        .map_err(|e| i18n::msgf("storage.error.load_config", &[("detail", &e.to_string())]))?;
     Ok(config.has_onboarded)
 }
 
 pub fn set_onboarded_status(status: bool) -> std::result::Result<(), String> {
     let mut config = load_config()
-        .map_err(|e| format!("Failed to load config: {}", e))?;
+        .map_err(|e| i18n::msgf("storage.error.load_config", &[("detail", &e.to_string())]))?;
     config.has_onboarded = status;
     save_config(&config)
-        .map_err(|e| format!("Failed to save config: {}", e))?;
+        .map_err(|e| i18n::msgf("storage.error.save_config", &[("detail", &e.to_string())]))?;
     Ok(())
 }
 
@@ -331,7 +332,7 @@ pub fn create_agent_templates(
     agents: Vec<(String, String)>,
 ) -> std::result::Result<Vec<Template>, String> {
     let mut config = load_config()
-        .map_err(|e| format!("Failed to load config: {}", e))?;
+        .map_err(|e| i18n::msgf("storage.error.load_config", &[("detail", &e.to_string())]))?;
     let mut created = Vec::new();
 
     for (tool_id, name) in agents {
@@ -359,14 +360,14 @@ pub fn create_agent_templates(
 
     if !created.is_empty() {
         save_config(&config)
-            .map_err(|e| format!("Failed to save config: {}", e))?;
+            .map_err(|e| i18n::msgf("storage.error.save_config", &[("detail", &e.to_string())]))?;
     }
     Ok(created)
 }
 
 pub fn get_agent_skill_map() -> std::result::Result<HashMap<String, String>, String> {
     let config = load_config()
-        .map_err(|e| format!("Failed to load config: {}", e))?;
+        .map_err(|e| i18n::msgf("storage.error.load_config", &[("detail", &e.to_string())]))?;
     Ok(config.agent_skill_map.clone())
 }
 
@@ -374,10 +375,10 @@ pub fn set_agent_skill_map(
     skill_map: HashMap<String, String>,
 ) -> std::result::Result<(), String> {
     let mut config = load_config()
-        .map_err(|e| format!("Failed to load config: {}", e))?;
+        .map_err(|e| i18n::msgf("storage.error.load_config", &[("detail", &e.to_string())]))?;
     config.agent_skill_map = skill_map;
     save_config(&config)
-        .map_err(|e| format!("Failed to save config: {}", e))?;
+        .map_err(|e| i18n::msgf("storage.error.save_config", &[("detail", &e.to_string())]))?;
     Ok(())
 }
 
@@ -867,16 +868,10 @@ pub fn get_categories() -> Result<Vec<Category>> {
 pub fn import_cli_tool(path: String) -> Result<CliTool> {
     let p = PathBuf::from(&path);
     if !p.exists() {
-        return Err(StorageError::Validation(format!(
-            "File does not exist: {}",
-            path
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.file_not_exists", &[("path", &path.to_string())])));
     }
     if !p.is_file() {
-        return Err(StorageError::Validation(format!(
-            "Path is not a file: {}",
-            path
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.path_not_file", &[("path", &path.to_string())])));
     }
 
     let is_exe = {
@@ -888,10 +883,7 @@ pub fn import_cli_tool(path: String) -> Result<CliTool> {
         }
     };
     if !is_exe {
-        return Err(StorageError::Validation(format!(
-            "File is not executable: {}",
-            path
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.file_not_executable", &[("path", &path.to_string())])));
     }
 
     let mut config = load_config()?;
@@ -1115,10 +1107,7 @@ pub fn scan_path_env() -> Result<Vec<CliTool>> {
 pub fn scan_directory(path: String) -> Result<Vec<CliTool>> {
     let root = PathBuf::from(&path);
     if !root.exists() {
-        return Err(StorageError::Validation(format!(
-            "Directory does not exist: {}",
-            path
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.directory_not_exists", &[("path", &path.to_string())])));
     }
 
     let config = load_config()?;
@@ -1223,21 +1212,18 @@ pub fn scan_directory(path: String) -> Result<Vec<CliTool>> {
 pub fn create_category(name: String, desc: String) -> Result<Category> {
     if name.is_empty() {
         return Err(StorageError::Validation(
-            "Category name cannot be empty".to_string(),
+            i18n::msg("storage.validation.category_name_empty"),
         ));
     }
     if name.len() > 255 {
         return Err(StorageError::Validation(
-            "Category name is too long".to_string(),
+            i18n::msg("storage.validation.category_name_too_long"),
         ));
     }
 
     let mut config = load_config()?;
     if config.categories.iter().any(|c| c.name == name) {
-        return Err(StorageError::Validation(format!(
-            "Category with name {} already exists",
-            name
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.category_name_exists", &[("name", &name.to_string())])));
     }
 
     let new_cat = Category {
@@ -1294,14 +1280,11 @@ pub fn update_cli_env(cli_id: String, env: HashMap<String, String>) -> Result<()
     for k in env.keys() {
         if k.is_empty() {
             return Err(StorageError::Validation(
-                "Environment variable key cannot be empty".to_string(),
+                i18n::msg("storage.validation.env_key_empty"),
             ));
         }
         if k.contains('=') || k.chars().any(|c| c.is_whitespace()) {
-            return Err(StorageError::Validation(format!(
-                "Invalid character in environment key: {}",
-                k
-            )));
+            return Err(StorageError::Validation(i18n::msgf("storage.validation.env_key_invalid", &[("key", &k.to_string())])));
         }
     }
 
@@ -1336,19 +1319,13 @@ pub fn update_cli_alias(cli_id: String, alias: Option<String>) -> Result<()> {
         .filter(|s| !s.is_empty());
     if let Some(ref alias_name) = normalized_alias {
         if ["list", "search", "mock-run", "template", "help", "version"].contains(&alias_name.as_str()) {
-            return Err(StorageError::Validation(format!(
-                "Alias '{}' conflicts with built-in commands",
-                alias_name
-            )));
+            return Err(StorageError::Validation(i18n::msgf("storage.validation.alias_conflict", &[("alias", &alias_name.to_string())])));
         }
         if config.cli_tools.iter().any(|t| {
             t.id != cli_id
                 && (t.alias.as_ref() == Some(alias_name) || t.name == *alias_name)
         }) {
-            return Err(StorageError::Validation(format!(
-                "Alias '{}' already exists",
-                alias_name
-            )));
+            return Err(StorageError::Validation(i18n::msgf("storage.validation.alias_exists", &[("alias", &alias_name.to_string())])));
         }
     }
 
@@ -1368,7 +1345,7 @@ pub fn create_template(
 ) -> Result<Template> {
     if name.is_empty() {
         return Err(StorageError::Validation(
-            "Template name cannot be empty".to_string(),
+            i18n::msg("storage.validation.template_name_empty"),
         ));
     }
 
@@ -1382,10 +1359,7 @@ pub fn create_template(
         .iter()
         .any(|t| t.cli_id == cli_id && t.name == name)
     {
-        return Err(StorageError::Validation(format!(
-            "Template with name {} already exists for this CLI",
-            name
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.template_name_exists", &[("name", &name.to_string())])));
     }
 
     let pwd_path = pwd.map(PathBuf::from);
@@ -1393,10 +1367,7 @@ pub fn create_template(
         if !p.as_os_str().is_empty() {
             let path = p.clone();
             if !path.exists() || !path.is_dir() {
-                return Err(StorageError::Validation(format!(
-                    "Working directory does not exist: {:?}",
-                    p
-                )));
+                return Err(StorageError::Validation(i18n::msgf("storage.validation.workdir_not_exists", &[("path", &format!("{:?}", p))])));
             }
         }
     }
@@ -1495,7 +1466,7 @@ pub fn update_template(
 
     if name.is_empty() {
         return Err(StorageError::Validation(
-            "Template name cannot be empty".to_string(),
+            i18n::msg("storage.validation.template_name_empty"),
         ));
     }
 
@@ -1504,10 +1475,7 @@ pub fn update_template(
         if !p.as_os_str().is_empty() {
             let path = p.clone();
             if !path.exists() || !path.is_dir() {
-                return Err(StorageError::Validation(format!(
-                    "Working directory does not exist: {:?}",
-                    p
-                )));
+                return Err(StorageError::Validation(i18n::msgf("storage.validation.workdir_not_exists", &[("path", &format!("{:?}", p))])));
             }
         }
     }
@@ -1761,10 +1729,7 @@ pub fn run_cli_template(
 
     let tool_path = &tool.path;
     if !tool_path.exists() {
-        return Err(StorageError::Validation(format!(
-            "CLI tool path does not exist: {}",
-            tool.path.display()
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.cli_path_not_exists", &[("path", &tool.path.display().to_string())])));
     }
 
     let working_dir = if let Some(ref pwd) = template.pwd {
@@ -2112,12 +2077,12 @@ pub fn set_update_check_interval(interval: String) -> Result<()> {
 pub fn update_category(cat_id: String, name: String, desc: String) -> Result<Category> {
     if name.is_empty() {
         return Err(StorageError::Validation(
-            "Category name cannot be empty".to_string(),
+            i18n::msg("storage.validation.category_name_empty"),
         ));
     }
     if name.len() > 255 {
         return Err(StorageError::Validation(
-            "Category name is too long".to_string(),
+            i18n::msg("storage.validation.category_name_too_long"),
         ));
     }
 
@@ -2134,10 +2099,7 @@ pub fn update_category(cat_id: String, name: String, desc: String) -> Result<Cat
         .enumerate()
         .any(|(i, c)| i != cat_idx && c.name == name)
     {
-        return Err(StorageError::Validation(format!(
-            "Category with name {} already exists",
-            name
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.category_name_exists", &[("name", &name.to_string())])));
     }
 
     config.categories[cat_idx].name = name;
@@ -2150,13 +2112,10 @@ pub fn update_category(cat_id: String, name: String, desc: String) -> Result<Cat
 
 pub fn smart_classify() -> Result<(usize, usize)> {
     let mut config = load_config()?;
-    let lang = config.language.clone();
+    let lang = crate::i18n::Language::parse(&config.language);
 
-    let (sys_name, dev_name) = if lang == "zh" {
-        ("系统", "开发")
-    } else {
-        ("System", "Development")
-    };
+    let sys_name = i18n::msg_lang(lang, "category.default.system");
+    let dev_name = i18n::msg_lang(lang, "category.default.development");
 
     let sys_cat_id = if let Some(cat) = config.categories.iter().find(|c| c.name == sys_name) {
         cat.id.clone()
@@ -2165,11 +2124,7 @@ pub fn smart_classify() -> Result<(usize, usize)> {
         config.categories.push(Category {
             id: new_id.clone(),
             name: sys_name.to_string(),
-            description: if lang == "zh" {
-                "系统指令与工具".to_string()
-            } else {
-                "System commands and tools".to_string()
-            },
+            description: i18n::msg_lang(lang, "category.default.system_desc").to_string(),
         });
         new_id
     };
@@ -2181,11 +2136,7 @@ pub fn smart_classify() -> Result<(usize, usize)> {
         config.categories.push(Category {
             id: new_id.clone(),
             name: dev_name.to_string(),
-            description: if lang == "zh" {
-                "开发工具与编译器".to_string()
-            } else {
-                "Development tools and compilers".to_string()
-            },
+            description: i18n::msg_lang(lang, "category.default.development_desc").to_string(),
         });
         new_id
     };
@@ -2522,7 +2473,7 @@ pub fn create_global_env_var(
     let key_trimmed = key.trim().to_string();
     if key_trimmed.is_empty() {
         return Err(StorageError::Validation(
-            "Environment variable key cannot be empty".to_string(),
+            i18n::msg("storage.validation.env_key_empty"),
         ));
     }
     if config
@@ -2530,10 +2481,7 @@ pub fn create_global_env_var(
         .iter()
         .any(|ev| ev.key == key_trimmed && ev.value == value)
     {
-        return Err(StorageError::Validation(format!(
-            "Environment variable '{}' with value '{}' already exists",
-            key_trimmed, value
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.env_duplicate", &[("key", &key_trimmed.to_string()), ("value", &value.to_string())])));
     }
     let new_var = GlobalEnvVar {
         id: uuid::Uuid::new_v4().to_string(),
@@ -2556,24 +2504,21 @@ pub fn update_global_env_var(
     let key_trimmed = key.trim().to_string();
     if key_trimmed.is_empty() {
         return Err(StorageError::Validation(
-            "Environment variable key cannot be empty".to_string(),
+            i18n::msg("storage.validation.env_key_empty"),
         ));
     }
     let idx = config
         .env_vars
         .iter()
         .position(|ev| ev.id == id)
-        .ok_or_else(|| StorageError::Validation("Environment variable not found".to_string()))?;
+        .ok_or_else(|| StorageError::Validation(i18n::msg("storage.validation.env_not_found")))?;
 
     if config
         .env_vars
         .iter()
         .any(|ev| ev.id != id && ev.key == key_trimmed)
     {
-        return Err(StorageError::Validation(format!(
-            "Environment variable '{}' already exists",
-            key_trimmed
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.env_exists", &[("key", &key_trimmed.to_string())])));
     }
 
     config.env_vars[idx].key = key_trimmed;
@@ -2590,7 +2535,7 @@ pub fn delete_global_env_var(id: String) -> Result<()> {
     let initial_len = config.env_vars.len();
     config.env_vars.retain(|ev| ev.id != id);
     if config.env_vars.len() == initial_len {
-        return Err(StorageError::Validation("Environment variable not found".to_string()));
+        return Err(StorageError::Validation(i18n::msg("storage.validation.env_not_found")));
     }
 
     // Also remove from any template referencing it
@@ -2611,15 +2556,12 @@ pub fn create_project(name: String, root_path: String) -> Result<Project> {
     let name_trimmed = name.trim().to_string();
     if name_trimmed.is_empty() {
         return Err(StorageError::Validation(
-            "Project name cannot be empty".to_string(),
+            i18n::msg("storage.validation.project_name_empty"),
         ));
     }
     let path = PathBuf::from(&root_path);
     if !path.exists() || !path.is_dir() {
-        return Err(StorageError::Validation(format!(
-            "Project root directory does not exist: {}",
-            root_path
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.project_root_not_exists", &[("path", &root_path.to_string())])));
     }
 
     let mut config = load_config()?;
@@ -2640,7 +2582,7 @@ pub fn delete_project(id: String) -> Result<()> {
     let initial_len = config.projects.len();
     config.projects.retain(|p| p.id != id);
     if config.projects.len() == initial_len {
-        return Err(StorageError::Validation("Project not found".to_string()));
+        return Err(StorageError::Validation(i18n::msg("storage.validation.project_not_found")));
     }
     config.agent_instances.retain(|ai| ai.project_id != id);
     save_config(&config)?;
@@ -2650,14 +2592,14 @@ pub fn delete_project(id: String) -> Result<()> {
 pub fn rename_project(id: String, new_name: String) -> Result<Project> {
     let trimmed = new_name.trim().to_string();
     if trimmed.is_empty() {
-        return Err(StorageError::Validation("Project name cannot be empty".to_string()));
+        return Err(StorageError::Validation(i18n::msg("storage.validation.project_name_empty")));
     }
     let mut config = load_config()?;
     let project = config
         .projects
         .iter_mut()
         .find(|p| p.id == id)
-        .ok_or_else(|| StorageError::Validation("Project not found".to_string()))?;
+        .ok_or_else(|| StorageError::Validation(i18n::msg("storage.validation.project_not_found")))?;
 
     project.name = trimmed;
     let updated = project.clone();
@@ -2748,7 +2690,7 @@ pub fn spawn_project_agent(
         .iter()
         .find(|p| p.id == project_id)
         .ok_or_else(|| {
-            StorageError::Validation(format!("Project with ID {} not found", project_id))
+            StorageError::Validation(i18n::msgf("storage.validation.project_id_not_found", &[("id", &project_id.to_string())]))
         })?;
 
     let executable_path = if let Some(tool) = config
@@ -3063,7 +3005,7 @@ pub fn get_project_skills(project_id: String) -> Result<Vec<ProjectSkill>> {
         .iter()
         .find(|p| p.id == project_id)
         .ok_or_else(|| {
-            StorageError::Validation(format!("Project with ID {} not found", project_id))
+            StorageError::Validation(i18n::msgf("storage.validation.project_id_not_found", &[("id", &project_id.to_string())]))
         })?;
 
     let lock_path = project.root_path.join("skills-lock.json");
@@ -3135,7 +3077,7 @@ pub fn toggle_project_skill(project_id: String, skill_name: String, enabled: boo
         .iter()
         .find(|p| p.id == project_id)
         .ok_or_else(|| {
-            StorageError::Validation(format!("Project with ID {} not found", project_id))
+            StorageError::Validation(i18n::msgf("storage.validation.project_id_not_found", &[("id", &project_id.to_string())]))
         })?;
 
     let skills_dir = project
@@ -3144,10 +3086,7 @@ pub fn toggle_project_skill(project_id: String, skill_name: String, enabled: boo
         .join("skills")
         .join(&skill_name);
     if !skills_dir.exists() {
-        return Err(StorageError::Validation(format!(
-            "Skill '{}' directory does not exist mapping this project",
-            skill_name
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.skill_dir_not_found", &[("name", &skill_name.to_string())])));
     }
 
     let skill_md = skills_dir.join("SKILL.md");
@@ -3156,18 +3095,18 @@ pub fn toggle_project_skill(project_id: String, skill_name: String, enabled: boo
     if enabled {
         if skill_md_disabled.exists() {
             fs::rename(&skill_md_disabled, &skill_md)
-                .map_err(|e| StorageError::Validation(format!("Failed to enable skill: {}", e)))?;
+                .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.skill_enable_failed", &[("detail", &e.to_string())])))?;
         } else if !skill_md.exists() {
             fs::write(
                 &skill_md,
                 format!("# {}\n\nSkill description goes here.", skill_name),
             )
-            .map_err(|e| StorageError::Validation(format!("Failed to create SKILL.md: {}", e)))?;
+            .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.skill_md_create_failed", &[("detail", &e.to_string())])))?;
         }
     } else {
         if skill_md.exists() {
             fs::rename(&skill_md, &skill_md_disabled)
-                .map_err(|e| StorageError::Validation(format!("Failed to disable skill: {}", e)))?;
+                .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.skill_disable_failed", &[("detail", &e.to_string())])))?;
         }
     }
 
@@ -3181,7 +3120,7 @@ pub fn scan_project_agent_docs(project_id: String) -> Result<Vec<AgentDoc>> {
         .iter()
         .find(|p| p.id == project_id)
         .ok_or_else(|| {
-            StorageError::Validation(format!("Project with ID {} not found", project_id))
+            StorageError::Validation(i18n::msgf("storage.validation.project_id_not_found", &[("id", &project_id.to_string())]))
         })?;
 
     let mut docs = Vec::new();
@@ -3229,7 +3168,7 @@ pub fn create_project_agent_doc(
         .iter()
         .find(|p| p.id == project_id)
         .ok_or_else(|| {
-            StorageError::Validation(format!("Project with ID {} not found", project_id))
+            StorageError::Validation(i18n::msgf("storage.validation.project_id_not_found", &[("id", &project_id.to_string())]))
         })?;
 
     // Strip manual relative indicators
@@ -3243,21 +3182,18 @@ pub fn create_project_agent_doc(
 
     let absolute_path = project.root_path.join(&clean_rel);
     if absolute_path.exists() {
-        return Err(StorageError::Validation(format!(
-            "Document at '{}' already exists",
-            clean_rel
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.document_exists", &[("path", &clean_rel.to_string())])));
     }
 
     if let Some(parent) = absolute_path.parent() {
         fs::create_dir_all(parent).map_err(|e| {
-            StorageError::Validation(format!("Failed to create directory structure: {}", e))
+            StorageError::Validation(i18n::msgf("storage.validation.dir_create_failed", &[("detail", &e.to_string())]))
         })?;
     }
 
     let file_name = absolute_path
         .file_name()
-        .ok_or_else(|| StorageError::Validation("Invalid file target path".to_string()))?
+        .ok_or_else(|| StorageError::Validation(i18n::msg("storage.validation.invalid_file_path")))?
         .to_string_lossy()
         .to_string();
 
@@ -3277,7 +3213,7 @@ pub fn create_project_agent_doc(
     };
 
     fs::write(&absolute_path, template)
-        .map_err(|e| StorageError::Validation(format!("Failed to write agent document: {}", e)))?;
+        .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.agent_doc_write_failed", &[("detail", &e.to_string())])))?;
 
     let final_rel_str = if clean_rel.starts_with("./") {
         clean_rel
@@ -3319,10 +3255,7 @@ pub fn create_global_skill(
         .iter()
         .any(|s| s.name.eq_ignore_ascii_case(&trimmed_name))
     {
-        return Err(StorageError::Validation(format!(
-            "Global skill with name '{}' already exists",
-            trimmed_name
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.global_skill_name_exists", &[("name", &trimmed_name.to_string())])));
     }
 
     let template = GlobalSkillTemplate {
@@ -3359,7 +3292,7 @@ pub fn update_global_skill(
         .iter()
         .position(|s| s.id == id)
         .ok_or_else(|| {
-            StorageError::Validation(format!("Global skill with ID {} not found", id))
+            StorageError::Validation(i18n::msgf("storage.validation.global_skill_id_not_found", &[("id", &id.to_string())]))
         })?;
 
     if config
@@ -3368,10 +3301,7 @@ pub fn update_global_skill(
         .enumerate()
         .any(|(i, s)| i != idx && s.name.eq_ignore_ascii_case(&trimmed_name))
     {
-        return Err(StorageError::Validation(format!(
-            "Global skill with name '{}' already exists",
-            trimmed_name
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.global_skill_name_exists", &[("name", &trimmed_name.to_string())])));
     }
 
     let item = &mut config.global_skills[idx];
@@ -3391,10 +3321,7 @@ pub fn delete_global_skill(id: String) -> Result<()> {
     config.global_skills.retain(|s| s.id != id);
 
     if config.global_skills.len() == initial_len {
-        return Err(StorageError::Validation(format!(
-            "Global skill with ID {} not found",
-            id
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.global_skill_id_not_found", &[("id", &id.to_string())])));
     }
 
     save_config(&config)?;
@@ -3425,10 +3352,7 @@ pub fn create_global_doc(
         .iter()
         .any(|d| d.alias.eq_ignore_ascii_case(&trimmed_alias))
     {
-        return Err(StorageError::Validation(format!(
-            "Global doc template with alias '{}' already exists",
-            trimmed_alias
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.global_doc_alias_exists", &[("alias", &trimmed_alias.to_string())])));
     }
 
     let template = GlobalDocTemplate {
@@ -3463,7 +3387,7 @@ pub fn update_global_doc(
         .iter()
         .position(|d| d.id == id)
         .ok_or_else(|| {
-            StorageError::Validation(format!("Global doc template with ID {} not found", id))
+            StorageError::Validation(i18n::msgf("storage.validation.global_doc_id_not_found", &[("id", &id.to_string())]))
         })?;
 
     if config
@@ -3472,10 +3396,7 @@ pub fn update_global_doc(
         .enumerate()
         .any(|(i, d)| i != idx && d.alias.eq_ignore_ascii_case(&trimmed_alias))
     {
-        return Err(StorageError::Validation(format!(
-            "Global doc template with alias '{}' already exists",
-            trimmed_alias
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.global_doc_alias_exists", &[("alias", &trimmed_alias.to_string())])));
     }
 
     let item = &mut config.global_docs[idx];
@@ -3494,10 +3415,7 @@ pub fn delete_global_doc(id: String) -> Result<()> {
     config.global_docs.retain(|d| d.id != id);
 
     if config.global_docs.len() == initial_len {
-        return Err(StorageError::Validation(format!(
-            "Global doc template with ID {} not found",
-            id
-        )));
+        return Err(StorageError::Validation(i18n::msgf("storage.validation.global_doc_id_not_found", &[("id", &id.to_string())])));
     }
 
     save_config(&config)?;
@@ -3512,7 +3430,7 @@ pub fn import_global_skill_to_project(project_id: String, skill_id: String) -> R
         .iter()
         .find(|p| p.id == project_id)
         .ok_or_else(|| {
-            StorageError::Validation(format!("Project with ID {} not found", project_id))
+            StorageError::Validation(i18n::msgf("storage.validation.project_id_not_found", &[("id", &project_id.to_string())]))
         })?;
 
     let skill = config
@@ -3520,10 +3438,7 @@ pub fn import_global_skill_to_project(project_id: String, skill_id: String) -> R
         .iter()
         .find(|s| s.id == skill_id)
         .ok_or_else(|| {
-            StorageError::Validation(format!(
-                "Global skill template with ID {} not found",
-                skill_id
-            ))
+            StorageError::Validation(i18n::msgf("storage.validation.global_skill_template_not_found", &[("id", &skill_id.to_string())]))
         })?;
 
     let skill_dir = project
@@ -3532,12 +3447,12 @@ pub fn import_global_skill_to_project(project_id: String, skill_id: String) -> R
         .join("skills")
         .join(&skill.name);
     fs::create_dir_all(&skill_dir).map_err(|e| {
-        StorageError::Validation(format!("Failed to create skill directory: {}", e))
+        StorageError::Validation(i18n::msgf("storage.validation.skill_dir_create_failed", &[("detail", &e.to_string())]))
     })?;
 
     let skill_md = skill_dir.join("SKILL.md");
     fs::write(&skill_md, &skill.content)
-        .map_err(|e| StorageError::Validation(format!("Failed to write SKILL.md: {}", e)))?;
+        .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.skill_md_write_failed", &[("detail", &e.to_string())])))?;
 
     for (rel_path, file_content) in &skill.files {
         let clean_rel = rel_path.replace('\\', "/");
@@ -3554,17 +3469,11 @@ pub fn import_global_skill_to_project(project_id: String, skill_id: String) -> R
         let target_path = skill_dir.join(clean_rel_str);
         if let Some(parent) = target_path.parent() {
             fs::create_dir_all(parent).map_err(|e| {
-                StorageError::Validation(format!(
-                    "Failed to create directory structure for skill file: {}",
-                    e
-                ))
+                StorageError::Validation(i18n::msgf("storage.validation.skill_file_dir_failed", &[("detail", &e.to_string())]))
             })?;
         }
         fs::write(&target_path, file_content).map_err(|e| {
-            StorageError::Validation(format!(
-                "Failed to write skill file '{}': {}",
-                clean_rel_str, e
-            ))
+            StorageError::Validation(i18n::msgf("storage.validation.skill_file_write_failed", &[("path", clean_rel_str), ("detail", &e.to_string())]))
         })?;
     }
 
@@ -3583,7 +3492,7 @@ pub fn import_global_doc_to_project(
         .iter()
         .find(|p| p.id == project_id)
         .ok_or_else(|| {
-            StorageError::Validation(format!("Project with ID {} not found", project_id))
+            StorageError::Validation(i18n::msgf("storage.validation.project_id_not_found", &[("id", &project_id.to_string())]))
         })?;
 
     let doc = config
@@ -3591,7 +3500,7 @@ pub fn import_global_doc_to_project(
         .iter()
         .find(|d| d.id == doc_id)
         .ok_or_else(|| {
-            StorageError::Validation(format!("Global doc template with ID {} not found", doc_id))
+            StorageError::Validation(i18n::msgf("storage.validation.global_doc_id_not_found", &[("id", &doc_id.to_string())]))
         })?;
 
     let mut clean_rel = relative_path.replace('\\', "/");
@@ -3606,18 +3515,18 @@ pub fn import_global_doc_to_project(
 
     if let Some(parent) = absolute_path.parent() {
         fs::create_dir_all(parent).map_err(|e| {
-            StorageError::Validation(format!("Failed to create directory structure: {}", e))
+            StorageError::Validation(i18n::msgf("storage.validation.dir_create_failed", &[("detail", &e.to_string())]))
         })?;
     }
 
     let file_name = absolute_path
         .file_name()
-        .ok_or_else(|| StorageError::Validation("Invalid file target path".to_string()))?
+        .ok_or_else(|| StorageError::Validation(i18n::msg("storage.validation.invalid_file_path")))?
         .to_string_lossy()
         .to_string();
 
     fs::write(&absolute_path, &doc.content)
-        .map_err(|e| StorageError::Validation(format!("Failed to write document: {}", e)))?;
+        .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.document_write_failed", &[("detail", &e.to_string())])))?;
 
     let final_rel_str = if clean_rel.starts_with("./") {
         clean_rel
@@ -3635,13 +3544,13 @@ pub fn import_global_doc_to_project(
 pub fn parse_local_skill_dir(dir_path: &Path) -> Result<GlobalSkillTemplate> {
     if !dir_path.exists() || !dir_path.is_dir() {
         return Err(StorageError::Validation(
-            "Selected path does not exist or is not a directory".to_string(),
+            i18n::msg("storage.validation.selected_path_invalid"),
         ));
     }
 
     let folder_name = dir_path
         .file_name()
-        .ok_or_else(|| StorageError::Validation("Invalid folder path".to_string()))?
+        .ok_or_else(|| StorageError::Validation(i18n::msg("storage.validation.invalid_folder_path")))?
         .to_string_lossy()
         .to_string();
 
@@ -3661,12 +3570,12 @@ pub fn parse_local_skill_dir(dir_path: &Path) -> Result<GlobalSkillTemplate> {
 
     let skill_md_path = skill_md_path.ok_or_else(|| {
         StorageError::Validation(
-            "The directory must contain a 'SKILL.md' or 'Skill.md' file".to_string(),
+            i18n::msg("storage.validation.skill_md_missing"),
         )
     })?;
 
     let content = fs::read_to_string(&skill_md_path)
-        .map_err(|e| StorageError::Validation(format!("Failed to read SKILL.md: {}", e)))?;
+        .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.skill_md_read_failed", &[("detail", &e.to_string())])))?;
 
     // 2. Recursively read other files
     let mut files = HashMap::new();

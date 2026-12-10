@@ -1,15 +1,17 @@
 import { useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useToast } from '../ToastContext';
+import { useI18n } from '../I18nContext';
 
 export default function GlobalErrorHandler() {
   const toast = useToast();
+  const { t } = useI18n();
 
   useEffect(() => {
     const handleError = (event: ErrorEvent) => {
       const msg = `${event.message} at ${event.filename}:${event.lineno}:${event.colno}`;
       invoke('log_frontend', { level: 'error', message: msg }).catch(() => {});
-      toast.error('发生未知运行时错误，请查看控制台日志');
+      toast.error(t('error.global.runtime'));
     };
 
     const handleRejection = (event: PromiseRejectionEvent) => {
@@ -21,13 +23,13 @@ export default function GlobalErrorHandler() {
         level: 'error',
         message: `Unhandled rejection: ${reason}`,
       }).catch(() => {});
-      toast.error('未处理的 Promise 错误，请查看控制台日志');
+      toast.error(t('error.global.rejection'));
     };
 
     const handleErrorBoundary = (event: Event) => {
       const detail = (event as CustomEvent).detail;
       console.error('[ErrorBoundary Error]', detail?.error, detail?.componentStack);
-      toast.error('组件渲染错误，已尝试恢复');
+      toast.error(t('error.global.boundary'));
     };
 
     window.addEventListener('error', handleError);
@@ -39,7 +41,7 @@ export default function GlobalErrorHandler() {
       window.removeEventListener('unhandledrejection', handleRejection);
       window.removeEventListener('errorboundary:error', handleErrorBoundary);
     };
-  }, [toast]);
+  }, [toast, t]);
 
   return null;
 }

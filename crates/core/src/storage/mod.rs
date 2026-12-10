@@ -44,8 +44,9 @@ pub use manager::{
     update_global_skill, update_cli_alias, update_template, set_template_color, StorageManager, ScanResult,
 };
 pub use models::{
-    AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, AppConfig, Category, CliTool, CurrentState, GlobalDocTemplate, GlobalEnvVar,
-    GlobalSkillTemplate, LoomStorage, PersistedTerminal, Project, ProjectSkill, Template,
+    default_language, AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, AppConfig,
+    Category, CliTool, CurrentState, GlobalDocTemplate, GlobalEnvVar, GlobalSkillTemplate,
+    LoomStorage, PersistedTerminal, Project, ProjectSkill, Template,
 };
 
 #[cfg(test)]

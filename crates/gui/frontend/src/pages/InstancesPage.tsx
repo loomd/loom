@@ -110,7 +110,7 @@ export default function InstancesPage({ instances, onInstancesChange }: Props) {
                   {inst.status === 'running' && (
                     <button
                       className="btn-icon"
-                      title="Kill"
+                      title={t('inst.btn.killTitle')}
                       onClick={() => handleKill(inst.instance_id)}
                       style={{ color: 'var(--accent-red)', borderColor: 'rgba(239,68,68,0.2)', background: 'rgba(239,68,68,0.07)', width: 26, height: 26, fontSize: 11 }}
                     >■</button>
@@ -118,7 +118,7 @@ export default function InstancesPage({ instances, onInstancesChange }: Props) {
                   {inst.status !== 'running' && (
                     <button
                       className="btn-icon"
-                      title="Dismiss"
+                      title={t('inst.btn.dismissTitle')}
                       onClick={() => handleDismiss(inst.instance_id)}
                       style={{ width: 26, height: 26, fontSize: 11 }}
                     >✕</button>

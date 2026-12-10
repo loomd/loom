@@ -3,6 +3,7 @@ import { EditorPlaceholder } from './EditorPlaceholder';
 import { openInManager } from '../api';
 import { useDialog } from '../DialogContext';
 import { useToast } from '../ToastContext';
+import { useI18n } from '../I18nContext';
 
 const FileEditor = React.lazy(() =>
   import('./FileEditor').then((m) => ({ default: m.FileEditor }))
@@ -31,6 +32,7 @@ export default function AgentConfigEditorModal({
 }: AgentConfigEditorModalProps) {
   const dialog = useDialog();
   const toast = useToast();
+  const { t } = useI18n();
   const [isDirty, setIsDirty] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const confirmingCloseRef = useRef(false);
@@ -41,8 +43,8 @@ export default function AgentConfigEditorModal({
       confirmingCloseRef.current = true;
       try {
         const ok = await dialog.confirm({
-          title: '未保存的修改',
-          message: '当前配置文件有未保存的修改，确定放弃修改并关闭吗？',
+          title: t('configEditor.unsavedTitle'),
+          message: t('configEditor.unsavedMsg'),
           danger: true,
         });
         if (!ok) return;
@@ -51,7 +53,7 @@ export default function AgentConfigEditorModal({
       }
     }
     onClose();
-  }, [isDirty, dialog, onClose]);
+  }, [isDirty, dialog, onClose, t]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -68,7 +70,7 @@ export default function AgentConfigEditorModal({
     try {
       await openInManager(filePath);
     } catch (err) {
-      toast.error(`打开所在目录失败: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(t('configEditor.openDirFailed', { error: err instanceof Error ? err.message : String(err) }));
     }
   };
 
@@ -77,7 +79,7 @@ export default function AgentConfigEditorModal({
       className="modal-overlay"
       role="dialog"
       aria-modal="true"
-      aria-label={`编辑 ${agentName} 配置文件`}
+      aria-label={t('configEditor.title', { name: agentName })}
       style={{
         position: 'absolute',
         inset: 0,
@@ -114,7 +116,7 @@ export default function AgentConfigEditorModal({
         >
           <div style={{ minWidth: 0, flex: '1 1 220px' }}>
             <div className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span>编辑 {agentName} 配置文件</span>
+              <span>{t('configEditor.title', { name: agentName })}</span>
               {isDirty && (
                 <span
                   style={{
@@ -127,7 +129,7 @@ export default function AgentConfigEditorModal({
                     fontWeight: 500,
                   }}
                 >
-                  未保存
+                  {t('configEditor.unsavedBadge')}
                 </span>
               )}
             </div>
@@ -153,24 +155,24 @@ export default function AgentConfigEditorModal({
               className="btn btn-ghost"
               onClick={() => setRefreshKey((k) => k + 1)}
               style={{ fontSize: '12px', padding: '4px 10px' }}
-              title="从磁盘重新加载配置文件"
+              title={t('configEditor.reloadTip')}
             >
-              重新加载
+              {t('editor.reload')}
             </button>
             <button
               type="button"
               className="btn btn-ghost"
               onClick={handleRevealInFolder}
               style={{ fontSize: '12px', padding: '4px 10px' }}
-              title="在系统文件管理器中定位该文件"
+              title={t('configEditor.openFolderTip')}
             >
-              打开所在文件夹
+              {t('configEditor.openFolder')}
             </button>
             <button
               type="button"
               className="btn-icon"
               onClick={handleRequestClose}
-              aria-label="关闭"
+              aria-label={t('configEditor.close')}
             >
               ✕
             </button>

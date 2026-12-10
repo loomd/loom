@@ -62,10 +62,7 @@ export default function CliToolConfigModal({ tool, onClose, onSave }: Props) {
 				if (k.trim()) {
 					const key = k.trim();
 					if (key.includes("=") || /\s/.test(key)) {
-						toast.error(
-							t("env.toast.saveFailed") +
-								": Invalid character in environment key",
-						);
+						toast.error(t("env.toast.keyInvalidChar"));
 						setSaving(false);
 						return;
 					}
@@ -76,7 +73,7 @@ export default function CliToolConfigModal({ tool, onClose, onSave }: Props) {
 			await updateCliEnv(tool.id, env);
 			await updateCliArgs(tool.id, args);
 			await updateCliAlias(tool.id, aliasStr.trim() || null);
-			toast.success(t("env.toast.saved") || "Saved successfully");
+			toast.success(t("env.toast.saved"));
 			onSave();
 			onClose();
 		} catch {
@@ -101,7 +98,7 @@ export default function CliToolConfigModal({ tool, onClose, onSave }: Props) {
 			>
 				<div className="modal-header">
 					<div className="modal-title">
-						{t("db.tool.configTitle") || "Configure CLI Tool"}
+						{t("db.tool.configTitle")}
 					</div>
 					<button className="btn-icon" onClick={onClose}>
 						✕
@@ -119,13 +116,12 @@ export default function CliToolConfigModal({ tool, onClose, onSave }: Props) {
 						>
 							<div className="form-group">
 								<label className="form-label">
-									{t("db.tool.customArgs") || "Default Arguments"}
+									{t("db.tool.customArgs")}
 								</label>
 								<input
 									className="input"
 									placeholder={
-										t("db.tool.customArgsPlaceholder") ||
-										"Enter tool-level default arguments"
+										t("db.tool.customArgsPlaceholder")
 									}
 									value={argsStr}
 									onChange={(e) => setArgsStr(e.target.value)}
@@ -134,13 +130,12 @@ export default function CliToolConfigModal({ tool, onClose, onSave }: Props) {
 
 							<div className="form-group">
 								<label className="form-label">
-									{t("db.tool.alias") || "Custom Alias"}
+									{t("db.tool.alias")}
 								</label>
 								<input
 									className="input"
 									placeholder={
-										t("db.tool.aliasPlaceholder") ||
-										"loom <alias> to run this tool"
+										t("db.tool.aliasPlaceholder")
 									}
 									value={aliasStr}
 									onChange={(e) => setAliasStr(e.target.value)}
@@ -191,7 +186,7 @@ export default function CliToolConfigModal({ tool, onClose, onSave }: Props) {
 									}}
 								>
 									<label className="form-label" style={{ margin: 0 }}>
-										{t("db.tool.customEnv") || "Tool Environment Variables"}
+										{t("db.tool.customEnv")}
 									</label>
 									<button
 										type="button"
@@ -242,7 +237,7 @@ export default function CliToolConfigModal({ tool, onClose, onSave }: Props) {
 											>
 												<input
 													className="input"
-													placeholder="KEY"
+													placeholder={t("env.placeholder.keyName")}
 													value={pair.k}
 													onChange={(e) => updateEnv(i, "k", e.target.value)}
 													style={{
@@ -262,7 +257,7 @@ export default function CliToolConfigModal({ tool, onClose, onSave }: Props) {
 												</span>
 												<input
 													className="input"
-													placeholder="value"
+													placeholder={t("env.placeholder.keyValue")}
 													value={pair.v}
 													onChange={(e) => updateEnv(i, "v", e.target.value)}
 													style={{

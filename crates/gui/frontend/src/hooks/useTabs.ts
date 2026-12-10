@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import type { FileEntry } from '../api';
 import { useDialog } from '../DialogContext';
+import { useOptionalI18n } from '../I18nContext';
 
 export interface ConsoleTab {
   id: string;
@@ -166,8 +167,9 @@ function orderTabsWithSlots(allTabs: ConsoleTab[], slots: (string | null)[]): Co
 
 export function useTabs(projectRoot: string) {
   const dialog = useDialog();
+  const { t } = useOptionalI18n();
   const [tabs, setTabs] = useState<ConsoleTab[]>([
-    { id: 'overview', title: '概览', type: 'overview', cwd: projectRoot }
+    { id: 'overview', title: t('workspace.tab.overview'), type: 'overview', cwd: projectRoot }
   ]);
   const [activeTabId, setActiveTabId] = useState<string>('overview');
   const [layoutMode, setLayoutModeInternal] = useState<GridLayout | null>(null);
@@ -216,7 +218,9 @@ export function useTabs(projectRoot: string) {
     const sessionId = crypto.randomUUID();
     const newTab: ConsoleTab = {
       id: sessionId,
-      title: initialCmd ? `Terminal (${initialCmd.split(' ')[0]})` : `Terminal ${terminals.length + 1}`,
+      title: initialCmd
+        ? t('term.tab.commandTitle', { cmd: initialCmd.split(' ')[0] })
+        : t('term.tab.defaultTitle', { n: terminals.length + 1 }),
       type: 'terminal',
       cwd: projectRoot,
       initialCommand: initialCmd
@@ -235,13 +239,13 @@ export function useTabs(projectRoot: string) {
       setTabs(prev => [...prev, newTab]);
     }
     setActiveTabId(sessionId);
-  }, [projectRoot, terminals.length, layoutMode, setLayoutMode]);
+  }, [projectRoot, terminals.length, layoutMode, setLayoutMode, t]);
 
   const handleCloseTerminal = useCallback(async (id: string, e?: React.MouseEvent): Promise<string | null> => {
     e?.stopPropagation?.();
     const tabToClose = tabs.find(t => t.id === id);
     if (tabToClose?.type === 'editor' && tabToClose.isDirty) {
-      const confirmed = await dialog.confirm({ message: '文件有未保存的更改，确定要关闭吗？', danger: true });
+      const confirmed = await dialog.confirm({ message: t('editor.confirm.close'), danger: true });
       if (!confirmed) return null;
     }
     const filtered = tabs.filter(t => t.id !== id);
@@ -260,7 +264,7 @@ export function useTabs(projectRoot: string) {
     setTabs(filtered);
     if (nextActive) setActiveTabId(nextActive);
     return nextActive;
-  }, [activeTabId, dialog, tabs]);
+  }, [activeTabId, dialog, tabs, t]);
 
   const handleOpenFile = useCallback((file: FileEntry, cwd: string) => {
     const isAbs = /^[a-zA-Z]:[/\\]/.test(file.path) || file.path.startsWith('\\\\') || file.path.startsWith('/');

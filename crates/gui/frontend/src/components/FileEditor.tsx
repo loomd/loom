@@ -4,6 +4,7 @@ import Editor, { loader } from '@monaco-editor/react';
 import { readTextFile, writeTextFile } from '../api';
 import { useToast } from '../ToastContext';
 import { useI18n } from '../I18nContext';
+import type { FileReadError } from '../types';
 import '../monacoEnv';
 
 loader.config({ monaco });
@@ -26,6 +27,20 @@ const getMonacoTheme = (theme?: 'day' | 'gray') => {
     default:
       return 'vs-dark';
   }
+};
+
+/**
+ * 解析 Tauri 抛出的错误，兼容结构化对象与纯字符串两种形态。
+ */
+const parseInvokeError = (err: unknown): { code: string | null; message: string } => {
+  if (err && typeof err === 'object' && 'message' in err) {
+    const structured = err as Partial<FileReadError>;
+    return {
+      code: typeof structured.code === 'string' ? structured.code : null,
+      message: String(structured.message ?? ''),
+    };
+  }
+  return { code: null, message: String(err) };
 };
 
 export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, defaultContentWhenMissing }: FileEditorProps) {
@@ -58,8 +73,8 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, 
       })
       .catch((err: unknown) => {
         if (!active) return;
-        const errMsg = String(err);
-        if (defaultContentWhenMissing !== undefined && errMsg.includes('文件不存在')) {
+        const { code, message: errMsg } = parseInvokeError(err);
+        if (defaultContentWhenMissing !== undefined && code === 'file_not_found') {
           setContent(defaultContentWhenMissing);
           setInitialContent(defaultContentWhenMissing);
           setIsNewFile(true);
@@ -128,10 +143,10 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, 
       setInitialContent(currentVal);
       setIsNewFile(false);
       dirtyChangeRef.current(false);
-      toast.success(t('editor.toast.saved') || '文件保存成功');
+      toast.success(t('editor.toast.saved'));
     } catch (err) {
       console.error('Failed to save file:', err);
-      toast.error((t('editor.toast.saveFailed') || '保存失败: ') + String(err));
+      toast.error(t('editor.toast.saveFailed') + String(err));
     }
   }, [filePath, toast, t]);
 
@@ -177,7 +192,7 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, 
           borderRadius: '50%',
           animation: 'spin 1s linear infinite'
         }} />
-        <span style={{ fontSize: '0.85rem' }}>{t('editor.loading') || '正在加载文件内容...'}</span>
+        <span style={{ fontSize: '0.85rem' }}>{t('editor.loading')}</span>
       </div>
     );
   }
@@ -197,7 +212,7 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, 
       }}>
         <div style={{ fontSize: '2rem' }}>⚠️</div>
         <div style={{ fontSize: '0.9rem', maxWidth: '400px', wordBreak: 'break-all' }}>
-          {(t('editor.error') || '加载文件失败: ') + error}
+          {t('editor.error') + error}
         </div>
         <button
           onClick={() => setRetryCount((c) => c + 1)}
@@ -211,7 +226,7 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, 
             fontSize: '0.8rem',
           }}
         >
-          重新加载
+          {t('editor.reload')}
         </button>
       </div>
     );
@@ -251,7 +266,7 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, 
             transition: 'background 0.2s'
           }}
         >
-          {t('editor.save') || '保存 (Ctrl+S)'}
+          {t('editor.save')}
         </button>
       </div>
 
@@ -265,7 +280,7 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, 
             fontSize: '0.75rem',
           }}
         >
-          配置文件尚未创建，已加载默认模板，保存后将自动新建文件
+          {t('editor.newFileBanner')}
         </div>
       )}
 

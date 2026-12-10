@@ -51,9 +51,9 @@ export default function EnvVarsPage() {
       const vars = await getGlobalEnvVars();
       setEnvVars(vars);
     } catch {
-      toast.error('Failed to load global environment variables');
+      toast.error(t('env.toast.loadFailed'));
     }
-  }, [toast]);
+  }, [toast, t]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load(); }, [load]);
@@ -107,7 +107,7 @@ export default function EnvVarsPage() {
       window.dispatchEvent(new Event('loom-refresh-data'));
       toast.success(t('temp.toast.deleted'));
     } catch {
-      toast.error('Delete failed');
+      toast.error(t('env.toast.deleteFailed'));
     }
   };
 
@@ -302,7 +302,7 @@ export default function EnvVarsPage() {
                 <label className="form-label">{t('env.table.key')} *</label>
                 <input
                   className="input"
-                  placeholder="e.g. MODEL_NAME"
+                  placeholder={t('env.placeholder.key')}
                   value={modalKey}
                   onChange={e => setModalKey(e.target.value)}
                   style={{ fontFamily: 'monospace', fontSize: 12 }}
@@ -319,7 +319,7 @@ export default function EnvVarsPage() {
                 <label className="form-label">{t('env.table.value')}</label>
                 <input
                   className="input"
-                  placeholder="e.g. claude-3-opus"
+                  placeholder={t('env.placeholder.value')}
                   value={modalValue}
                   onChange={e => setModalValue(e.target.value)}
                   style={{ fontFamily: 'monospace', fontSize: 12 }}

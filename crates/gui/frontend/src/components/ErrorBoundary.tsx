@@ -1,4 +1,53 @@
 import React, { Component, type ErrorInfo, type ReactNode } from 'react';
+import { useOptionalI18n } from '../I18nContext';
+
+function ErrorFallbackContent({ error, onRetry }: { error: Error | null; onRetry: () => void }) {
+  const { t } = useOptionalI18n();
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: '100%',
+        minHeight: '200px',
+        padding: '40px',
+        textAlign: 'center',
+        color: 'var(--text-secondary)',
+      }}
+    >
+      <div style={{ fontSize: '2rem', marginBottom: '16px' }}>⚠️</div>
+      <h3 style={{ margin: '0 0 8px', color: 'var(--text-primary)' }}>
+        {t('error.boundary.title')}
+      </h3>
+      <p
+        style={{
+          margin: '0 0 16px',
+          fontSize: '0.85rem',
+          maxWidth: '400px',
+          color: 'var(--text-tertiary)',
+        }}
+      >
+        {error?.message || t('error.boundary.unknown')}
+      </p>
+      <button
+        onClick={onRetry}
+        className="btn-secondary"
+        style={{
+          padding: '8px 24px',
+          borderRadius: '6px',
+          border: '1px solid var(--border-subtle)',
+          background: 'var(--bg-elevated)',
+          color: 'var(--text-primary)',
+          cursor: 'pointer',
+        }}
+      >
+        {t('error.boundary.retry')}
+      </button>
+    </div>
+  );
+}
 
 interface Props {
   children: ReactNode;
@@ -39,48 +88,7 @@ export default class ErrorBoundary extends Component<Props, State> {
         return this.props.fallback;
       }
       return (
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            height: '100%',
-            minHeight: '200px',
-            padding: '40px',
-            textAlign: 'center',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          <div style={{ fontSize: '2rem', marginBottom: '16px' }}>⚠️</div>
-          <h3 style={{ margin: '0 0 8px', color: 'var(--text-primary)' }}>
-            出错了
-          </h3>
-          <p
-            style={{
-              margin: '0 0 16px',
-              fontSize: '0.85rem',
-              maxWidth: '400px',
-              color: 'var(--text-tertiary)',
-            }}
-          >
-            {this.state.error?.message || '组件渲染时发生未知错误'}
-          </p>
-          <button
-            onClick={this.handleRetry}
-            className="btn-secondary"
-            style={{
-              padding: '8px 24px',
-              borderRadius: '6px',
-              border: '1px solid var(--border-subtle)',
-              background: 'var(--bg-elevated)',
-              color: 'var(--text-primary)',
-              cursor: 'pointer',
-            }}
-          >
-            点击重试
-          </button>
-        </div>
+        <ErrorFallbackContent error={this.state.error} onRetry={this.handleRetry} />
       );
     }
     return this.props.children;

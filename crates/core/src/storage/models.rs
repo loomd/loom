@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CliTool {
@@ -56,8 +57,147 @@ pub struct Template {
     pub color: Option<String>,
 }
 
+fn is_zh_country_or_geoid(code: &str) -> bool {
+    let normalized = code.trim().to_ascii_uppercase();
+    matches!(
+        normalized.as_str(),
+        "CN" | "TW" | "HK" | "MO" | "CHN" | "TWN" | "HKG" | "MAC" | "45" | "237" | "104" | "151"
+    )
+}
+
+fn is_zh_locale(locale: &str) -> bool {
+    let base = locale
+        .trim()
+        .split(['.', '@'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .replace('_', "-");
+    if base.is_empty() || base == "c" || base == "posix" {
+        return false;
+    }
+    if base == "zh" || base.starts_with("zh-") {
+        return true;
+    }
+    base.split('-')
+        .skip(1)
+        .any(|sub| matches!(sub, "cn" | "tw" | "hk" | "mo"))
+}
+
+/// 根据国家/地区代码与系统 Locale 解析默认界面语言（`"zh"` 或 `"en"`）。
+/// 优先判断安装国家/地区（CN/TW/HK/MO 或对应 Windows GeoID），其次判断 Locale 语言。
+pub fn resolve_default_language(country_code: Option<&str>, locale: Option<&str>) -> String {
+    if let Some(country) = country_code.map(str::trim).filter(|s| !s.is_empty()) {
+        if is_zh_country_or_geoid(country) {
+            return "zh".to_string();
+        }
+    }
+    if let Some(loc) = locale.map(str::trim).filter(|s| !s.is_empty()) {
+        if is_zh_locale(loc) {
+            return "zh".to_string();
+        }
+    }
+    "en".to_string()
+}
+
+#[cfg(windows)]
+fn detect_os_country_and_locale() -> (Option<String>, Option<String>) {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let country = hkcu
+        .open_subkey("Control Panel\\International\\Geo")
+        .ok()
+        .and_then(|geo| read_windows_country_code(&geo));
+    let locale = hkcu
+        .open_subkey("Control Panel\\International")
+        .ok()
+        .and_then(|intl| {
+            intl.get_value::<String, _>("LocaleName")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
+    (country, locale)
+}
+
+/// 读取 Windows 地区标识：`Geo\Name`（如 `"CN"`）优先；
+/// 缺失时依次回退到 `Geo\Nation` 的字符串形式与 DWORD 形式的 GeoID
+/// （中国大陆 45、台湾 237、香港 104、澳门 151）。
+#[cfg(windows)]
+fn read_windows_country_code(geo: &winreg::RegKey) -> Option<String> {
+    if let Some(name) = geo
+        .get_value::<String, _>("Name")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(name);
+    }
+    if let Some(nation) = geo
+        .get_value::<String, _>("Nation")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(nation);
+    }
+    geo.get_value::<u32, _>("Nation")
+        .ok()
+        .map(|geoid| geoid.to_string())
+}
+
+#[cfg(not(windows))]
+fn detect_os_country_and_locale() -> (Option<String>, Option<String>) {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleLocale"])
+            .output()
+        {
+            if out.status.success() {
+                let val = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !val.is_empty() {
+                    return (None, Some(val));
+                }
+            }
+        }
+    }
+
+    for var in ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
+        if let Ok(val) = std::env::var(var) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() && trimmed != "C" && trimmed != "POSIX" {
+                return (None, Some(trimmed.to_string()));
+            }
+        }
+    }
+    (None, None)
+}
+
+/// 操作系统地区标识 / Locale 的检测结果缓存。
+///
+/// 该检测会读取系统注册表（非 Windows 下会拉起外部命令），代价不低；
+/// 而 [`default_language`] 同时充当 `language` 字段的 serde 默认值，
+/// 会在每次反序列化配置时被调用，因此这里只缓存真正昂贵的那一次检测。
+static OS_REGION_CACHE: OnceLock<(Option<String>, Option<String>)> = OnceLock::new();
+
+/// 首次运行时依据系统地区/地区设置推导默认界面语言（`"zh"` 或 `"en"`）。
+///
+/// 检测顺序：
+/// 1. 环境变量 `LOOM_COUNTRY_CODE`（国家/地区代码或 GeoID，如 `CN`、`45`）——用于测试与强制覆盖；
+/// 2. 操作系统地区标识（Windows 读取 `Control Panel\International\Geo`）；
+/// 3. 系统 Locale（如 `zh-CN`）。
+///
+/// 环境变量每次调用都会重新读取（便于测试与运行时切换），
+/// 而耗时的系统检测结果在进程内缓存。
 pub fn default_language() -> String {
-    "zh".to_string()
+    if let Ok(override_country) = std::env::var("LOOM_COUNTRY_CODE") {
+        let trimmed = override_country.trim();
+        if !trimmed.is_empty() {
+            return resolve_default_language(Some(trimmed), None);
+        }
+    }
+    let (country, locale) = OS_REGION_CACHE.get_or_init(detect_os_country_and_locale);
+    resolve_default_language(country.as_deref(), locale.as_deref())
 }
 
 pub fn default_theme() -> String {
@@ -409,3 +549,94 @@ pub struct CurrentState {
     pub project_agent_history: HashMap<String, Vec<AgentHistoryEntry>>,
 }
 
+
+#[cfg(test)]
+mod region_tests {
+    use super::*;
+
+    #[test]
+    fn chinese_regions_default_to_zh() {
+        for code in ["CN", "cn", " TW ", "HK", "MO", "CHN", "TWN", "HKG", "MAC"] {
+            assert_eq!(
+                resolve_default_language(Some(code), None),
+                "zh",
+                "地区 {} 应解析为中文",
+                code
+            );
+        }
+    }
+
+    #[test]
+    fn windows_geoid_numbers_map_to_zh() {
+        // 中国大陆 45 / 台湾 237 / 香港 104 / 澳门 151
+        for geoid in ["45", "237", "104", "151"] {
+            assert_eq!(
+                resolve_default_language(Some(geoid), None),
+                "zh",
+                "GeoID {} 应解析为中文",
+                geoid
+            );
+        }
+    }
+
+    #[test]
+    fn other_regions_default_to_en() {
+        for code in ["US", "JP", "DE", "SG", "GB"] {
+            assert_eq!(
+                resolve_default_language(Some(code), None),
+                "en",
+                "地区 {} 应解析为英文",
+                code
+            );
+        }
+    }
+
+    #[test]
+    fn chinese_locale_falls_back_to_zh() {
+        for locale in ["zh-CN", "zh_TW", "zh-HK", "zh_CN.UTF-8", "zh"] {
+            assert_eq!(
+                resolve_default_language(None, Some(locale)),
+                "zh",
+                "Locale {} 应解析为中文",
+                locale
+            );
+        }
+    }
+
+    #[test]
+    fn non_chinese_locale_resolves_to_en() {
+        for locale in ["en-US", "ja-JP", "de-DE", "C", "POSIX", ""] {
+            assert_eq!(
+                resolve_default_language(None, Some(locale)),
+                "en",
+                "Locale {} 应解析为英文",
+                locale
+            );
+        }
+    }
+
+    #[test]
+    fn chinese_region_short_circuits_locale() {
+        // 国家/地区判定为中文地区时直接判定为中文，不再看 Locale
+        assert_eq!(resolve_default_language(Some("CN"), Some("en-US")), "zh");
+    }
+
+    #[test]
+    fn non_chinese_region_falls_back_to_locale() {
+        // 国家/地区不是中文地区时，才用 Locale 判定
+        assert_eq!(resolve_default_language(Some("US"), Some("zh-CN")), "zh");
+        assert_eq!(resolve_default_language(Some("US"), Some("en-US")), "en");
+    }
+
+    #[test]
+    fn no_signal_defaults_to_en() {
+        assert_eq!(resolve_default_language(None, None), "en");
+        assert_eq!(resolve_default_language(Some("  "), Some("  ")), "en");
+    }
+
+    #[test]
+    fn default_language_returns_a_valid_tag() {
+        let lang = default_language();
+        assert!(lang == "zh" || lang == "en", "非法默认语言: {}", lang);
+    }
+}

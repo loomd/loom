@@ -1,3 +1,4 @@
+use crate::i18n;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -68,8 +69,15 @@ fn create_base_git_cmd(args: &[&str], current_dir: &Path) -> Command {
 /// 执行本地轻量级 Git 命令（如 rev-parse, branch 等，耗时微秒至毫秒级，无线程创建开销）
 fn run_git_local_cmd(args: &[&str], current_dir: &Path) -> Result<std::process::Output, String> {
     let mut cmd = create_base_git_cmd(args, current_dir);
-    cmd.output()
-        .map_err(|e| format!("Failed to run git {:?}: {}", args, e))
+    cmd.output().map_err(|e| {
+        i18n::msgf(
+            "git.run_failed",
+            &[
+                ("args", &format!("{:?}", args)),
+                ("detail", &e.to_string()),
+            ],
+        )
+    })
 }
 
 /// 执行涉及远端网络的 Git 命令（fetch, pull），在独立线程中执行并施加严苛超时保护
@@ -83,15 +91,24 @@ fn run_git_network_cmd(
     let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
 
     thread::spawn(move || {
-        let output = cmd
-            .output()
-            .map_err(|e| format!("Failed to run git {:?}: {}", args_vec, e));
+        let output = cmd.output().map_err(|e| {
+            i18n::msgf(
+                "git.run_failed",
+                &[
+                    ("args", &format!("{:?}", args_vec)),
+                    ("detail", &e.to_string()),
+                ],
+            )
+        });
         let _ = tx.send(output);
     });
 
     match rx.recv_timeout(timeout) {
         Ok(res) => res,
-        Err(_) => Err(format!("git command timed out after {:?}", timeout)),
+        Err(_) => Err(i18n::msgf(
+            "git.timeout",
+            &[("timeout", &format!("{:?}", timeout))],
+        )),
     }
 }
 
@@ -169,7 +186,7 @@ pub fn check_git_status(project_path: &Path, fetch: bool) -> GitProjectStatus {
             Duration::from_secs(5),
         );
         if let Err(e) = fetch_res {
-            status.error = Some(format!("Fetch failed: {}", e));
+            status.error = Some(i18n::msgf("git.fetch_failed", &[("detail", &e)]));
         }
     }
 
@@ -210,7 +227,7 @@ pub fn pull_git_project(project_path: &Path) -> GitPullResult {
     if !project_path.exists() {
         return GitPullResult {
             success: false,
-            message: "Project path does not exist".to_string(),
+            message: i18n::msg("git.path_not_exists"),
             status: None,
         };
     }
@@ -236,9 +253,9 @@ pub fn pull_git_project(project_path: &Path) -> GitPullResult {
                 success,
                 message: if combined.is_empty() {
                     if success {
-                        "Updated successfully".to_string()
+                        i18n::msg("git.updated_successfully")
                     } else {
-                        "Failed without message".to_string()
+                        i18n::msg("git.failed_without_message")
                     }
                 } else {
                     combined
@@ -250,7 +267,7 @@ pub fn pull_git_project(project_path: &Path) -> GitPullResult {
             let updated_status = check_git_status(project_path, false);
             GitPullResult {
                 success: false,
-                message: format!("Pull execution error: {}", e),
+                message: i18n::msgf("git.pull_error", &[("detail", &e)]),
                 status: Some(updated_status),
             }
         }

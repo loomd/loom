@@ -95,9 +95,18 @@ impl LarkWsClient {
                         }
 
                         if failed_attempts >= 3 {
-                            self.handler.on_error(&format!("多次连接失败 (已重试 {} 次): {}", failed_attempts, err.message));
+                            self.handler.on_error(&loom_core::i18n::msgf(
+                                "hermes.ws.retry_exhausted",
+                                &[
+                                    ("attempts", &failed_attempts.to_string()),
+                                    ("detail", &err.message),
+                                ],
+                            ));
                         } else {
-                            self.handler.on_disconnected(&format!("获取端点失败: {}", err.message));
+                            self.handler.on_disconnected(&loom_core::i18n::msgf(
+                                "hermes.ws.endpoint_unreachable",
+                                &[("detail", &err.message)],
+                            ));
                         }
 
                         if self.sleep_interruptible(backoff_secs) {
@@ -124,10 +133,19 @@ impl LarkWsClient {
                     }
                     Err(err) => {
                         failed_attempts += 1;
-                        let err_msg = format!("WebSocket 建连失败: {}", err);
+                        let err_msg = loom_core::i18n::msgf(
+                            "hermes.ws.connect_failed",
+                            &[("detail", &err.to_string())],
+                        );
                         eprintln!("[Hermes WS] {}", err_msg);
                         if failed_attempts >= 3 {
-                            self.handler.on_error(&format!("无法连接飞书长连接网关 (已尝试 {} 次): {}", failed_attempts, err));
+                            self.handler.on_error(&loom_core::i18n::msgf(
+                                "hermes.ws.gateway_unreachable",
+                                &[
+                                    ("attempts", &failed_attempts.to_string()),
+                                    ("detail", &err.to_string()),
+                                ],
+                            ));
                         } else {
                             self.handler.on_disconnected(&err_msg);
                         }
@@ -171,7 +189,10 @@ impl LarkWsClient {
                             if let Err(e) = socket.send(Message::Binary(buf)) {
                                 eprintln!("[Hermes WS] 发送心跳 Ping 失败: {}", e);
                                 if !self.stop_signal.load(Ordering::Relaxed) {
-                                    self.handler.on_disconnected(&format!("发送心跳失败: {}", e));
+                                    self.handler.on_disconnected(&loom_core::i18n::msgf(
+                                        "hermes.ws.heartbeat_failed",
+                                        &[("detail", &e.to_string())],
+                                    ));
                                 }
                                 break;
                             }
@@ -191,7 +212,10 @@ impl LarkWsClient {
                         Err(err) => {
                             if !self.stop_signal.load(Ordering::Relaxed) {
                                 eprintln!("[Hermes WS] 读取连接中断: {}", err);
-                                self.handler.on_disconnected(&format!("WebSocket 链接中断: {}", err));
+                                self.handler.on_disconnected(&loom_core::i18n::msgf(
+                                    "hermes.ws.link_dropped",
+                                    &[("detail", &err.to_string())],
+                                ));
                             }
                             break;
                         }
@@ -268,7 +292,8 @@ impl LarkWsClient {
                         }
                         Message::Close(_) => {
                             if !self.stop_signal.load(Ordering::Relaxed) {
-                                self.handler.on_disconnected("服务端关闭连接");
+                                self.handler
+                                    .on_disconnected(&loom_core::i18n::msg("hermes.ws.server_closed"));
                             }
                             break;
                         }

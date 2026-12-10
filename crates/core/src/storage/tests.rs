@@ -726,3 +726,63 @@ fn test_scan_path_env_dedup_and_existing_index() {
         }
     });
 }
+
+#[test]
+fn test_resolve_default_language_by_country_and_locale() {
+    use super::models::resolve_default_language;
+
+    // Chinese regions & Windows GeoIDs -> zh
+    assert_eq!(resolve_default_language(Some("CN"), Some("en-US")), "zh");
+    assert_eq!(resolve_default_language(Some("cn"), None), "zh");
+    assert_eq!(resolve_default_language(Some("TW"), None), "zh");
+    assert_eq!(resolve_default_language(Some("HK"), None), "zh");
+    assert_eq!(resolve_default_language(Some("MO"), None), "zh");
+    assert_eq!(resolve_default_language(Some("45"), None), "zh");
+    assert_eq!(resolve_default_language(Some("237"), None), "zh");
+    assert_eq!(resolve_default_language(Some("104"), None), "zh");
+    assert_eq!(resolve_default_language(Some("151"), None), "zh");
+
+    // Non-Chinese country with non-zh locale -> en
+    assert_eq!(resolve_default_language(Some("US"), Some("en-US")), "en");
+    assert_eq!(resolve_default_language(Some("JP"), Some("ja-JP")), "en");
+    assert_eq!(resolve_default_language(Some("GB"), Some("en-GB")), "en");
+    assert_eq!(resolve_default_language(Some("DE"), None), "en");
+
+    // Locale fallbacks (Unix/macOS)
+    assert_eq!(resolve_default_language(None, Some("zh_CN.UTF-8")), "zh");
+    assert_eq!(resolve_default_language(None, Some("zh-Hant-TW")), "zh");
+    assert_eq!(resolve_default_language(None, Some("en_CN")), "zh");
+    assert_eq!(resolve_default_language(None, Some("en_US.UTF-8")), "en");
+    assert_eq!(resolve_default_language(None, Some("C.UTF-8")), "en");
+    assert_eq!(resolve_default_language(None, None), "en");
+}
+
+#[test]
+fn test_default_language_override_and_persistence() {
+    run_test_with_temp_config(|config_path| {
+        use std::env;
+        use super::manager::{get_language, set_language};
+
+        let prev_country = env::var_os("LOOM_COUNTRY_CODE");
+
+        // Remove file so load_or_init initializes from region
+        let _ = fs::remove_file(config_path);
+        env::set_var("LOOM_COUNTRY_CODE", "US");
+        assert_eq!(get_language().unwrap(), "en");
+
+        // User-selected language persists regardless of region override
+        set_language("zh".to_string()).unwrap();
+        assert_eq!(get_language().unwrap(), "zh");
+
+        // Fresh initialization in CN -> zh
+        let _ = fs::remove_file(config_path);
+        env::set_var("LOOM_COUNTRY_CODE", "CN");
+        assert_eq!(get_language().unwrap(), "zh");
+
+        if let Some(val) = prev_country {
+            env::set_var("LOOM_COUNTRY_CODE", val);
+        } else {
+            env::remove_var("LOOM_COUNTRY_CODE");
+        }
+    });
+}

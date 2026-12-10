@@ -60,7 +60,7 @@ pub fn start_hermes_service(
     }
 
     if app_id.trim().is_empty() || app_secret.trim().is_empty() {
-        return Err("App ID 和 App Secret 不能为空".to_string());
+        return Err(loom_core::i18n::msg("hermes.credentials_required"));
     }
 
     let bridge = Arc::new(HermesBridge::new(

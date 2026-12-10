@@ -46,10 +46,10 @@ export default function NewProjectModal({
 						}}
 					>
 						<div>
-							<div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--text-primary)" }}>配置 Agent 全自动管理工具</div>
-							<div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--text-primary)" }}>Agent 全自动配置引导</div>
+							<div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--text-primary)" }}>{t("proj.modal.agentGuideTitle")}</div>
+							<div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--text-primary)" }}>{t("proj.modal.agentGuideSubtitle")}</div>
 						</div>
-						<span style={{ fontSize: "0.8rem", color: "var(--accent, #3b82f6)" }}>前往配置 →</span>
+						<span style={{ fontSize: "0.8rem", color: "var(--accent, #3b82f6)" }}>{t("proj.modal.agentGuideAction")}</span>
 					</div>
 				)}
 				<div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
@@ -65,14 +65,14 @@ export default function NewProjectModal({
 							onChange={(e) => onPathChange(e.target.value)}
 							style={{ backgroundColor: "var(--bg-input)", color: "var(--text-primary)", padding: "10px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", outline: "none", flexGrow: 1 }} />
 						<button type="button" className="btn-secondary" onClick={onBrowse}
-							style={{ padding: "8px 12px", whiteSpace: "nowrap", backgroundColor: "transparent", border: "1px solid var(--border-subtle)", color: "var(--text-secondary)", borderRadius: "var(--radius-sm)", cursor: "pointer" }}>📁 Browse...</button>
+							style={{ padding: "8px 12px", whiteSpace: "nowrap", backgroundColor: "transparent", border: "1px solid var(--border-subtle)", color: "var(--text-secondary)", borderRadius: "var(--radius-sm)", cursor: "pointer" }}>📁 {t("proj.modal.browse")}</button>
 					</div>
 				</div>
 				<div style={{ display: "flex", justifyContent: "flex-end", gap: "12px", marginTop: "8px" }}>
 					<button className="btn-secondary" onClick={onCancel}
 						style={{ padding: "8px 16px", backgroundColor: "transparent", border: "1px solid var(--border-subtle)", color: "var(--text-secondary)", cursor: "pointer", borderRadius: "var(--radius-sm)" }}>{t("proj.modal.btn.cancel")}</button>
 					<button className="btn-primary" onClick={onRegister} disabled={creating}
-						style={{ padding: "8px 16px" }}>{creating ? "Registering..." : t("proj.modal.btn.create")}</button>
+						style={{ padding: "8px 16px" }}>{creating ? t("proj.modal.creating") : t("proj.modal.btn.create")}</button>
 				</div>
 			</div>
 		</div>

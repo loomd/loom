@@ -49,8 +49,8 @@ export const GitStatusBar: React.FC<Props> = ({ projectPath, active = true }) =>
   // 检查中按钮：整行仍放不下时收起文案，仅保留转圈图标
   const [hideCheckingText, setHideCheckingText] = useState<boolean>(false);
   const checkingLabel = isCompact
-    ? t('proj.git.checkingCompact') || '检查中...'
-    : t('proj.git.checking') || '检查中...';
+    ? t('proj.git.checkingCompact')
+    : t('proj.git.checking');
 
   // 上游文本形态测量所需节点
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -237,7 +237,7 @@ export const GitStatusBar: React.FC<Props> = ({ projectPath, active = true }) =>
       const res = await pullGitProject(projectPath);
       if (!isMountedRef.current) return;
       if (res.success) {
-        toast.success(t('proj.git.pullSuccess') || 'Update successful');
+        toast.success(t('proj.git.pullSuccess'));
         if (res.status) {
           gitStatusCache.set(projectPath, res.status);
           setStatus(res.status);
@@ -245,7 +245,7 @@ export const GitStatusBar: React.FC<Props> = ({ projectPath, active = true }) =>
           loadStatus(false);
         }
       } else {
-        toast.error(`${t('proj.git.pullFailed') || 'Update failed'}: ${res.message}`);
+        toast.error(`${t('proj.git.pullFailed')}: ${res.message}`);
         if (res.status) {
           gitStatusCache.set(projectPath, res.status);
           setStatus(res.status);
@@ -253,7 +253,7 @@ export const GitStatusBar: React.FC<Props> = ({ projectPath, active = true }) =>
       }
     } catch (e) {
       if (isMountedRef.current) {
-        toast.error(`${t('proj.git.pullFailed') || 'Update failed'}: ${String(e)}`);
+        toast.error(`${t('proj.git.pullFailed')}: ${String(e)}`);
       }
     } finally {
       if (isMountedRef.current) {
@@ -428,7 +428,7 @@ export const GitStatusBar: React.FC<Props> = ({ projectPath, active = true }) =>
               borderRadius: '4px',
               whiteSpace: 'nowrap',
             }}
-            title={t('proj.git.dirty') || '有修改'}
+            title={t('proj.git.dirty')}
           >
             <span
               style={{
@@ -439,7 +439,7 @@ export const GitStatusBar: React.FC<Props> = ({ projectPath, active = true }) =>
                 flexShrink: 0,
               }}
             />
-            {t('proj.git.dirty') || '有修改'}
+            {t('proj.git.dirty')}
           </span>
         )}
 
@@ -504,8 +504,8 @@ export const GitStatusBar: React.FC<Props> = ({ projectPath, active = true }) =>
                   flexShrink: 0,
                 }}
               />
-              <span title={t('proj.git.upToDate') || '最新'}>
-                {t('proj.git.upToDate') || '最新'}
+              <span title={t('proj.git.upToDate')}>
+                {t('proj.git.upToDate')}
               </span>
             </span>
           )
@@ -528,7 +528,7 @@ export const GitStatusBar: React.FC<Props> = ({ projectPath, active = true }) =>
           type="button"
           onClick={handleManualCheck}
           disabled={checking || pulling}
-          title={t('proj.git.check') || 'Check Updates'}
+          title={t('proj.git.check')}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -583,8 +583,8 @@ export const GitStatusBar: React.FC<Props> = ({ projectPath, active = true }) =>
               {checking
                 ? checkingLabel
                 : isCompact
-                ? (t('proj.git.checkCompact') || '检查')
-                : (t('proj.git.check') || '检查更新')}
+                ? (t('proj.git.checkCompact'))
+                : (t('proj.git.check'))}
             </span>
           )}
 
@@ -658,11 +658,11 @@ export const GitStatusBar: React.FC<Props> = ({ projectPath, active = true }) =>
             <span>
               {pulling
                 ? isCompact
-                  ? (t('proj.git.pullingCompact') || '更新中...')
-                  : (t('proj.git.pulling') || '正在更新...')
+                  ? (t('proj.git.pullingCompact'))
+                  : (t('proj.git.pulling'))
                 : isCompact
-                ? (t('proj.git.pullCompact') || '更新')
-                : (t('proj.git.pull') || '一键更新')}
+                ? (t('proj.git.pullCompact'))
+                : (t('proj.git.pull'))}
             </span>
           </button>
         )}

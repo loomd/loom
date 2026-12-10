@@ -57,9 +57,9 @@ export default function ProjectsPage() {
         setSelectedProjectId(projs[0].id);
       }
     } catch {
-      toast.error('Failed to fetch projects');
+      toast.error(t('proj.toast.fetchFailed'));
     }
-  }, [selectedProjectId, toast]);
+  }, [selectedProjectId, toast, t]);
 
   // Fetch CLI tools for launcher autocomplete
   const fetchCliTools = useCallback(async () => {
@@ -139,13 +139,13 @@ export default function ProjectsPage() {
         }
       }
     } catch {
-      toast.error('Failed to open directory browser');
+      toast.error(t('proj.toast.browseFailed'));
     }
   };
 
   const handleRegisterProject = async () => {
     if (!newProjPath.trim()) {
-      toast.error('Project root path is required');
+      toast.error(t('proj.toast.pathRequired'));
       return;
     }
 
@@ -197,7 +197,7 @@ export default function ProjectsPage() {
     if (!selectedProjectId) return;
     const finalCommand = isCustom ? customCommand : spawnCommand;
     if (!finalCommand.trim()) {
-      toast.error('Command cannot be empty');
+      toast.error(t('proj.toast.cmdRequired'));
       return;
     }
 
@@ -206,7 +206,7 @@ export default function ProjectsPage() {
       try {
         parsedEnvs = JSON.parse(customEnvsText);
       } catch {
-        toast.error('Custom environment variables must be valid JSON');
+        toast.error(t('proj.toast.envInvalidJson'));
         return;
       }
     }
@@ -217,11 +217,11 @@ export default function ProjectsPage() {
 
     try {
       await spawnProjectAgent(selectedProjectId, finalCommand.trim(), args, envMode, parsedEnvs);
-      toast.success('Agent spawned successfully');
+      toast.success(t('proj.toast.spawnSuccess'));
       setSpawnArgs('');
       refreshAgents();
     } catch {
-      toast.error('Failed to spawn agent');
+      toast.error(t('proj.toast.spawnFailed'));
     } finally {
       setSpawning(false);
     }
@@ -239,7 +239,7 @@ export default function ProjectsPage() {
       toast.success(t('inst.toast.terminated'));
       setTimeout(refreshAgents, 300);
     } catch {
-      toast.error('Failed to terminate agent');
+      toast.error(t('proj.toast.terminateFailed'));
       refreshAgents();
     }
   };
@@ -296,7 +296,7 @@ export default function ProjectsPage() {
                 fontSize: '0.85rem',
                 padding: '4px 8px'
               }}
-              title="Delete project link"
+              title={t('proj.link.deleteTitle')}
             >
               🗑 {t('proj.modal.btn.cancel')}
             </button>
@@ -334,7 +334,7 @@ export default function ProjectsPage() {
 
               <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
                 <div style={{ flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Command / CLI Tool</label>
+                  <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{t('proj.form.commandLabel')}</label>
                   <div style={{ display: 'flex', gap: '8px' }}>
                     <select
                       value={isCustom ? 'custom' : spawnCommand}
@@ -383,7 +383,7 @@ export default function ProjectsPage() {
                 </div>
 
                 <div style={{ flex: '2 1 350px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Arguments</label>
+                  <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{t('proj.form.argsLabel')}</label>
                   <input
                     type="text"
                     placeholder={t('proj.launcher.argsPlaceholder')}
@@ -524,13 +524,13 @@ export default function ProjectsPage() {
                           <span>{formatTime(agent.start_time)}</span>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <span>Args</span>
+                          <span>{t('proj.card.argsLabel')}</span>
                           <span style={{ fontFamily: 'monospace', fontSize: '0.75rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '180px' }} title={agent.arguments.join(' ')}>
-                            {agent.arguments.join(' ') || '(none)'}
+                            {agent.arguments.join(' ') || t('proj.card.none')}
                           </span>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <span>Env</span>
+                          <span>{t('proj.card.envLabel')}</span>
                           <span style={{ fontSize: '0.75rem', color: agent.env_mode === 'isolated' ? 'var(--accent-sky)' : 'var(--text-tertiary)' }}>
                             {agent.env_mode === 'isolated' ? t('proj.launcher.envMode.isolated') : t('proj.launcher.envMode.inherit')}
                           </span>
@@ -555,7 +555,7 @@ export default function ProjectsPage() {
                           }}
                           style={{ padding: '4px 12px', fontSize: '0.85rem', cursor: 'pointer', backgroundColor: 'transparent', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)', borderRadius: 'var(--radius-sm)' }}
                         >
-                          📺 {t('proj.launcher.btn.spawn') === '启动 Agent' ? '前台显示' : 'Bring to Front'}
+                          📺 {t('proj.agent.btn.bringToFront')}
                         </button>
                         <button 
                           className="btn-danger" 
@@ -609,7 +609,7 @@ export default function ProjectsPage() {
                   onClick={handleBrowseFolder}
                   style={{ padding: '8px 12px', whiteSpace: 'nowrap', backgroundColor: 'transparent', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)', borderRadius: 'var(--radius-sm)', cursor: 'pointer' }}
                 >
-                  📁 Browse...
+                  📁 {t('proj.modal.browse')}
                 </button>
               </div>
             </div>
@@ -681,7 +681,7 @@ export default function ProjectsPage() {
               gap: '4px'
             }}>
               {selectedAgentLogs.logs.length === 0 ? (
-                <div style={{ color: '#484f58', fontStyle: 'italic' }}>Listening for stdout/stderr logs... (Old logs might not be stored in memory. Open log console during execution to stream live output)</div>
+                <div style={{ color: '#484f58', fontStyle: 'italic' }}>{t('proj.logs.waiting')}</div>
               ) : (
                 selectedAgentLogs.logs.map((log, idx) => (
                   <div key={idx} style={{ color: log.startsWith('[STDERR]') ? 'var(--accent-red)' : '#c9d1d9' }}>{log}</div>

@@ -3,6 +3,7 @@
 //! 2. 启动时读取 `~/.loom/bin/.version` 与当前版本比对，一致则跳过，否则覆盖更新
 //! 3. 写出到 `~/.loom/bin/`，Windows 上注册进用户级 PATH（`HKCU\Environment`）并广播 `WM_SETTINGCHANGE`
 
+use crate::i18n;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -65,14 +66,21 @@ pub fn get_loom_cli_status() -> CliInstallStatus {
 /// 版本一致时幂等跳过，返回当前状态。
 pub fn install_loom_cli(embedded: &[u8], version: &str) -> Result<CliInstallStatus, String> {
     if embedded.is_empty() {
-        return Err("当前构建未内嵌 loom CLI（开发模式）。".to_string());
+        return Err(i18n::msg("cli_install.not_embedded"));
     }
 
     let Some(bin_dir) = loom_bin_dir() else {
-        return Err("无法解析用户主目录。".to_string());
+        return Err(i18n::msg("cli_install.home_unresolved"));
     };
-    fs::create_dir_all(&bin_dir)
-        .map_err(|e| format!("创建目录 {} 失败: {}", bin_dir.display(), e))?;
+    fs::create_dir_all(&bin_dir).map_err(|e| {
+        i18n::msgf(
+            "cli_install.create_dir_failed",
+            &[
+                ("path", &bin_dir.display().to_string()),
+                ("detail", &e.to_string()),
+            ],
+        )
+    })?;
 
     let dest = bin_dir.join(cli_exe_name());
 
@@ -103,19 +111,40 @@ pub fn install_loom_cli(embedded: &[u8], version: &str) -> Result<CliInstallStat
 /// 原子写出 CLI：先写临时文件，再替换目标（Windows 上 rename 不能覆盖已存在文件，先移除）。
 fn write_cli(dest: &Path, embedded: &[u8]) -> Result<(), String> {
     let tmp = dest.with_extension("exe.tmp");
-    fs::write(&tmp, embedded)
-        .map_err(|e| format!("写入临时文件 {} 失败: {}", tmp.display(), e))?;
+    fs::write(&tmp, embedded).map_err(|e| {
+        i18n::msgf(
+            "cli_install.write_temp_failed",
+            &[
+                ("path", &tmp.display().to_string()),
+                ("detail", &e.to_string()),
+            ],
+        )
+    })?;
     let _ = fs::remove_file(dest);
-    fs::rename(&tmp, dest)
-        .map_err(|e| format!("替换 {} 失败（可能被占用，请关闭正在运行的 loom 命令后重试）: {}", dest.display(), e))?;
+    fs::rename(&tmp, dest).map_err(|e| {
+        i18n::msgf(
+            "cli_install.replace_failed",
+            &[
+                ("path", &dest.display().to_string()),
+                ("detail", &e.to_string()),
+            ],
+        )
+    })?;
     Ok(())
 }
 
 /// 记录已安装版本到 `~/.loom/bin/.version`
 fn write_version(bin_dir: &Path, version: &str) -> Result<(), String> {
     let path = bin_dir.join(".version");
-    fs::write(&path, format!("{version}\n"))
-        .map_err(|e| format!("写入版本元数据 {} 失败: {}", path.display(), e))
+    fs::write(&path, format!("{version}\n")).map_err(|e| {
+        i18n::msgf(
+            "cli_install.write_version_failed",
+            &[
+                ("path", &path.display().to_string()),
+                ("detail", &e.to_string()),
+            ],
+        )
+    })
 }
 
 /// 把 `dir` 追加到用户级 PATH（`HKCU\Environment\Path`）并广播环境变更。
@@ -128,7 +157,7 @@ pub fn add_to_user_path(dir: &Path) -> Result<(), String> {
     let dir_str = dir.to_string_lossy().to_string();
     let env_key = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey_with_flags("Environment", KEY_READ | KEY_WRITE)
-        .map_err(|e| format!("打开注册表 HKCU\\Environment 失败: {}", e))?;
+        .map_err(|e| i18n::msgf("cli_install.open_registry_failed", &[("detail", &e.to_string())]))?;
 
     let current: String = env_key.get_value("Path").unwrap_or_default();
     let mut entries: Vec<String> = current
@@ -149,7 +178,7 @@ pub fn add_to_user_path(dir: &Path) -> Result<(), String> {
     let new_path = entries.join(";");
     env_key
         .set_value("Path", &new_path)
-        .map_err(|e| format!("写入用户 PATH 失败: {}", e))?;
+        .map_err(|e| i18n::msgf("cli_install.write_path_failed", &[("detail", &e.to_string())]))?;
 
     broadcast_env_change();
     Ok(())

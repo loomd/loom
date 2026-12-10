@@ -85,7 +85,7 @@ export default function CliToolsTab() {
 			const ids = updated.map((t) => t.id);
 			await reorderCliTools(ids);
 		} catch {
-			toast.error("Failed to save tools order");
+			toast.error(t("db.toast.saveOrderFailed"));
 			await loadToolsAndTemplates();
 		}
 	};
@@ -213,7 +213,7 @@ export default function CliToolsTab() {
 			await loadToolsAndTemplates();
 			notifyExternalRefresh();
 		} catch (e) {
-			toast.error(String(e) || "Failed to toggle agent status");
+			toast.error(String(e) || t("db.toast.toggleStatusFailed"));
 		} finally {
 			setTogglingAgent(null);
 		}
@@ -228,7 +228,7 @@ export default function CliToolsTab() {
 			notifyExternalRefresh();
 			toast.success(t("temp.toast.deleted"));
 		} catch (e) {
-			toast.error(String(e) || "Failed to delete template");
+			toast.error(String(e) || t("db.toast.deleteTemplateFailed"));
 		}
 	};
 
@@ -392,7 +392,7 @@ export default function CliToolsTab() {
 									lineHeight: "1",
 								}}
 							>
-								{t("db.tool.config") || "配置"}
+								{t("db.tool.config")}
 							</button>
 							<button
 								onClick={(e) => handleToggleAgentClick(e, tool)}
@@ -428,7 +428,7 @@ export default function CliToolsTab() {
 								padding: "4px",
 								opacity: 0.6,
 							}}
-							title="Remove CLI Tool"
+							title={t("db.tool.removeTitle")}
 						>
 							✕
 						</button>
@@ -802,9 +802,11 @@ export default function CliToolsTab() {
 											>
 												<span>{t("temp.card.envs")}</span>
 												<span>
-													{Object.keys(tpl.env).length +
-														(tpl.env_var_ids?.length || 0)}{" "}
-													variables
+													{t("temp.card.variablesCount", {
+														count:
+															Object.keys(tpl.env).length +
+															(tpl.env_var_ids?.length || 0),
+													})}
 												</span>
 											</div>
 											<div
@@ -814,8 +816,7 @@ export default function CliToolsTab() {
 												}}
 											>
 												<span>
-													{t("proj.launcher.envMode") ||
-														"Environment Mode"}
+													{t("proj.launcher.envMode")}
 												</span>
 												<span
 													style={{
@@ -823,7 +824,9 @@ export default function CliToolsTab() {
 														color: "var(--text-primary)",
 													}}
 												>
-													{tpl.env_mode || "inherit"}
+													{tpl.env_mode === "isolated"
+														? t("temp.modal.envMode.isolated")
+														: t("temp.modal.envMode.inherit")}
 												</span>
 											</div>
 										</div>

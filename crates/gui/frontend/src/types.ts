@@ -247,6 +247,15 @@ export interface ProjectWindowInitData {
   windowType: 'project';
 }
 
+/**
+ * 文件读取失败时后端返回的结构化错误（对应 Rust `FileReadError`）。
+ * `code` 与语言无关，用于程序化判断；`message` 为已本地化的可展示文案。
+ */
+export interface FileReadError {
+  code: 'file_not_found' | 'is_directory' | 'io_error';
+  message: string;
+}
+
 declare global {
   interface Window {
     __LOOM_PROJECT_WINDOW__?: ProjectWindowInitData;
