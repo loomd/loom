@@ -16,6 +16,7 @@ interface TerminalTabProps {
   env?: Record<string, string>;
   initialCommand?: string;
   spawnDelay?: number;
+  backendManaged?: boolean;
   isVisible: boolean;
   isFocused?: boolean;
   onFocus?: () => void;
@@ -86,7 +87,7 @@ const getTerminalTheme = (theme?: 'day' | 'gray') => {
   }
 };
 
-export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand, spawnDelay, isVisible, isFocused, onFocus, theme, fontSize, fontFamily, borderColor, borderWidth, borderStyle }: TerminalTabProps) {
+export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand, spawnDelay, backendManaged, isVisible, isFocused, onFocus, theme, fontSize, fontFamily, borderColor, borderWidth, borderStyle }: TerminalTabProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const outerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -119,6 +120,11 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
   useEffect(() => {
     onFocusRef.current = onFocus;
   }, [onFocus]);
+
+  const backendManagedRef = useRef(Boolean(backendManaged));
+  useEffect(() => {
+    backendManagedRef.current = Boolean(backendManaged);
+  }, [backendManaged]);
 
   useEffect(() => {
     if (!containerRef.current || initialized.current) return;
@@ -539,7 +545,9 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
           }
         }, 0);
       }
-      invoke('pty_close', { sessionId }).catch((err) => console.warn('Failed to close PTY session:', err));
+      if (!backendManagedRef.current) {
+        invoke('pty_close', { sessionId }).catch((err) => console.warn('Failed to close PTY session:', err));
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, cwd, command, args, env]);

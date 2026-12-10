@@ -5,7 +5,7 @@ import { useDialog } from '../DialogContext';
 export interface ConsoleTab {
   id: string;
   title: string;
-  type: 'overview' | 'terminal' | 'editor' | 'agents-skills';
+  type: 'overview' | 'terminal' | 'editor' | 'agents-skills' | 'loom-agent';
   cwd: string;
   command?: string;
   isOpencode?: boolean;
@@ -15,6 +15,8 @@ export interface ConsoleTab {
   filePath?: string;
   isDirty?: boolean;
   initialCommand?: string;
+  /** True when PTY lifecycle is owned by backend Loom Agent orchestrator */
+  backendManaged?: boolean;
   /** Incremented to force FileEditor to re-read the file from disk */
   refreshKey?: number;
 }

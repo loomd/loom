@@ -852,20 +852,20 @@ pub fn get_agent_config_path(agent_name: &str) -> Result<PathBuf, String> {
     }
 }
 
-pub fn write_opencode_config(
+pub fn write_opencode_config_to_path(
+    config_file: &Path,
     provider_name: &str,
     protocol: &str,
     base_url: &str,
     api_key: &str,
     selected_models: &[String],
 ) -> Result<String, String> {
-    let config_file = opencode_config_path()?;
     if let Some(opencode_config_dir) = config_file.parent() {
         fs::create_dir_all(opencode_config_dir).map_err(|e| format!("Failed to create config dir: {}", e))?;
     }
 
     let mut existing_config: serde_json::Value = if config_file.exists() {
-        let content = fs::read_to_string(&config_file).unwrap_or_else(|_| "{}".to_string());
+        let content = fs::read_to_string(config_file).unwrap_or_else(|_| "{}".to_string());
         serde_json::from_str(&content).unwrap_or_else(|_| serde_json::json!({}))
     } else {
         serde_json::json!({})
@@ -886,9 +886,27 @@ pub fn write_opencode_config(
     // Atomic write to prevent file corruption
     let tmp_file = config_file.with_extension("json.tmp");
     fs::write(&tmp_file, &formatted_json).map_err(|e| format!("Failed to write tmp opencode.json: {}", e))?;
-    fs::rename(&tmp_file, &config_file).map_err(|e| format!("Failed to rename opencode.json: {}", e))?;
+    fs::rename(&tmp_file, config_file).map_err(|e| format!("Failed to rename opencode.json: {}", e))?;
 
     Ok(config_file.to_string_lossy().to_string())
+}
+
+pub fn write_opencode_config(
+    provider_name: &str,
+    protocol: &str,
+    base_url: &str,
+    api_key: &str,
+    selected_models: &[String],
+) -> Result<String, String> {
+    let config_file = opencode_config_path()?;
+    write_opencode_config_to_path(
+        &config_file,
+        provider_name,
+        protocol,
+        base_url,
+        api_key,
+        selected_models,
+    )
 }
 
 /// 清理 Base URL 中可能附带的用户备注、注释与多余字符。

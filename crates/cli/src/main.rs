@@ -33,9 +33,21 @@ enum AppCommand {
     Env(EnvArgs),
     /// 管理 CLI 工具的运行模板
     Template(TemplateArgs),
+    #[command(hide = true)]
+    McpBridge(McpBridgeArgs),
     #[cfg(debug_assertions)]
     #[command(hide = true)]
     MockRun(MockRunArgs),
+}
+
+#[derive(Debug, Args)]
+struct McpBridgeArgs {
+    #[arg(long, required = true)]
+    endpoint: String,
+    #[arg(long, required = true)]
+    project_id: String,
+    #[arg(long, required = true)]
+    token: String,
 }
 
 #[derive(Debug, Args)]
@@ -743,6 +755,12 @@ fn main() {
                 Some(AppCommand::Project(a)) => cmd_project(&a),
                 Some(AppCommand::Env(a)) => cmd_env(&a),
                 Some(AppCommand::Template(a)) => cmd_template(&a),
+                Some(AppCommand::McpBridge(a)) => loom_core::mcp_bridge::run_stdio_mcp_bridge(
+                    &a.endpoint,
+                    &a.project_id,
+                    &a.token,
+                )
+                .map_err(CliError::ToolExecFailed),
                 #[cfg(debug_assertions)]
                 Some(AppCommand::MockRun(a)) => cmd_mock_run(&a).map(|_| ()),
                 None => {

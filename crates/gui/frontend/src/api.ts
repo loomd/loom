@@ -658,7 +658,13 @@ export const setAgentNotificationEnabled = (enabled: boolean): Promise<void> =>
 	invoke("set_agent_notification_enabled", { enabled });
 
 // ─── Git Project Sync ──────────────────────────────────────
-import type { GitProjectStatus, GitPullResult } from "./types";
+import type {
+	GitProjectStatus,
+	GitPullResult,
+	LeaderCandidate,
+	LoomAgentConfig,
+	LoomAgentStateSnapshot,
+} from "./types";
 
 export const getGitStatus = (
 	projectPath: string,
@@ -670,4 +676,37 @@ export const pullGitProject = (
 	projectPath: string,
 ): Promise<GitPullResult> =>
 	invoke("pull_git_project", { projectPath });
+
+// ─── Loom Agent Orchestrator ───────────────────────────────
+export const getLoomAgentConfig = (): Promise<LoomAgentConfig> =>
+	invoke("get_loom_agent_config");
+
+export const saveLoomAgentConfig = (config: LoomAgentConfig): Promise<LoomAgentConfig> =>
+	invoke("save_loom_agent_config", { config });
+
+export const listLoomAgentLeaders = (): Promise<LeaderCandidate[]> =>
+	invoke("list_loom_agent_leaders");
+
+export const resolveLoomAgentPermission = (
+	projectId: string,
+	requestId: string,
+	decision: string,
+	optionId?: string,
+): Promise<void> =>
+	invoke("resolve_loom_agent_permission", { projectId, requestId, decision, optionId });
+
+export const getLoomAgentState = (projectId: string): Promise<LoomAgentStateSnapshot> =>
+	invoke("get_loom_agent_state", { projectId });
+
+export const runLoomAgentTask = (projectId: string, prompt: string): Promise<void> =>
+	invoke("run_loom_agent_task", { projectId, prompt });
+
+export const cancelLoomAgentRun = (projectId: string): Promise<void> =>
+	invoke("cancel_loom_agent_run", { projectId });
+
+export const stopLoomAgentWorker = (projectId: string, workerId: string): Promise<void> =>
+	invoke("stop_loom_agent_worker", { projectId, workerId });
+
+export const clearLoomAgentSession = (projectId: string): Promise<void> =>
+	invoke("clear_loom_agent_session", { projectId });
 

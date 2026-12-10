@@ -156,6 +156,30 @@ pub fn default_agent_notification_enabled() -> bool {
     true
 }
 
+pub fn default_loom_agent_worker_timeout_secs() -> u64 {
+    300
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LoomAgentConfig {
+    #[serde(default)]
+    pub leader_ref: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+    #[serde(default = "default_loom_agent_worker_timeout_secs")]
+    pub worker_timeout_secs: u64,
+}
+
+impl Default for LoomAgentConfig {
+    fn default() -> Self {
+        Self {
+            leader_ref: String::new(),
+            system_prompt: None,
+            worker_timeout_secs: default_loom_agent_worker_timeout_secs(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Project {
     pub id: String,
@@ -278,6 +302,8 @@ pub struct LoomStorage {
     pub agent_notification_enabled: bool,
     #[serde(default)]
     pub agent_skill_map: HashMap<String, String>,
+    #[serde(default)]
+    pub loom_agent_config: LoomAgentConfig,
 }
 
 impl Default for LoomStorage {
@@ -320,6 +346,7 @@ impl Default for LoomStorage {
             shell_border_width: default_shell_border_width(),
             agent_notification_enabled: default_agent_notification_enabled(),
             agent_skill_map: HashMap::new(),
+            loom_agent_config: LoomAgentConfig::default(),
         }
     }
 }

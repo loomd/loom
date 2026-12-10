@@ -1,7 +1,7 @@
 use crate::storage::error::{Result, StorageError};
 use crate::storage::models::{
     AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, AppConfig, Category, CliTool, CurrentState, GlobalDocTemplate, GlobalEnvVar,
-    GlobalSkillTemplate, LoomStorage, PersistedTerminal, Project, ProjectSkill, Template,
+    GlobalSkillTemplate, LoomAgentConfig, LoomStorage, PersistedTerminal, Project, ProjectSkill, Template,
 };
 use std::collections::HashMap;
 use std::env;
@@ -3715,4 +3715,128 @@ pub fn parse_local_skill_dir(dir_path: &Path) -> Result<GlobalSkillTemplate> {
         content,
         files,
     })
+}
+
+pub fn get_loom_agent_config() -> Result<LoomAgentConfig> {
+    let config = load_config()?;
+    Ok(config.loom_agent_config)
+}
+
+pub fn save_loom_agent_config(agent_config: LoomAgentConfig) -> Result<LoomAgentConfig> {
+    if agent_config.worker_timeout_secs < 10 || agent_config.worker_timeout_secs > 3600 {
+        return Err(StorageError::Validation(
+            "worker_timeout_secs must be between 10 and 3600".to_string(),
+        ));
+    }
+
+    let normalized = LoomAgentConfig {
+        leader_ref: agent_config.leader_ref.trim().to_string(),
+        system_prompt: agent_config
+            .system_prompt
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        worker_timeout_secs: agent_config.worker_timeout_secs,
+    };
+
+    let mut config = load_config()?;
+    config.loom_agent_config = normalized.clone();
+    save_config(&config)?;
+    Ok(normalized)
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedTemplateExecution {
+    pub template_id: Option<String>,
+    pub display_name: String,
+    pub tool: CliTool,
+    pub args: Vec<String>,
+    pub env: HashMap<String, String>,
+    pub cwd: PathBuf,
+}
+
+/// Resolve a registered Template (or fallback CliTool) for execution inside `project_id`.
+pub fn resolve_template_execution(
+    project_id: &str,
+    template_or_tool_ref: &str,
+) -> Result<ResolvedTemplateExecution> {
+    let config = load_config()?;
+    let project = config
+        .projects
+        .iter()
+        .find(|p| p.id == project_id || p.name.eq_ignore_ascii_case(project_id))
+        .ok_or_else(|| StorageError::Validation(format!("Project not found: {}", project_id)))?;
+
+    let key = template_or_tool_ref.trim();
+    if key.is_empty() {
+        return Err(StorageError::Validation(
+            "Template or CLI tool reference cannot be empty".to_string(),
+        ));
+    }
+
+    if let Some(tpl) = config
+        .templates
+        .iter()
+        .find(|t| t.id == key || t.name.eq_ignore_ascii_case(key))
+    {
+        let tool = config
+            .cli_tools
+            .iter()
+            .find(|c| c.id == tpl.cli_id)
+            .ok_or_else(|| StorageError::CliToolNotFound(tpl.cli_id.clone()))?
+            .clone();
+
+        let mut env = tool.custom_env.clone();
+        for gv_id in &tpl.env_var_ids {
+            if let Some(gv) = config.env_vars.iter().find(|v| &v.id == gv_id) {
+                env.insert(gv.key.clone(), gv.value.clone());
+            }
+        }
+        for (k, v) in &tpl.env {
+            env.insert(k.clone(), v.clone());
+        }
+
+        let mut args = tool.custom_args.clone();
+        args.extend(tpl.args.clone());
+
+        let cwd = match &tpl.pwd {
+            Some(p) if !p.as_os_str().is_empty() => {
+                if p.is_absolute() {
+                    p.clone()
+                } else {
+                    project.root_path.join(p)
+                }
+            }
+            _ => project.root_path.clone(),
+        };
+
+        return Ok(ResolvedTemplateExecution {
+            template_id: Some(tpl.id.clone()),
+            display_name: tpl.name.clone(),
+            tool,
+            args,
+            env,
+            cwd,
+        });
+    }
+
+    // Fallback: match registered CliTool directly by id, name, or alias
+    if let Some(tool) = config.cli_tools.iter().find(|c| {
+        c.id == key
+            || c.name.eq_ignore_ascii_case(key)
+            || c.alias
+                .as_deref()
+                .map(|a| a.eq_ignore_ascii_case(key))
+                .unwrap_or(false)
+    }) {
+        return Ok(ResolvedTemplateExecution {
+            template_id: None,
+            display_name: tool.name.clone(),
+            tool: tool.clone(),
+            args: tool.custom_args.clone(),
+            env: tool.custom_env.clone(),
+            cwd: project.root_path.clone(),
+        });
+    }
+
+    Err(StorageError::TemplateNotFound(key.to_string()))
 }

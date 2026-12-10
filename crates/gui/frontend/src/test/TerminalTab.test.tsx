@@ -271,6 +271,25 @@ describe("TerminalTab", () => {
     expect(mockInvoke).toHaveBeenCalledWith("pty_close", { sessionId: "sess-1" });
   });
 
+  it("does not call pty_close on unmount when backendManaged is true", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const mockInvoke = invoke as ReturnType<typeof vi.fn>;
+    mockInvoke.mockClear();
+    mockInvoke.mockResolvedValue(undefined);
+
+    const { TerminalTab } = await import("../components/TerminalTab");
+    const { unmount } = render(
+      <TerminalTab sessionId="loom-worker_1" cwd="/tmp" isVisible={true} backendManaged={true} />
+    );
+    await vi.waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("pty_spawn", expect.objectContaining({ sessionId: "loom-worker_1" }));
+    });
+
+    unmount();
+
+    expect(mockInvoke).not.toHaveBeenCalledWith("pty_close", { sessionId: "loom-worker_1" });
+  });
+
   it("renders with different themes", async () => {
     const { TerminalTab } = await import("../components/TerminalTab");
     const { container: dayContainer } = render(

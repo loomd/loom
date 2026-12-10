@@ -105,6 +105,7 @@ let original = AppConfig {
 		top_panel_enabled: false,
 		bottom_panel_enabled: false,
 		right_sidebar_width: 170,
+		loom_agent_config: Default::default(),
 	};
 
     // Serialize
@@ -724,5 +725,77 @@ fn test_scan_path_env_dedup_and_existing_index() {
         } else {
             env::remove_var("PATH");
         }
+    });
+}
+
+#[test]
+fn test_loom_agent_config_and_template_execution_resolution() {
+    run_test_with_temp_config(|config_path| {
+        use super::manager::{
+            create_global_env_var, create_project, create_template, get_loom_agent_config,
+            import_cli_tool, resolve_template_execution, save_loom_agent_config,
+        };
+        use super::models::LoomAgentConfig;
+
+        let default_cfg = get_loom_agent_config().unwrap();
+        assert_eq!(default_cfg.leader_ref, "");
+        assert_eq!(default_cfg.worker_timeout_secs, 300);
+
+        // 校验旧版本 loom_agent_config 字段兼容性（多余字段自动忽略）
+        let legacy: LoomAgentConfig = serde_json::from_str(
+            r#"{"protocol":"openai","base_url":"https://x","api_key":"k","model":"m","max_steps":12,"worker_timeout_secs":240}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.leader_ref, "");
+        assert_eq!(legacy.worker_timeout_secs, 240);
+
+        assert!(save_loom_agent_config(LoomAgentConfig {
+            worker_timeout_secs: 5,
+            ..Default::default()
+        })
+        .is_err());
+
+        let saved = save_loom_agent_config(LoomAgentConfig {
+            leader_ref: " agy-default ".to_string(),
+            system_prompt: Some(" Be concise ".to_string()),
+            worker_timeout_secs: 180,
+        })
+        .unwrap();
+        assert_eq!(saved.leader_ref, "agy-default");
+        assert_eq!(saved.system_prompt.as_deref(), Some("Be concise"));
+        assert_eq!(get_loom_agent_config().unwrap(), saved);
+
+        let proj_dir = config_path.parent().unwrap().join("demo_proj");
+        fs::create_dir_all(&proj_dir).unwrap();
+        let proj = create_project(
+            "demo".to_string(),
+            proj_dir.to_string_lossy().to_string(),
+        )
+        .unwrap();
+
+        let fake_cli = config_path.parent().unwrap().join("codex.exe");
+        fs::write(&fake_cli, b"").unwrap();
+        let tool = import_cli_tool(fake_cli.to_string_lossy().to_string()).unwrap();
+
+        let gv = create_global_env_var("GLOBAL_KEY".to_string(), "g_val".to_string(), "".to_string()).unwrap();
+        let mut tpl_env = HashMap::new();
+        tpl_env.insert("LOCAL_KEY".to_string(), "l_val".to_string());
+        let tpl = create_template(
+            tool.id.clone(),
+            "codex-review".to_string(),
+            vec!["--yolo".to_string()],
+            tpl_env,
+            vec![gv.id],
+            None,
+            Some("isolated".to_string()),
+        )
+        .unwrap();
+
+        let resolved = resolve_template_execution(&proj.id, "CODEX-REVIEW").unwrap();
+        assert_eq!(resolved.template_id.as_deref(), Some(tpl.id.as_str()));
+        assert_eq!(resolved.args, vec!["--yolo".to_string()]);
+        assert_eq!(resolved.env.get("GLOBAL_KEY").map(String::as_str), Some("g_val"));
+        assert_eq!(resolved.env.get("LOCAL_KEY").map(String::as_str), Some("l_val"));
+        assert_eq!(resolved.cwd, proj_dir);
     });
 }

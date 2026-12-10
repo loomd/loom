@@ -67,6 +67,7 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
         args={tab.args}
         env={tab.env}
         initialCommand={tab.initialCommand}
+        backendManaged={tab.backendManaged}
         isVisible={isVisible && visible}
         isFocused={isVisible && visible && isTabFocused}
         onFocus={() => onPaneFocus?.(tab.id)}

@@ -407,6 +407,211 @@ fn fresh_path_value() -> Option<String> {
     }
 }
 
+pub fn assign_std_child_to_job(child: &std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        if let Some(job) = GLOBAL_JOB.get() {
+            let _ = job.assign_process(child.as_raw_handle() as HANDLE);
+        }
+    }
+}
+
+pub fn strip_ansi_escape_codes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    // CSI sequence ends with 0x40..=0x7E
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    // OSC sequence ends with BEL (\x07) or ST (\x1b\\)
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+            continue;
+        }
+        if ch == '\r' {
+            continue;
+        }
+        if ch.is_control() && ch != '\n' && ch != '\t' {
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+pub fn is_pty_session_running(state: &PtyState, session_id: &str) -> bool {
+    state
+        .sessions
+        .lock()
+        .unwrap()
+        .get(session_id)
+        .map(|s| *s.is_running.lock().unwrap())
+        .unwrap_or(false)
+}
+
+pub fn write_pty_bytes(state: &PtyState, session_id: &str, data: &[u8]) -> Result<(), String> {
+    let session = state
+        .sessions
+        .lock()
+        .unwrap()
+        .get(session_id)
+        .cloned()
+        .ok_or_else(|| "Session not found".to_string())?;
+
+    if !data.is_empty() && data[0] != 0x1B {
+        crate::agent_monitor::mark_pty_active(session_id);
+    }
+
+    let conpty = session.conpty.lock().unwrap();
+    let mut bytes_written: DWORD = 0;
+    let ok = unsafe {
+        WriteFile(
+            conpty.stdin_write.0,
+            data.as_ptr() as *const c_void,
+            data.len() as DWORD,
+            &mut bytes_written,
+            ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(format!("Failed to write: {}", std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+pub fn compact_pty_tail(cleaned: &str) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let mut prev_blank = true;
+    let mut last_nonempty = String::new();
+
+    for raw_line in cleaned.lines() {
+        let trimmed_end = raw_line.trim_end();
+        let trimmed = trimmed_end.trim();
+        if trimmed.is_empty() {
+            if !prev_blank {
+                lines.push(String::new());
+                prev_blank = true;
+            }
+            continue;
+        }
+        let char_count = trimmed.chars().count();
+        let is_separator_bar = char_count >= 3
+            && trimmed.chars().all(|c| {
+                matches!(
+                    c,
+                    '─' | '━'
+                        | '═'
+                        | '┄'
+                        | '┅'
+                        | '┈'
+                        | '┉'
+                        | '-'
+                        | '_'
+                        | '╭'
+                        | '╮'
+                        | '╰'
+                        | '╯'
+                        | '│'
+                        | '┼'
+                        | '┬'
+                        | '┴'
+                        | '├'
+                        | '┤'
+                        | ' '
+                )
+            });
+        if is_separator_bar {
+            continue;
+        }
+        if trimmed == last_nonempty {
+            continue;
+        }
+        last_nonempty = trimmed.to_string();
+        lines.push(trimmed_end.to_string());
+        prev_blank = false;
+    }
+
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
+pub fn read_pty_clean_tail(
+    state: &PtyState,
+    session_id: &str,
+    max_chars: usize,
+) -> Result<String, String> {
+    let session = state
+        .sessions
+        .lock()
+        .unwrap()
+        .get(session_id)
+        .cloned()
+        .ok_or_else(|| "Session not found".to_string())?;
+    let raw = session.buffer.lock().unwrap().get_history();
+    let text = String::from_utf8_lossy(&raw);
+    let cleaned = strip_ansi_escape_codes(&text);
+    let compacted = compact_pty_tail(&cleaned);
+    let total = compacted.chars().count();
+    if total <= max_chars {
+        Ok(compacted)
+    } else {
+        Ok(compacted.chars().skip(total - max_chars).collect())
+    }
+}
+
+pub fn close_pty_session_by_id(state: &PtyState, session_id: &str) -> Result<(), String> {
+    let session = state.sessions.lock().unwrap().remove(session_id);
+    if let Some(s) = session {
+        *s.is_running.lock().unwrap() = false;
+
+        let pid = s.child_pid;
+        unsafe {
+            let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if !handle.is_null() {
+                TerminateProcess(handle, 1);
+                CloseHandle(handle);
+            }
+        }
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        while std::time::Instant::now() < deadline && !s.reader_done.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        if let Ok(mut conpty) = s.conpty.lock() {
+            conpty.close();
+        }
+    }
+    crate::agent_monitor::cleanup_pty(session_id);
+    Ok(())
+}
+
 // ─── Core Spawn ───────────────────────────────────────────────────────────────
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_pty_session(
@@ -632,6 +837,13 @@ pub fn pty_spawn(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
+    // 幂等保护：若后端编排器已先行启动该 PTY 会话，前端挂载 TerminalTab 时直接复用，不重复拉起进程
+    if is_pty_session_running(state.inner(), &session_id)
+        || (session_id.starts_with("loom-worker_")
+            && state.sessions.lock().unwrap().contains_key(&session_id))
+    {
+        return Ok(());
+    }
     crate::agent_monitor::record_pty_spawn(&session_id);
     crate::agent_monitor::mark_pty_active(&session_id);
     spawn_pty_session(app, state.inner(), session_id, command, args, env, cwd, cols, rows)
@@ -643,33 +855,7 @@ pub fn pty_write(
     session_id: String,
     data: Vec<u8>,
 ) -> Result<(), String> {
-    let session = state
-        .sessions
-        .lock()
-        .unwrap()
-        .get(&session_id)
-        .cloned()
-        .ok_or_else(|| "Session not found".to_string())?;
-
-    if !data.is_empty() && data[0] != 0x1B {
-        crate::agent_monitor::mark_pty_active(&session_id);
-    }
-
-    let conpty = session.conpty.lock().unwrap();
-    let mut bytes_written: DWORD = 0;
-    let ok = unsafe {
-        WriteFile(
-            conpty.stdin_write.0,
-            data.as_ptr() as *const c_void,
-            data.len() as DWORD,
-            &mut bytes_written,
-            ptr::null_mut(),
-        )
-    };
-    if ok == 0 {
-        return Err(format!("Failed to write: {}", std::io::Error::last_os_error()));
-    }
-    Ok(())
+    write_pty_bytes(state.inner(), &session_id, &data)
 }
 
 #[tauri::command]
@@ -717,36 +903,22 @@ pub fn pty_history(
 
 #[tauri::command]
 pub fn pty_close(state: tauri::State<'_, PtyState>, session_id: String) -> Result<(), String> {
-    let session = state.sessions.lock().unwrap().remove(&session_id);
-    if let Some(s) = session {
-        *s.is_running.lock().unwrap() = false;
+    close_pty_session_by_id(state.inner(), &session_id)
+}
 
-        // 先终止进程，再关闭 ConPTY。
-        // 反序（先关 ConPTY 再杀进程）会让仍在运行的 shell 立刻失去伪终端句柄：
-        // PowerShell 恢复输入循环时调用 GetConsoleScreenBufferInfo 会抛
-        // Win32Exception(233)，进而 FailFast，终端里表现为
-        // "ResourceUnavailable: Process terminated." 加一串 .NET 调用栈。
-        let pid = s.child_pid;
-        unsafe {
-            let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
-            if !handle.is_null() {
-                TerminateProcess(handle, 1);
-                CloseHandle(handle);
-            }
-        }
+#[cfg(test)]
+mod tests {
+    use super::{compact_pty_tail, strip_ansi_escape_codes};
 
-        // 等读线程因管道 EOF 自然退出，避免关闭句柄时与阻塞在 ReadFile 的读线程并发。
-        // 若超时（例如子进程仍占用伪终端）则继续关闭，行为与旧实现一致。
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
-        while std::time::Instant::now() < deadline && !s.reader_done.load(Ordering::Relaxed) {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-
-        // 最后关闭 ConPTY 管道与伪终端句柄，回收句柄
-        if let Ok(mut conpty) = s.conpty.lock() {
-            conpty.close();
-        }
+    #[test]
+    fn test_strip_ansi_escape_codes() {
+        let raw = "\x1b[32mOK\x1b[0m\r\n\x1b]0;Title\x07hello\x1b[2K world\n";
+        assert_eq!(strip_ansi_escape_codes(raw), "OK\nhello world\n");
     }
-    crate::agent_monitor::cleanup_pty(&session_id);
-    Ok(())
+
+    #[test]
+    fn test_compact_pty_tail_removes_tui_chrome_and_repeats() {
+        let raw = "────────────────────────\n\n\nline one   \nline one\n───────\n\nline two\n\n";
+        assert_eq!(compact_pty_tail(raw), "line one\n\nline two");
+    }
 }

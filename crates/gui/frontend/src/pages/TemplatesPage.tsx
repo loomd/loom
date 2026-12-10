@@ -64,6 +64,7 @@ export function TemplateModal({
       } else {
         await createTemplate(cliId, name.trim(), args, env, selectedGlobalVarIds, undefined, envMode);
       }
+      window.dispatchEvent(new Event('loom-refresh-data'));
       onSave();
       onClose();
       toast.success(template ? t('temp.toast.updated') : t('temp.toast.created'));
@@ -323,7 +324,12 @@ export default function TemplatesPage({ tools, onInstanceLaunched }: Props) {
   const handleDelete = async (id: string, name: string) => {
     const ok = await dialog.confirm({ message: t('temp.confirm.delete', { name }), danger: true });
     if (!ok) return;
-    try { await deleteTemplate(id); load(); toast.success(t('temp.toast.deleted')); } catch { toast.error(t('cat.toast.deleteFailed')); }
+    try {
+      await deleteTemplate(id);
+      window.dispatchEvent(new Event('loom-refresh-data'));
+      load();
+      toast.success(t('temp.toast.deleted'));
+    } catch { toast.error(t('cat.toast.deleteFailed')); }
   };
 
   const handleRun = async (tpl: Template) => {

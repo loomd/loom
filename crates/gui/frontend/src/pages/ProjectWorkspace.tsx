@@ -25,11 +25,14 @@ const TEMPLATE_PRESET_COLORS = [
   '#84cc16', // 草绿
 ];
 import { EditorPlaceholder } from '../components/EditorPlaceholder';
+import LoomAgentPanel from '../components/LoomAgentPanel';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { clearProjectTerminals, deleteProjectAgentHistory, getProjectAgentHistory, getProjectLayout, getProjectTerminals, getRestoreTerminals, pollAgentState, saveProjectAgentHistory, saveProjectLayout, saveProjectTerminals } from '../api';
 import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildZcodeResumeArgs, isUuidFormat } from '../utils';
 import { syncProjectShells, useProjectCompositeStates } from '../hooks/useProjectCompositeStates';
 import type { CompositeState } from '../hooks/useProjectCompositeStates';
-import type { Project, AgentStateInfo, PersistedTerminal, AgentHistoryEntry } from '../types';
+import type { Project, AgentStateInfo, PersistedTerminal, AgentHistoryEntry, WorkerSpawnedEvent } from '../types';
 import type { ConsoleTab, GridLayout } from '../hooks/useTabs';
 import { gridCellCount } from '../hooks/useTabs';
 const FileEditor = React.lazy(() => import('../components/FileEditor').then(m => ({ default: m.FileEditor })));
@@ -444,6 +447,68 @@ const handleAddAgentsSkills = useCallback(() => {
   addTab(newTab);
   setActiveTabId(tabId);
 }, [tabs, showGrid, layoutMode, setPendingGridMode, setLayoutMode, addTab, setActiveTabId, project.root_path, t]);
+
+const handleOpenLoomAgent = useCallback(() => {
+  const existingTab = tabs.find(t => t.type === 'loom-agent');
+  if (existingTab) {
+    if (showGrid && layoutMode) setPendingGridMode(layoutMode);
+    setLayoutMode(null);
+    setActiveTabId(existingTab.id);
+    return;
+  }
+  const tabId = `loom-agent-${project.id}`;
+  const newTab: ConsoleTab = {
+    id: tabId,
+    title: t('loomAgent.title') || 'Loom Agent',
+    type: 'loom-agent',
+    cwd: project.root_path,
+  };
+  if (showGrid && layoutMode) setPendingGridMode(layoutMode);
+  setLayoutMode(null);
+  addTab(newTab);
+  setActiveTabId(tabId);
+}, [tabs, showGrid, layoutMode, setPendingGridMode, setLayoutMode, addTab, setActiveTabId, project.id, project.root_path, t]);
+
+const handleOpenWorkerTerminal = useCallback((ptySessionId: string) => {
+  if (showGrid && layoutMode) setPendingGridMode(layoutMode);
+  setLayoutMode(null);
+  setActiveTabId(ptySessionId);
+}, [showGrid, layoutMode, setPendingGridMode, setLayoutMode, setActiveTabId]);
+
+useEffect(() => {
+  let active = true;
+  let unlisten: (() => void) | undefined;
+  listen<WorkerSpawnedEvent>('loom-agent-worker-spawned', (event) => {
+    if (!active) return;
+    const payload = event.payload;
+    if (!payload || payload.project_id !== project.id) return;
+    setTabs(prev => {
+      if (prev.some(t => t.id === payload.session_id)) return prev;
+      const workerTab: ConsoleTab = {
+        id: payload.session_id,
+        title: payload.title,
+        type: 'terminal',
+        cwd: payload.cwd,
+        command: payload.command,
+        args: payload.args,
+        env: payload.env,
+        isOpencode: payload.is_opencode,
+        backendManaged: true,
+      };
+      return [...prev, workerTab];
+    });
+  }).then((fn) => {
+    if (active) {
+      unlisten = fn;
+    } else {
+      fn();
+    }
+  }).catch(() => {});
+  return () => {
+    active = false;
+    unlisten?.();
+  };
+}, [project.id, setTabs]);
 const openSpawnPanel = (targetSlotIndex?: number) => window.dispatchEvent(new CustomEvent("loom-open-spawn", { detail: { targetSlotIndex } }));
 
 const maybeRestoreGrid = useCallback((closedId: string, nextActive: string | null) => {
@@ -465,13 +530,21 @@ const handleRestoreGrid = useCallback(() => {
   }
 }, [pendingGridMode, terminals, activeTabId, setActiveTabId, setLayoutMode, setPendingGridMode]);
 const closeTerminalTab = useCallback(async (id: string, e: React.MouseEvent) => {
+  const closingTab = tabs.find(t => t.id === id);
   const next = await handleCloseTerminal(id, e);
+  if (closingTab?.backendManaged) {
+    invoke('pty_close', { sessionId: id }).catch(() => {});
+  }
   if (next !== null) maybeRestoreGrid(id, next);
-}, [handleCloseTerminal, maybeRestoreGrid]);
+}, [tabs, handleCloseTerminal, maybeRestoreGrid]);
 const closeActiveByShortcut = useCallback(() => {
+  const closingTab = tabs.find(t => t.id === activeTabId);
   const next = removeTabById(activeTabId);
+  if (closingTab?.backendManaged) {
+    invoke('pty_close', { sessionId: activeTabId }).catch(() => {});
+  }
   if (next !== null) maybeRestoreGrid(activeTabId, next);
-}, [removeTabById, activeTabId, maybeRestoreGrid]);
+}, [tabs, removeTabById, activeTabId, maybeRestoreGrid]);
 
   // 1. 轮询存活的 opencode/mcode 终端状态，并保证仅保留当前有效终端的记录
   const opencodeTermIds = useMemo(() => opencodeTerms.map(t => t.id).join(','), [opencodeTerms]);
@@ -867,6 +940,22 @@ const closeActiveByShortcut = useCallback(() => {
                       {t('proj.launcher.skills') || '技能管理'}
                     </span>
                   </button>
+                  <button type="button"
+                    onClick={handleOpenLoomAgent}
+                    className="btn btn-ghost"
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 14px',
+                      borderRadius: 'var(--radius-sm, 6px)', border: '1px solid var(--accent-purple-dim, rgba(144,97,249,0.3))',
+                      backgroundColor: 'var(--accent-purple-dim, rgba(144,97,249,0.12))',
+                      color: 'var(--text-primary)',
+                      cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600, width: '100%',
+                      minWidth: 0, overflow: 'hidden', textAlign: 'left', justifyContent: 'flex-start',
+                      transition: 'background-color 0.2s, border-color 0.2s',
+                    }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexGrow: 1 }}>
+                      {t('loomAgent.title') || 'Loom Agent'}
+                    </span>
+                  </button>
                  {(data.templates || []).map((tpl, i) => {
                   const isDragging = data.draggedIndex === i;
                   const isDragOver = data.dragOverIndex === i;
@@ -1256,6 +1345,21 @@ const closeActiveByShortcut = useCallback(() => {
             </div>
           </div>
         )}
+
+        {tabs.map(tab => {
+          if (tab.type !== 'loom-agent') return null;
+          const isTabVisible = !showGrid && tab.id === activeTabId;
+          return (
+            <div key={tab.id} style={{ display: isTabVisible ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, width: '100%', height: '100%', boxSizing: 'border-box' }}>
+              <LoomAgentPanel
+                projectId={project.id}
+                projectName={project.name}
+                isVisible={isVisible && isTabVisible}
+                onOpenWorkerTerminal={handleOpenWorkerTerminal}
+              />
+            </div>
+          );
+        })}
 
         <TerminalPanel
           terminals={terminals}

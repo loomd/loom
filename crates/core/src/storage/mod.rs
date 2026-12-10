@@ -34,6 +34,7 @@ pub use manager::{
     get_project_terminals, save_project_terminals, clear_project_terminals,
     get_project_layout, save_project_layout,
     get_project_agent_history, get_project_agent_history_page, save_project_agent_history, delete_project_agent_history, MAX_PROJECT_AGENT_HISTORY,
+    get_loom_agent_config, save_loom_agent_config, resolve_template_execution, ResolvedTemplateExecution,
     import_cli_tool, import_global_doc_to_project,
     import_global_skill_to_project, kill_cli_instance, parse_local_skill_dir, read_agent_logs,
     reorder_cli_tools, reorder_projects, reorder_templates, run_cli_template, scan_and_classify_agents, create_agent_templates, scan_directory, toggle_cli_tool_agent,
@@ -45,7 +46,7 @@ pub use manager::{
 };
 pub use models::{
     AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, AppConfig, Category, CliTool, CurrentState, GlobalDocTemplate, GlobalEnvVar,
-    GlobalSkillTemplate, LoomStorage, PersistedTerminal, Project, ProjectSkill, Template,
+    GlobalSkillTemplate, LoomAgentConfig, LoomStorage, PersistedTerminal, Project, ProjectSkill, Template,
 };
 
 #[cfg(test)]

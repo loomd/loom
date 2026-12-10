@@ -247,6 +247,83 @@ export interface ProjectWindowInitData {
   windowType: 'project';
 }
 
+export interface LeaderCandidate {
+  ref_id: string;
+  display_name: string;
+  kind: 'template' | 'tool' | string;
+  cli_name: string;
+  acp_args: string[];
+}
+
+export interface LoomAgentConfig {
+  leader_ref: string;
+  system_prompt?: string | null;
+  worker_timeout_secs: number;
+}
+
+export interface LoomAgentPermissionOption {
+  option_id: string;
+  name: string;
+  kind: string;
+}
+
+export interface LoomAgentPendingPermission {
+  request_id: string;
+  tool_name: string;
+  title: string;
+  description: string;
+  options: LoomAgentPermissionOption[];
+}
+
+export interface LoomAgentToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface LoomAgentUiMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'tool' | 'error' | 'system' | string;
+  content: string;
+  tool_calls?: LoomAgentToolCall[];
+  tool_name?: string;
+  tool_call_id?: string;
+  timestamp_ms: number;
+}
+
+export interface LoomAgentWorkerView {
+  worker_id: string;
+  project_id: string;
+  template_name: string;
+  cli_name: string;
+  driver: 'acp' | 'pty' | string;
+  pty_session_id?: string | null;
+  status: 'running' | 'waiting' | 'completed' | 'error' | 'stopped' | string;
+  read_only: boolean;
+  output_preview: string;
+  created_at_ms: number;
+}
+
+export interface LoomAgentStateSnapshot {
+  project_id: string;
+  running: boolean;
+  thinking?: boolean;
+  messages: LoomAgentUiMessage[];
+  workers: LoomAgentWorkerView[];
+  pending_permission?: LoomAgentPendingPermission | null;
+}
+
+export interface WorkerSpawnedEvent {
+  project_id: string;
+  session_id: string;
+  title: string;
+  cwd: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  is_opencode: boolean;
+}
+
 declare global {
   interface Window {
     __LOOM_PROJECT_WINDOW__?: ProjectWindowInitData;

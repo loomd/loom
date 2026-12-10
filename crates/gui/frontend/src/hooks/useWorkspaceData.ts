@@ -478,6 +478,7 @@ export function useWorkspaceData(
 
       await reorderTemplates(otherTpls.map((t) => t.id));
       await loadToolsAndTemplates();
+      window.dispatchEvent(new Event('loom-refresh-data'));
       toast.success(`已复制模板 "${copyName}"`);
     } catch (e) {
       toast.error(`复制模板失败: ${String(e)}`);
@@ -496,6 +497,7 @@ export function useWorkspaceData(
     try {
       await deleteTemplate(tpl.id);
       await loadToolsAndTemplates();
+      window.dispatchEvent(new Event('loom-refresh-data'));
       toast.success(`已删除模板 "${tpl.name}"`);
     } catch (e) {
       toast.error(`删除模板失败: ${String(e)}`);

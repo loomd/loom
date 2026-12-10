@@ -2229,7 +2229,9 @@ fn log_frontend(level: String, message: String) {
 }
 
 mod pty;
+mod acp_driver;
 mod agent_monitor;
+mod loom_agent;
 mod notification;
 mod crash_shield;
 mod whats_new;
@@ -2591,6 +2593,40 @@ fn spawn_config_watcher(app_handle: tauri::AppHandle) {
 }
 
 fn main() {
+    let args_vec: Vec<String> = std::env::args().collect();
+    if args_vec.get(1).map(|s| s.as_str()) == Some("--mcp-bridge") {
+        let mut endpoint = String::new();
+        let mut project_id = String::new();
+        let mut token = String::new();
+        let mut i = 2;
+        while i + 1 < args_vec.len() {
+            match args_vec[i].as_str() {
+                "--endpoint" => {
+                    endpoint = args_vec[i + 1].clone();
+                    i += 2;
+                }
+                "--project-id" => {
+                    project_id = args_vec[i + 1].clone();
+                    i += 2;
+                }
+                "--token" => {
+                    token = args_vec[i + 1].clone();
+                    i += 2;
+                }
+                _ => i += 1,
+            }
+        }
+        if endpoint.is_empty() || project_id.is_empty() || token.is_empty() {
+            eprintln!("Usage: --mcp-bridge --endpoint <URL> --project-id <ID> --token <TOKEN>");
+            std::process::exit(2);
+        }
+        if let Err(err) = loom_core::mcp_bridge::run_stdio_mcp_bridge(&endpoint, &project_id, &token) {
+            eprintln!("MCP bridge error: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     #[cfg(all(debug_assertions, target_os = "windows"))]
     {
         if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
@@ -3089,7 +3125,16 @@ fn main() {
             hermes::get_hermes_status,
             hermes::get_hermes_audit_dir,
             hermes::open_hermes_audit_dir,
-            hermes::get_hermes_audit_records
+            hermes::get_hermes_audit_records,
+            loom_agent::get_loom_agent_config,
+            loom_agent::save_loom_agent_config,
+            loom_agent::list_loom_agent_leaders,
+            loom_agent::resolve_loom_agent_permission,
+            loom_agent::get_loom_agent_state,
+            loom_agent::run_loom_agent_task,
+            loom_agent::cancel_loom_agent_run,
+            loom_agent::stop_loom_agent_worker,
+            loom_agent::clear_loom_agent_session
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
