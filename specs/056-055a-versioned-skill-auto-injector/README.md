@@ -1,5 +1,5 @@
 ---
-status: planned
+status: complete
 created: 2026-08-13
 priority: high
 tags:
@@ -10,8 +10,14 @@ tags:
 - versioning
 parent: 055-agent-auto-config-skill-ecosystem
 created_at: 2026-08-13T13:58:03.964114500Z
-updated_at: 2026-08-13T13:58:04.102979200Z
+updated_at: 2026-12-10T03:41:17.952054200Z
+completed_at: 2026-12-10T03:41:17.952054200Z
+transitions:
+- status: complete
+  at: 2026-12-10T03:41:17.952054200Z
 ---
+
+
 
 # 应用启动时版本化 Skill 自动注入引擎
 
@@ -30,14 +36,14 @@ updated_at: 2026-08-13T13:58:04.102979200Z
 
 ## Implementation Steps
 
-- [ ] 在 `crates/core/src` 中增加 `skills` 模块与版本对比校验逻辑。
-- [ ] 编写内置 Loom Skill Markdown 模版（含版本号与详细的 `loom` CLI 配合指令）。
-- [ ] 在 Tauri 启动序列 (`crates/gui/src-tauri/src/main.rs`) 中加入启动自动注入调用。
-- [ ] 暴露 Tauri 手动触发 IPC `inject_loom_skills`。
-- [ ] 编写 Rust 单元测试验证不同版本、缺失目录下的自动创建与覆盖行为。
+- [x] 在 `crates/core/src` 中增加 `skills` 模块与版本对比校验逻辑。
+- [x] 编写内置 Loom Skill Markdown 模版（含版本号与详细的 `loom` CLI 配合指令）。
+- [x] 在 Tauri 启动序列 (`crates/gui/src-tauri/src/main.rs`) 中加入启动自动注入调用。
+- [x] 暴露 Tauri 手动触发 IPC `inject_loom_skills`（实现为 `trigger_inject_loom_skills`）。
+- [x] 编写 Rust 单元测试验证不同版本、缺失目录下的自动创建与覆盖行为。
 
 ## Acceptance Criteria
 
-- [ ] 每次 Loom 启动均静默且快速完成 Skill 校验与注入。
-- [ ] `~/.claude/skills/loom/SKILL.md` 与 `~/.agents/skills/loom/SKILL.md` 正确创建。
-- [ ] 版本较低的文件会被自动无缝平滑升级，且修改符合安全性规范。
+- [x] 每次 Loom 启动均静默且快速完成 Skill 校验与注入。
+- [x] `~/.claude/skills/loom/SKILL.md` 与 `~/.agents/skills/loom/SKILL.md` 正确创建。
+- [x] 版本较低的文件会被自动无缝平滑升级，且修改符合安全性规范。

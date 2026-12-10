@@ -1,15 +1,22 @@
 ---
-status: planned
-created: '2026-08-13'
-tags:
-  - agent
-  - skill
-  - opencode
-  - autoconfig
-  - template
+status: complete
+created: 2026-08-13
 priority: high
-created_at: '2026-08-13T13:57:59.080799400+00:00'
+tags:
+- agent
+- skill
+- opencode
+- autoconfig
+- template
+created_at: 2026-08-13T13:57:59.080799400Z
+updated_at: 2026-12-10T03:41:23.303898900Z
+completed_at: 2026-12-10T03:41:23.303898900Z
+transitions:
+- status: complete
+  at: 2026-12-10T03:41:23.303898900Z
 ---
+
+
 
 # Agent 自动配置与版本化 Skill 闭环生态
 
@@ -27,15 +34,15 @@ created_at: '2026-08-13T13:57:59.080799400+00:00'
 
 - `056-055a-versioned-skill-auto-injector`: 应用启动时版本化 Skill 自动注入引擎
 - `057-055b-opencode-discovery-model-fetcher`: Agent 下载发现、模型动态拉取与 JSON 配置自动生成
-- `058-055c-agent-project-card-and-template-binder`: 项目面板 Agent 快捷卡片与自动模板绑定及操作闭环
+- `058-055c-agent-project-card-and-template-binder`: 项目面板 Agent 快捷卡片与自动模板绑定及操作闭环（已演进为侧边栏独立「配置引导」页 `AgentManagementPage`，该子项已归档）
 
 ## Acceptance Criteria
 
-- [ ] 应用启动时成功检查并写入/升级 Loom 专属 Skill (`~/.claude/skills/loom/SKILL.md` 及 OpenCode Skill 目录)，带版本号（Version-stamped）。
-- [ ] 在 GUI 中提供完整的 Agent 下载检查、状态识别以及 Provider (BaseURL / Key) 校验页面。
-- [ ] 输入 BaseURL 与 API Key 后可动态拉取 `/v1/models`模型列表并供用户选择，一键写回对应的 `opencode.json` 等配置文件。
-- [ ] 在项目列表头部展示 Agent 注册引导卡片，一键跳转配置并自动将产出的 CLI 运行指令绑定为项目 Template。
-- [ ] 被启动的 Agent 可识别内嵌 Skill，直接调动 `loom` CLI 命令自我管理和管理项目。
+- [x] 应用启动时成功检查并写入/升级 Loom 专属 Skill (`~/.claude/skills/loom/SKILL.md` 及 OpenCode Skill 目录)，带版本号（Version-stamped）。
+- [x] 在 GUI 中提供完整的 Agent 下载检查、状态识别以及 Provider (BaseURL / Key) 校验页面。
+- [x] 输入 BaseURL 与 API Key 后可动态拉取 `/v1/models`模型列表并供用户选择，一键写回对应的 `opencode.json` 等配置文件。
+- [x] Agent 配置完成后可一键生成模板并绑定项目运行（交互入口演进为侧边栏独立「配置引导」页，替代原项目列表顶部卡片方案）。
+- [x] 被启动的 Agent 可识别内嵌 Skill，直接调动 `loom` CLI 命令自我管理和管理项目。
 
 ## Non-Goals
 

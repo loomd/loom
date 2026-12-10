@@ -1,5 +1,5 @@
 ---
-status: planned
+status: archived
 created: 2026-07-19
 priority: high
 tags:
@@ -9,8 +9,9 @@ tags:
 - settings
 - frontend
 created_at: 2026-07-19T16:48:32.837191Z
-updated_at: 2026-07-19T16:48:32.837191Z
+updated_at: 2026-12-10T03:40:49.872783100Z
 ---
+
 
 # 设置与 Agent 管理增强
 

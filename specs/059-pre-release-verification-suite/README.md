@@ -1,16 +1,18 @@
 ---
-status: planned
-created: '2026-08-13'
-tags:
-  - verification
-  - qa
-  - onboarding
-  - cli
-  - skill
-  - opencode
+status: archived
+created: 2026-08-13
 priority: high
-created_at: '2026-08-13T16:19:42.160952600+00:00'
+tags:
+- verification
+- qa
+- onboarding
+- cli
+- skill
+- opencode
+created_at: 2026-08-13T16:19:42.160952600Z
+updated_at: 2026-12-10T03:40:49.876060900Z
 ---
+
 
 # 预发布验证套件：配置引导拖拽 / CLI自动可用 / Skill可用性 / Opencode自动安装
 
