@@ -79,11 +79,11 @@ export default function Sidebar({
 	const handleRenameProjectClick = async (project: Project) => {
 		setContextMenu(null);
 		const newName = await dialog.prompt({
-			title: t("proj.sidebar.renameProject") || "重命名项目",
-			message: t("proj.sidebar.renameProjectPrompt") || "请输入项目新名称：",
+			title: t("proj.sidebar.renameProject"),
+			message: t("proj.sidebar.renameProjectPrompt"),
 			defaultValue: project.name,
-			confirmText: t("dialog.btn.confirm") || "确定",
-			cancelText: t("cat.modal.btn.cancel") || "取消",
+			confirmText: t("dialog.btn.confirm"),
+			cancelText: t("cat.modal.btn.cancel"),
 		});
 		if (newName && newName.trim() && newName.trim() !== project.name) {
 			onRenameProject?.(project.id, newName.trim());
@@ -129,7 +129,7 @@ export default function Sidebar({
 								fontStyle: "italic",
 							}}
 						>
-							No projects linked
+							{t("proj.sidebar.empty")}
 						</div>
 					)}
 
@@ -330,7 +330,7 @@ export default function Sidebar({
 									gap: "6px",
 								}}
 							>
-								配置引导
+								{t("nav.modelConfig")}
 							</span>
 						</button>
 					)}
@@ -413,7 +413,7 @@ export default function Sidebar({
 								}}
 								onClick={() => handleRenameProjectClick(contextMenu.project)}
 							>
-								{t("proj.sidebar.renameProject") || "重命名项目"}
+								{t("proj.sidebar.renameProject")}
 							</button>
 						)}
 

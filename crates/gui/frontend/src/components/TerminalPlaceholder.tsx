@@ -1,6 +1,8 @@
 import React from 'react';
+import { useOptionalI18n } from '../I18nContext';
 
 export function TerminalPlaceholder() {
+  const { t } = useOptionalI18n();
   return (
     <div
       style={{
@@ -27,7 +29,7 @@ export function TerminalPlaceholder() {
             margin: '0 auto 12px',
           }}
         />
-        <div>Loading terminal...</div>
+        <div>{t('terminal.placeholder.loading')}</div>
       </div>
       <style>{`
         @keyframes terminal-spin {

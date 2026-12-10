@@ -1198,7 +1198,13 @@ describe('loom GUI Tauri Commands E2E tests', () => {
     });
 
     const lang = await callCmd('get_language');
-    expect(lang).toBe('zh');
+    expect(['zh', 'en']).toContain(lang);
+
+    const cnLang = await callCmd('get_language', {}, { LOOM_COUNTRY_CODE: 'CN' });
+    expect(cnLang).toBe('zh');
+
+    const usLang = await callCmd('get_language', {}, { LOOM_COUNTRY_CODE: 'US' });
+    expect(usLang).toBe('en');
   });
 
   test('test_i18n_set_and_persist_language', async () => {

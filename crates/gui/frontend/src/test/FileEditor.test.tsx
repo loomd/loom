@@ -203,7 +203,8 @@ describe("FileEditor", () => {
     const { invoke } = await import("@tauri-apps/api/core");
     const mockInvoke = invoke as ReturnType<typeof vi.fn>;
     mockInvoke.mockImplementation((cmd: string) => {
-      if (cmd === "read_text_file") return Promise.reject("文件不存在: /test/new.json");
+      if (cmd === "read_text_file")
+        return Promise.reject({ code: "file_not_found", message: "文件不存在: /test/new.json" });
       if (cmd === "write_text_file") return Promise.resolve(undefined);
       return Promise.resolve(undefined);
     });

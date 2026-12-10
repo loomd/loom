@@ -58,6 +58,24 @@ pub fn clear_pty_agent_state(pty_session_id: &str) {
 /// 否则通知会原样显示 `New session - 2026-10-07T08:55:43.651Z 任务已执行完毕`。
 const PLACEHOLDER_TITLE_PREFIX: &str = "New session - ";
 
+/// 按当前界面语言返回系统通知的标题事件名与正文尾部提示。
+///
+/// 文案统一取自 `loom_core::i18n` 的 `notify.*` 词典，与前端提示保持同一套措辞。
+pub fn notification_texts(
+    trigger: NotificationTrigger,
+    lang: loom_core::i18n::Language,
+) -> (&'static str, &'static str) {
+    let (title_key, body_key) = match trigger {
+        NotificationTrigger::Completed => ("notify.completed.title", "notify.completed.body"),
+        NotificationTrigger::Question => ("notify.question.title", "notify.question.body"),
+        NotificationTrigger::Error => ("notify.error.title", "notify.error.body"),
+    };
+    (
+        loom_core::i18n::msg_lang(lang, title_key),
+        loom_core::i18n::msg_lang(lang, body_key),
+    )
+}
+
 /// 组装通知标题，形如 `项目名 - 任务已完成`；项目名为空时只保留事件描述。
 pub fn build_notification_title(project_name: &str, event: &str) -> String {
     let project = project_name.trim();
@@ -450,11 +468,8 @@ pub fn check_and_notify_agent_completion(
         return;
     }
 
-    let (event, tail) = match trigger {
-        NotificationTrigger::Completed => ("任务已完成", "任务已执行完毕"),
-        NotificationTrigger::Question => ("需要确认", "需要用户输入确认"),
-        NotificationTrigger::Error => ("执行异常", "执行发生错误"),
-    };
+    let lang = loom_core::i18n::current_language();
+    let (event, tail) = notification_texts(trigger, lang);
     let title = build_notification_title(project_name, event);
     let body = build_notification_body(terminal_title, info.session_title.as_deref(), tail);
 

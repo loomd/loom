@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useOptionalI18n } from '../I18nContext';
 import type { Project } from '../types';
 
 interface Props {
@@ -18,8 +19,10 @@ export const WorkspaceSelect: React.FC<Props> = ({
   value,
   onChange,
   disabled = false,
-  placeholder = '选择工作区项目',
+  placeholder,
 }) => {
+  const { t } = useOptionalI18n();
+  const resolvedPlaceholder = placeholder ?? t('ws.select.placeholder');
   const [open, setOpen] = useState<boolean>(false);
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -113,7 +116,7 @@ export const WorkspaceSelect: React.FC<Props> = ({
         aria-haspopup="listbox"
         aria-expanded={open}
         role="combobox"
-        aria-label="目标工作区项目"
+        aria-label={t('ws.select.ariaLabel')}
       >
         <span className="ws-select-icon" aria-hidden="true">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -128,11 +131,11 @@ export const WorkspaceSelect: React.FC<Props> = ({
             </>
           ) : orphanWorkspace ? (
             <>
-              <span className="ws-select-name">当前会话工作区</span>
+              <span className="ws-select-name">{t('ws.select.currentSession')}</span>
               <span className="ws-select-path">{orphanWorkspace}</span>
             </>
           ) : (
-            <span className="ws-select-name muted">{placeholder}</span>
+            <span className="ws-select-name muted">{resolvedPlaceholder}</span>
           )}
         </span>
         <span className="ws-select-caret" aria-hidden="true">
@@ -143,7 +146,7 @@ export const WorkspaceSelect: React.FC<Props> = ({
       </button>
 
       {open && (
-        <div className="ws-select-menu" role="listbox" ref={listRef} aria-label="工作区项目列表">
+        <div className="ws-select-menu" role="listbox" ref={listRef} aria-label={t('ws.select.listAriaLabel')}>
           {projects.map((p, i) => (
             <div
               key={p.id}

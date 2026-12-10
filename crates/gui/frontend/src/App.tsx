@@ -425,7 +425,7 @@ function App() {
 		document.addEventListener("mouseup", handleMouseUp);
 	}, [sidebarWidth]);
 
-	const handleDoubleClick = useCallback(() => { setSidebarWidth(170); setIsCollapsed(false); }, []);
+	const handleDoubleClick = useCallback(() => { setSidebarWidth(170); setIsCollapsed(false); }, [setSidebarWidth, setIsCollapsed]);
 
 	const handleRightMouseDown = useCallback((e: React.MouseEvent) => {
 		e.preventDefault();
@@ -456,60 +456,60 @@ function App() {
 
 	const handleRightPanelEnabledChange = useCallback((enabled: boolean) => {
 		if (!enabled && !leftPanelEnabled && !topPanelEnabled && !bottomPanelEnabled) {
-			toast.error("请至少保留一个面板开启，以便访问设置");
+			toast.error(t("app.toast.keepOnePanel"));
 			return;
 		}
 		setRightPanelEnabled(enabled);
-	}, [leftPanelEnabled, topPanelEnabled, bottomPanelEnabled, toast]);
+	}, [leftPanelEnabled, topPanelEnabled, bottomPanelEnabled, toast, t]);
 
 	const handleTopPanelEnabledChange = useCallback((enabled: boolean) => {
 		if (!enabled && !leftPanelEnabled && !rightPanelEnabled && !bottomPanelEnabled) {
-			toast.error("请至少保留一个面板开启，以便访问设置");
+			toast.error(t("app.toast.keepOnePanel"));
 			return;
 		}
 		setTopPanelEnabled(enabled);
-	}, [leftPanelEnabled, rightPanelEnabled, bottomPanelEnabled, toast]);
+	}, [leftPanelEnabled, rightPanelEnabled, bottomPanelEnabled, toast, t]);
 
 	const handleBottomPanelEnabledChange = useCallback((enabled: boolean) => {
 		if (!enabled && !leftPanelEnabled && !rightPanelEnabled && !topPanelEnabled) {
-			toast.error("请至少保留一个面板开启，以便访问设置");
+			toast.error(t("app.toast.keepOnePanel"));
 			return;
 		}
 		setBottomPanelEnabled(enabled);
-	}, [leftPanelEnabled, rightPanelEnabled, topPanelEnabled, toast]);
+	}, [leftPanelEnabled, rightPanelEnabled, topPanelEnabled, toast, t]);
 
 	const handleHermesEnabledChange = useCallback((enabled: boolean) => {
 		setHermesEnabled(enabled);
 		if (!enabled && page === "hermes") {
 			setPage("workspace");
 		}
-	}, [page]);
+	}, [page, setHermesEnabled, setPage]);
 
 	const handleAgentsGuideEnabledChange = useCallback((enabled: boolean) => {
 		setAgentsGuideEnabled(enabled);
 		if (!enabled && page === "agents") {
 			setPage("workspace");
 		}
-	}, [page]);
+	}, [page, setAgentsGuideEnabled, setPage]);
 
 	const handleFloatingSidebarEnabledChange = useCallback((enabled: boolean) => {
 		if (!enabled && !sidebarCollapseEnabled) {
-			toast.error("请至少保留一个面板开启，以便访问设置");
+			toast.error(t("app.toast.keepOnePanel"));
 			return;
 		}
 		setFloatingSidebarEnabled(enabled);
 		apiSetFloatingSidebarEnabled(enabled).catch((err) =>
 			console.error("Failed to persist floating sidebar enabled:", err)
 		);
-	}, [sidebarCollapseEnabled, toast]);
+	}, [sidebarCollapseEnabled, toast, t]);
 
 	const handleSidebarCollapseEnabledChange = useCallback((enabled: boolean) => {
 		if (!enabled && !floatingSidebarEnabled) {
-			toast.error("请至少保留一个面板开启，以便访问设置");
+			toast.error(t("app.toast.keepOnePanel"));
 			return;
 		}
 		setSidebarCollapseEnabled(enabled);
-	}, [floatingSidebarEnabled, toast]);
+	}, [floatingSidebarEnabled, toast, t]);
 
 	const handleFloatingSidebarPositionChange = useCallback((position: "left" | "right" | "bottom") => {
 		setFloatingSidebarPosition(position);
@@ -551,12 +551,12 @@ function App() {
 	const handleSpawnAgent = useCallback((tpl: Template) => {
 		setShowSpawnPanel(false);
 		window.dispatchEvent(new CustomEvent("loom-run-template", { detail: { ...tpl, targetSlotIndex: spawnTargetSlot } }));
-	}, [spawnTargetSlot]);
+	}, [spawnTargetSlot, setShowSpawnPanel]);
 
 	const handleSpawnBlankTerminal = useCallback(() => {
 		setShowSpawnPanel(false);
 		window.dispatchEvent(new CustomEvent("loom-new-blank-terminal", { detail: { targetSlotIndex: spawnTargetSlot } }));
-	}, [spawnTargetSlot]);
+	}, [spawnTargetSlot, setShowSpawnPanel]);
 
 	useEffect(() => {
 		const openSpawn = (e: Event) => {
@@ -666,7 +666,11 @@ function App() {
 								/>
 							) : (
 								<div style={{ display: "flex", alignItems: "center", justifyContent: "center", flex: 1, color: "var(--text-tertiary)", fontSize: "0.95rem" }}>
-									{p.projects.length === 0 ? "Loading project..." : `Project not found (${standaloneProjectId || "unknown"})`}
+									{p.projects.length === 0
+										? t("app.loading.project")
+										: t("app.error.projectNotFound", {
+												id: standaloneProjectId || t("app.error.unknownProject"),
+											})}
 								</div>
 							)}
 						</div>

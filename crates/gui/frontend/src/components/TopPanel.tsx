@@ -75,7 +75,7 @@ export function TopPanel({
               fontStyle: "italic",
             }}
           >
-            {t("proj.sidebar.title") || "No Projects"}
+            {t("proj.sidebar.title")}
           </span>
         )}
 
@@ -148,7 +148,7 @@ export function TopPanel({
               color: "var(--text-secondary)",
               transition: "background-color 0.15s ease",
             }}
-            title={t("proj.sidebar.add") || "注册项目"}
+            title={t("proj.sidebar.add")}
             onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-elevated)"; }}
             onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
           >
@@ -198,7 +198,7 @@ export function TopPanel({
                 color: page === "agents" ? "#ffffff" : "var(--text-secondary)",
                 transition: "background-color 0.15s ease",
               }}
-              title={t("nav.agents") || "Agents"}
+              title={t("nav.modelConfig")}
               onMouseEnter={(e) => {
                 if (page !== "agents") e.currentTarget.style.background = "var(--bg-elevated)";
               }}
@@ -206,7 +206,7 @@ export function TopPanel({
                 if (page !== "agents") e.currentTarget.style.background = "transparent";
               }}
             >
-              Agents
+              {t("nav.modelConfig")}
             </div>
             <div
               onClick={() => onNavigate("settings")}
@@ -222,7 +222,7 @@ export function TopPanel({
                 color: page === "settings" ? "#ffffff" : "var(--text-secondary)",
                 transition: "background-color 0.15s ease",
               }}
-              title={t("nav.settings") || "系统设置"}
+              title={t("nav.settings")}
               onMouseEnter={(e) => {
                 if (page !== "settings") e.currentTarget.style.background = "var(--bg-elevated)";
               }}

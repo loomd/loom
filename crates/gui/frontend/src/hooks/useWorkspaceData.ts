@@ -161,21 +161,25 @@ export function useWorkspaceData(
   const handleToggleSkill = async (skillName: string, enabled: boolean) => {
     try {
       await toggleProjectSkill(project.id, skillName, enabled);
-      toast.success(`${enabled ? '开启' : '关闭'} 技能 ${skillName} 成功`);
+      toast.success(
+        enabled
+          ? t('ws.skill.enableSuccess', { name: skillName })
+          : t('ws.skill.disableSuccess', { name: skillName })
+      );
       loadSkillsAndDocs();
     } catch (e) {
-      toast.error(`操作失败: ${String(e)}`);
+      toast.error(t('ws.opFailed', { error: String(e) }));
     }
   };
 
   const handleCreateDoc = async () => {
     if (!newDocPath.trim()) {
-      toast.error('路径不能为空');
+      toast.error(t('ws.doc.pathRequired'));
       return;
     }
     try {
       const newDoc = await createProjectAgentDoc(project.id, newDocPath.trim(), newDocType);
-      toast.success(`创建文档 ${newDoc.file_name} 成功`);
+      toast.success(t('ws.doc.createSuccess', { name: newDoc.file_name }));
       setShowAddDocModal(false);
       setNewDocPath('');
       loadSkillsAndDocs();
@@ -186,7 +190,7 @@ export function useWorkspaceData(
         size: 0
       }, currentPath);
     } catch (e) {
-      toast.error(`创建失败: ${String(e)}`);
+      toast.error(t('ws.doc.createFailed', { error: String(e) }));
     }
   };
 
@@ -202,18 +206,18 @@ export function useWorkspaceData(
       setGlobalSkills(data);
       setShowImportSkillModal(true);
     } catch (e) {
-      toast.error('加载全局技能列表失败: ' + String(e));
+      toast.error(t('ws.skill.loadGlobalFailed', { error: String(e) }));
     }
   };
 
   const handleImportSkill = async (skillTemplateId: string) => {
     try {
       await importGlobalSkillToProject(project.id, skillTemplateId);
-      toast.success('从全局库导入技能成功');
+      toast.success(t('ws.skill.importSuccess'));
       setShowImportSkillModal(false);
       loadSkillsAndDocs();
     } catch (e) {
-      toast.error('导入技能失败: ' + String(e));
+      toast.error(t('ws.skill.importFailed', { error: String(e) }));
     }
   };
 
@@ -227,18 +231,18 @@ export function useWorkspaceData(
       }
       setShowImportDocModal(true);
     } catch (e) {
-      toast.error('加载全局文档模版列表失败: ' + String(e));
+      toast.error(t('ws.doc.loadGlobalFailed', { error: String(e) }));
     }
   };
 
   const handleImportDoc = async () => {
     if (!selectedGlobalDoc || !importDocRelPath.trim()) {
-      toast.error('请选择模版并指定相对路径');
+      toast.error(t('ws.doc.selectAndPathRequired'));
       return;
     }
     try {
       const newDoc = await importGlobalDocToProject(project.id, selectedGlobalDoc.id, importDocRelPath.trim());
-      toast.success(`从全局配置导入文档 "${newDoc.file_name}" 成功`);
+      toast.success(t('ws.doc.importSuccess', { name: newDoc.file_name }));
       setShowImportDocModal(false);
       loadSkillsAndDocs();
       tabActions.openEditorTab({
@@ -248,14 +252,14 @@ export function useWorkspaceData(
         size: 0
       }, currentPath);
     } catch (e) {
-      toast.error('导入文档失败: ' + String(e));
+      toast.error(t('ws.doc.importFailed', { error: String(e) }));
     }
   };
 
   const handleRunTemplate = async (tpl: Template & { targetSlotIndex?: number }) => {
     const tool = cliTools.find(t => t.id === tpl.cli_id);
     if (!tool) {
-      toast.error('CLI Tool not found');
+      toast.error(t('ws.tool.notFound'));
       return;
     }
     setTemplateLaunching(tpl.id);
@@ -345,7 +349,7 @@ export function useWorkspaceData(
       await reorderTemplates(ids);
     } catch (err) {
       console.error('Failed to save template order', err);
-      toast.error('Failed to save template order');
+      toast.error(t('ws.tpl.reorderFailed'));
       loadToolsAndTemplates();
     }
   };
@@ -368,7 +372,7 @@ export function useWorkspaceData(
         try {
           await openFileWithSystem(file.path);
         } catch (e) {
-          toast.error('Failed to open file: ' + String(e));
+          toast.error(t('ws.file.openFailed', { error: String(e) }));
         }
       } else {
         const isAbs = /^[a-zA-Z]:[/\\]/.test(file.path) || file.path.startsWith('\\\\') || file.path.startsWith('/');
@@ -446,14 +450,14 @@ export function useWorkspaceData(
       await setTemplateColor(tpl.id, color);
       await loadToolsAndTemplates();
     } catch (e) {
-      toast.error(`设置模板颜色失败: ${String(e)}`);
+      toast.error(t('ws.tpl.colorFailed', { error: String(e) }));
     }
   };
 
   const handleDuplicateTemplate = async (tpl: Template) => {
     setTemplateContextMenu(null);
     try {
-      const copyName = `复制-${tpl.name}`;
+      const copyName = `${t('ws.tpl.copyPrefix')}${tpl.name}`;
       const newTpl = await createTemplate(
         tpl.cli_id,
         copyName,
@@ -478,27 +482,27 @@ export function useWorkspaceData(
 
       await reorderTemplates(otherTpls.map((t) => t.id));
       await loadToolsAndTemplates();
-      toast.success(`已复制模板 "${copyName}"`);
+      toast.success(t('ws.tpl.copySuccess', { name: copyName }));
     } catch (e) {
-      toast.error(`复制模板失败: ${String(e)}`);
+      toast.error(t('ws.tpl.copyFailed', { error: String(e) }));
     }
   };
 
   const handleDeleteTemplate = async (tpl: Template) => {
     setTemplateContextMenu(null);
     const ok = await dialog.confirm({
-      message: `确定要删除模板 "${tpl.name}" 吗？此操作不可撤销。`,
+      message: t('ws.tpl.deleteConfirm', { name: tpl.name }),
       danger: true,
-      confirmText: "删除",
+      confirmText: t('proj.modal.btn.delete'),
     });
     if (!ok) return;
 
     try {
       await deleteTemplate(tpl.id);
       await loadToolsAndTemplates();
-      toast.success(`已删除模板 "${tpl.name}"`);
+      toast.success(t('ws.tpl.deleteSuccess', { name: tpl.name }));
     } catch (e) {
-      toast.error(`删除模板失败: ${String(e)}`);
+      toast.error(t('ws.tpl.deleteFailed', { error: String(e) }));
     }
   };
 
@@ -515,7 +519,7 @@ export function useWorkspaceData(
     try {
       await openInManager(file.path);
     } catch (e) {
-      toast.error(`打开失败: ${String(e)}`);
+      toast.error(t('ws.file.openDirFailed', { error: String(e) }));
     }
   };
 
@@ -523,9 +527,9 @@ export function useWorkspaceData(
     if (!contextMenu) return;
     const { file } = contextMenu;
     const confirmMsg = file.is_dir
-      ? `确定要删除文件夹 "${file.name}" 及其所有内容吗？此操作不可撤销。`
-      : `确定要删除文件 "${file.name}" 吗？此操作不可撤销。`;
-    const ok = await dialog.confirm({ message: confirmMsg, danger: true, confirmText: "删除" });
+      ? t('ws.file.deleteDirConfirm', { name: file.name })
+      : t('ws.file.deleteFileConfirm', { name: file.name });
+    const ok = await dialog.confirm({ message: confirmMsg, danger: true, confirmText: t('proj.modal.btn.delete') });
     if (!ok) {
       setContextMenu(null);
       return;
@@ -533,11 +537,11 @@ export function useWorkspaceData(
     setContextMenu(null);
     try {
       await deleteFileEntry(file.path, file.is_dir);
-      toast.success(`已删除 ${file.name}`);
+      toast.success(t('ws.file.deleteSuccess', { name: file.name }));
       tabActions.removeTabById(file.path);
       loadFiles(currentPath);
     } catch (e) {
-      toast.error(`删除失败: ${String(e)}`);
+      toast.error(t('ws.file.deleteFailed', { error: String(e) }));
     }
   };
 

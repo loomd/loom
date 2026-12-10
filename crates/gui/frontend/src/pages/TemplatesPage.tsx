@@ -128,23 +128,23 @@ export function TemplateModal({
 
               {/* Row 2: Run Arguments */}
               <div className="form-group">
-                <label className="form-label">{t('temp.card.args') || '参数'}</label>
+                <label className="form-label">{t('temp.card.args')}</label>
                 <input className="input" placeholder={t('temp.modal.argsPlaceholder')} value={argsStr} onChange={e => setArgsStr(e.target.value)} />
               </div>
 
               {/* Environment Mode inline toggle */}
               <div className="template-modal-section-header" style={{ marginTop: 4 }}>
-                <span className="form-label">{t('temp.modal.envTab') || '环境变量'}</span>
+                <span className="form-label">{t('temp.modal.envTab')}</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{t('proj.launcher.envMode') || 'Environment Mode'}</span>
-                  <div className="template-modal-segmented" role="radiogroup" aria-label={t('proj.launcher.envMode') || 'Environment Mode'}>
+                  <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{t('proj.launcher.envMode')}</span>
+                  <div className="template-modal-segmented" role="radiogroup" aria-label={t('proj.launcher.envMode')}>
                     <button
                       type="button"
                       className={`template-modal-seg-btn ${envMode === 'inherit' ? 'active' : ''}`}
                       onClick={() => setEnvMode('inherit')}
                       title={t('proj.launcher.envMode.inherit')}
                     >
-                      {t('temp.modal.envMode.inherit') || 'Inherit'}
+                      {t('temp.modal.envMode.inherit')}
                     </button>
                     <button
                       type="button"
@@ -152,7 +152,7 @@ export function TemplateModal({
                       onClick={() => setEnvMode('isolated')}
                       title={t('proj.launcher.envMode.isolated')}
                     >
-                      {t('temp.modal.envMode.isolated') || 'Isolated'}
+                      {t('temp.modal.envMode.isolated')}
                     </button>
                   </div>
                 </div>
@@ -249,9 +249,9 @@ export function TemplateModal({
                   <div className="template-modal-custom-list">
                     {envPairs.map((pair, i) => (
                       <div key={i} className="form-row" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <input className="input" placeholder="KEY" value={pair.k} onChange={e => updateEnv(i, 'k', e.target.value)} style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }} />
+                        <input className="input" placeholder={t('env.placeholder.keyName')} value={pair.k} onChange={e => updateEnv(i, 'k', e.target.value)} style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }} />
                         <span style={{ color: 'var(--text-tertiary)', fontSize: 14, flexShrink: 0 }}>=</span>
-                        <input className="input" placeholder="value" value={pair.v} onChange={e => updateEnv(i, 'v', e.target.value)} style={{ flex: 1.5, fontFamily: 'monospace', fontSize: 12 }} />
+                        <input className="input" placeholder={t('env.placeholder.keyValue')} value={pair.v} onChange={e => updateEnv(i, 'v', e.target.value)} style={{ flex: 1.5, fontFamily: 'monospace', fontSize: 12 }} />
                         <button type="button" className="btn-icon" onClick={() => removeEnv(i)} style={{ color: 'var(--accent-red)', flexShrink: 0, border: 'none', background: 'transparent' }}>✕</button>
                       </div>
                     ))}
@@ -266,7 +266,7 @@ export function TemplateModal({
                 <div className="spec-terminal-dot red" />
                 <div className="spec-terminal-dot yellow" />
                 <div className="spec-terminal-dot green" />
-                <div className="spec-preview-terminal-title">{t('temp.modal.preview') || 'Execution Preview'}</div>
+                <div className="spec-preview-terminal-title">{t('temp.modal.preview')}</div>
               </div>
               <div className="spec-preview-cmd-line">
                 {(() => {

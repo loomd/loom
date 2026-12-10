@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useI18n } from "../I18nContext";
 import {
 	getTheme,
 	setTheme,
@@ -32,6 +33,11 @@ function applyFontToDocument(family: string, size: string) {
 }
 
 export function useTheme(toast: { error: (msg: string) => void }) {
+	const { t } = useI18n();
+	const tRef = useRef(t);
+	useEffect(() => {
+		tRef.current = t;
+	}, [t]);
 	const [theme, setThemeState] = useState<"day" | "gray">("gray");
 	const [fontFamily, setFontFamilyState] = useState("HarmonyOS Sans SC");
 	const [fontSize, setFontSizeState] = useState("15px");
@@ -63,7 +69,7 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 			})
 			.catch((err) => {
 				console.error("Failed to load theme:", err);
-				toast.error("主题加载失败，已使用默认主题");
+				toast.error(tRef.current("theme.toast.loadFailed"));
 			});
 
 		Promise.all([
@@ -83,7 +89,7 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 			})
 			.catch((err) => {
 				console.error("Failed to load font settings:", err);
-				toast.error("字体设置加载失败，已使用默认字体");
+				toast.error(tRef.current("theme.toast.fontLoadFailed"));
 			});
 
 		getProjectColumnAlign()
@@ -94,7 +100,7 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 			})
 			.catch((err) => {
 				console.error("Failed to load column align:", err);
-				toast.error("项目排列方式加载失败，已使用默认排列");
+				toast.error(tRef.current("theme.toast.alignLoadFailed"));
 			});
 	}, [toast]);
 

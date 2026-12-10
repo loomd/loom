@@ -53,9 +53,9 @@ export function useProjects(
 				return "";
 			});
 		} catch (e) {
-			toast.error(String(e) || "Failed to fetch projects");
+			toast.error(String(e) || t("proj.toast.fetchFailed"));
 		}
-	}, [toast]);
+	}, [toast, t]);
 
 	useEffect(() => {
 		const timer = setTimeout(() => {
@@ -107,7 +107,7 @@ export function useProjects(
 			const ids = updated.map((p) => p.id);
 			await reorderProjects(ids);
 		} catch {
-			toast.error("Failed to save project order");
+			toast.error(t("proj.toast.saveOrderFailed"));
 			fetchProjects();
 		}
 	};
@@ -131,13 +131,13 @@ export function useProjects(
 				}
 			}
 		} catch {
-			toast.error("Failed to open directory browser");
+			toast.error(t("proj.toast.browseFailed"));
 		}
 	};
 
 	const handleRegisterProject = async (onNavigate: (page: "workspace" | "settings") => void) => {
 		if (!newProjPath.trim()) {
-			toast.error("Project root path is required");
+			toast.error(t("proj.toast.pathRequired"));
 			return;
 		}
 
@@ -199,9 +199,9 @@ export function useProjects(
 			setProjects((prev) =>
 				prev.map((p) => (p.id === projectId ? { ...p, name: updated.name } : p))
 			);
-			toast.success(t("proj.toast.renamed") || "项目重命名成功");
+			toast.success(t("proj.toast.renamed"));
 		} catch (e) {
-			toast.error(String(e) || "项目重命名失败");
+			toast.error(String(e) || t("proj.toast.renameFailed"));
 		}
 	};
 

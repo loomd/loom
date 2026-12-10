@@ -58,28 +58,16 @@ struct TrayMenuState {
 }
 
 fn normalize_tray_language(lang: &str) -> &'static str {
-    let lower = lang.trim().to_ascii_lowercase();
-    if lower == "en" || lower.starts_with("en-") || lower.starts_with("en_") {
-        "en"
-    } else {
-        "zh"
-    }
+    loom_core::i18n::Language::parse(lang).as_str()
 }
 
 fn tray_menu_labels(lang: &str) -> TrayMenuLabels {
-    match normalize_tray_language(lang) {
-        "en" => TrayMenuLabels {
-            show: "Show Loom",
-            maximize: "Maximize",
-            minimize: "Minimize",
-            quit: "Quit",
-        },
-        _ => TrayMenuLabels {
-            show: "显示主窗口",
-            maximize: "最大化",
-            minimize: "最小化",
-            quit: "退出",
-        },
+    let parsed = loom_core::i18n::Language::parse(lang);
+    TrayMenuLabels {
+        show: loom_core::i18n::msg_lang(parsed, "tray.show"),
+        maximize: loom_core::i18n::msg_lang(parsed, "tray.maximize"),
+        minimize: loom_core::i18n::msg_lang(parsed, "tray.minimize"),
+        quit: loom_core::i18n::msg_lang(parsed, "tray.quit"),
     }
 }
 
@@ -292,6 +280,8 @@ fn get_language() -> Result<String, String> {
 #[tauri::command]
 fn set_language(app: tauri::AppHandle, lang: String) -> Result<(), String> {
     cstore::set_language(lang.clone()).map_err(|e| e.to_string())?;
+    // 同步后端进程级语言，使托盘、通知与后端错误文案立即跟随界面语言。
+    loom_core::i18n::set_language(Some(loom_core::i18n::Language::parse(&lang)));
     update_tray_menu_language(&app, &lang);
     Ok(())
 }
@@ -717,7 +707,12 @@ fn select_directory() -> Result<Option<String>, String> {
             result
         })
         .join()
-        .map_err(|e| format!("Dialog thread panicked: {:?}", e))
+        .map_err(|e| {
+            loom_core::i18n::msgf(
+                "file.dialog_thread_panic",
+                &[("detail", &format!("{:?}", e))],
+            )
+        })
         .map(Ok)?
     }
     #[cfg(not(target_os = "windows"))]
@@ -758,14 +753,20 @@ fn list_project_files(dir_path: String) -> Result<Vec<FileEntry>, String> {
     };
 
     if !resolved_path.exists() {
-        return Err(format!("Directory does not exist: {}", dir_path));
+        return Err(loom_core::i18n::msgf(
+            "file.dir_not_exists",
+            &[("path", &dir_path)],
+        ));
     }
     if !resolved_path.is_dir() {
-        return Err(format!("Path is not a directory: {}", dir_path));
+        return Err(loom_core::i18n::msgf(
+            "file.not_a_directory",
+            &[("path", &dir_path)],
+        ));
     }
 
     let entries = std::fs::read_dir(&resolved_path)
-        .map_err(|e| format!("Failed to read directory: {}", e))?;
+        .map_err(|e| loom_core::i18n::msgf("file.read_dir_failed", &[("detail", &e.to_string())]))?;
 
     let mut file_entries = Vec::new();
     for entry in entries.flatten() {
@@ -825,7 +826,10 @@ fn open_file_with_system(file_path: String) -> Result<(), String> {
     };
 
     if !target.exists() {
-        return Err(format!("File/Folder does not exist: {}", file_path));
+        return Err(loom_core::i18n::msgf(
+            "file.item_not_exists",
+            &[("path", &file_path)],
+        ));
     }
 
     let target_str = target.to_string_lossy().to_string();
@@ -842,8 +846,14 @@ fn open_file_with_system(file_path: String) -> Result<(), String> {
 
     match res {
         Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(format!("Command exited with status: {}", status)),
-        Err(e) => Err(format!("Failed to run command: {}", e)),
+        Ok(status) => Err(loom_core::i18n::msgf(
+            "file.open_command_status",
+            &[("status", &status.to_string())],
+        )),
+        Err(e) => Err(loom_core::i18n::msgf(
+            "file.open_command_failed",
+            &[("detail", &e.to_string())],
+        )),
     }
 }
 
@@ -867,7 +877,10 @@ fn open_in_manager(item_path: String) -> Result<(), String> {
     };
 
     if !target.exists() {
-        return Err(format!("Item does not exist: {}", item_path));
+        return Err(loom_core::i18n::msgf(
+            "file.target_not_exists",
+            &[("path", &item_path)],
+        ));
     }
 
     #[cfg(target_os = "windows")]
@@ -891,8 +904,20 @@ fn open_in_manager(item_path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 文件读取失败的结构化错误。
+///
+/// `code` 是与语言无关的稳定错误码，供前端做程序化判断（例如「文件不存在」时
+/// 回落为默认模板内容）；`message` 是已本地化的可展示文案。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FileReadError {
+    /// 稳定错误码：`file_not_found` / `is_directory` / `io_error`
+    pub code: &'static str,
+    /// 可直接展示给用户的本地化文案
+    pub message: String,
+}
+
 #[tauri::command]
-fn read_text_file(file_path: String) -> Result<String, String> {
+fn read_text_file(file_path: String) -> Result<String, FileReadError> {
     let path = std::path::Path::new(&file_path);
     let target_path = if path.exists() {
         path.to_path_buf()
@@ -911,14 +936,25 @@ fn read_text_file(file_path: String) -> Result<String, String> {
     };
 
     if !target_path.exists() {
-        return Err(format!("文件不存在: {}", file_path));
+        return Err(FileReadError {
+            code: "file_not_found",
+            message: loom_core::i18n::msgf("file.not_exists", &[("path", &file_path)]),
+        });
     }
     if target_path.is_dir() {
-        return Err(format!("目标为目录而非文本文件: {}", file_path));
+        return Err(FileReadError {
+            code: "is_directory",
+            message: loom_core::i18n::msgf("file.target_is_directory", &[("path", &file_path)]),
+        });
     }
 
-    let bytes = std::fs::read(&target_path)
-        .map_err(|e| format!("读取文件失败 ({}): {}", target_path.display(), e))?;
+    let bytes = std::fs::read(&target_path).map_err(|e| FileReadError {
+        code: "io_error",
+        message: loom_core::i18n::msgf(
+            "file.read_failed",
+            &[("path", &target_path.display().to_string()), ("detail", &e.to_string())],
+        ),
+    })?;
 
     let content = match String::from_utf8(bytes.clone()) {
         Ok(s) => s,
@@ -950,20 +986,34 @@ fn write_text_file(file_path: String, content: String) -> Result<(), String> {
 
     if let Some(parent) = target_path.parent() {
         if !parent.as_os_str().is_empty() && !parent.exists() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("创建父目录失败 ({}): {}", parent.display(), e))?;
+            std::fs::create_dir_all(parent).map_err(|e| {
+                loom_core::i18n::msgf(
+                    "file.create_parent_failed",
+                    &[
+                        ("path", &parent.display().to_string()),
+                        ("detail", &e.to_string()),
+                    ],
+                )
+            })?;
         }
     }
 
-    std::fs::write(&target_path, content)
-        .map_err(|e| format!("写入文件失败 ({}): {}", target_path.display(), e))
+    std::fs::write(&target_path, content).map_err(|e| {
+        loom_core::i18n::msgf(
+            "file.write_failed",
+            &[
+                ("path", &target_path.display().to_string()),
+                ("detail", &e.to_string()),
+            ],
+        )
+    })
 }
 
 #[tauri::command]
 fn delete_file_entry(file_path: String, is_dir: bool) -> Result<(), String> {
     let path = std::path::Path::new(&file_path);
     if !path.exists() {
-        return Err("Path does not exist".to_string());
+        return Err(loom_core::i18n::msg("file.path_not_exists"));
     }
     if is_dir {
         std::fs::remove_dir_all(path).map_err(|e| e.to_string())
@@ -2200,7 +2250,7 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
                 .as_str()
                 .or_else(|| args["filePath"].as_str())
                 .ok_or_else(|| "Missing argument 'filePath'".to_string())?;
-            let res = read_text_file(file_path.to_string())?;
+            let res = read_text_file(file_path.to_string()).map_err(|e| e.message)?;
             serde_json::to_string(&res).map_err(|e| e.to_string())
         }
         "write_text_file" => {
@@ -2436,7 +2486,7 @@ async fn fetch_provider_models(
     let handle = std::thread::spawn(move || {
         fetch_models(&url, &key, proto.as_deref())
     });
-    handle.join().map_err(|_| "拉取线程执行异常".to_string())?
+    handle.join().map_err(|_| loom_core::i18n::msg("agent.fetch_thread_panic"))?
 }
 
 #[tauri::command]
@@ -2460,7 +2510,7 @@ async fn configure_opencode_provider(
     let handle = std::thread::spawn(move || {
         write_opencode_config(&p_id, &proto, &url, &key, &models)
     });
-    handle.join().map_err(|_| "写入线程执行异常".to_string())?
+    handle.join().map_err(|_| loom_core::i18n::msg("agent.write_thread_panic"))?
 }
 
 #[tauri::command]
@@ -2484,7 +2534,7 @@ async fn configure_mcode_provider(
     let handle = std::thread::spawn(move || {
         write_mcode_config(&p_id, &proto, &url, &key, &models)
     });
-    handle.join().map_err(|_| "写入线程执行异常".to_string())?
+    handle.join().map_err(|_| loom_core::i18n::msg("agent.write_thread_panic"))?
 }
 
 #[tauri::command]
@@ -2506,7 +2556,7 @@ async fn configure_agy_provider(
     let handle = std::thread::spawn(move || {
         write_agy_config(&models, default_model.as_deref())
     });
-    handle.join().map_err(|_| "写入线程执行异常".to_string())?
+    handle.join().map_err(|_| loom_core::i18n::msg("agent.write_thread_panic"))?
 }
 
 #[tauri::command]
@@ -2530,7 +2580,7 @@ async fn configure_zcode_provider(
     let handle = std::thread::spawn(move || {
         write_zcode_config(&p_id, &proto, &url, &key, &models)
     });
-    handle.join().map_err(|_| "写入线程执行异常".to_string())?
+    handle.join().map_err(|_| loom_core::i18n::msg("agent.write_thread_panic"))?
 }
 
 /// Watch loom.json for external changes (e.g. the `loom` CLI adding/removing
@@ -2774,8 +2824,12 @@ fn main() {
                 }
             }
 
-            let initial_lang = cstore::get_language().unwrap_or_else(|_| "zh".to_string());
+            let initial_lang = cstore::get_language().unwrap_or_else(|_| cstore::default_language());
             let normalized_lang = normalize_tray_language(&initial_lang);
+            // 同步后端进程级语言，使后端错误文案与界面语言一致。
+            loom_core::i18n::set_language(Some(loom_core::i18n::Language::parse(
+                &initial_lang,
+            )));
             let labels = tray_menu_labels(normalized_lang);
 
             let maximize_item =
@@ -3121,7 +3175,8 @@ mod tests {
         // 读取不存在的文件
         let missing = temp_dir.join("missing.txt").to_string_lossy().to_string();
         let err = read_text_file(missing).unwrap_err();
-        assert!(err.contains("文件不存在"));
+        assert_eq!(err.code, "file_not_found");
+        assert!(err.message.contains("missing.txt"));
 
         // 写入带不存在父目录的新文件时自动创建父目录
         let nested_file = temp_dir.join("nested").join("dir").join("config.json");

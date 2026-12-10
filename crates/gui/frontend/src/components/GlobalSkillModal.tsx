@@ -176,7 +176,7 @@ export default function GlobalSkillModal({
 							className="input"
 							value={name}
 							onChange={(e) => setName(e.target.value)}
-							placeholder="e.g. harnspec"
+							placeholder={t("libs.modal.skillNamePlaceholder")}
 							style={{ width: "100%" }}
 						/>
 					</div>
@@ -322,7 +322,7 @@ export default function GlobalSkillModal({
 								className="input"
 								value={newFilePath}
 								onChange={(e) => setNewFilePath(e.target.value)}
-								placeholder="references/spec.md"
+								placeholder={t("libs.modal.subFilePathPlaceholder")}
 								style={{ fontSize: "0.75rem", padding: "4px 6px" }}
 							/>
 							<button

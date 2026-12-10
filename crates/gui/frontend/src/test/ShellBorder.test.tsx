@@ -1,7 +1,7 @@
 import React from "react";
 import { render, act, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { I18nProvider } from "../I18nContext";
+import { I18nProvider, translate } from "../I18nContext";
 import { ToastProvider } from "../ToastContext";
 import { DialogProvider } from "../DialogContext";
 import GeneralSettingsTab from "../pages/settings/GeneralSettingsTab";
@@ -129,8 +129,8 @@ describe("Shell Border Settings & Features", () => {
       renderWithProviders(<GeneralSettingsTab {...defaultSettingsProps} />);
     });
 
-    expect(screen.getByText("shell边框")).toBeInTheDocument();
-    expect(screen.getByText("shell边框颜色选择")).toBeInTheDocument();
+    expect(screen.getByText(translate("zh", "settings.system.shellBorder"))).toBeInTheDocument();
+    expect(screen.getByText(translate("zh", "settings.system.shellBorderColor"))).toBeInTheDocument();
     expect(screen.getByText("#8b5cf6")).toBeInTheDocument();
   });
 
@@ -178,7 +178,7 @@ describe("Shell Border Settings & Features", () => {
 
     // Modal should be opened
     expect(screen.getByTestId("shell-border-color-modal")).toBeInTheDocument();
-    expect(screen.getByText("选择 shell 边框颜色")).toBeInTheDocument();
+    expect(screen.getByText(translate("zh", "settings.shellBorder.modalTitle"))).toBeInTheDocument();
 
     // Select a preset (e.g. 科技蓝 #3b82f6)
     const bluePreset = screen.getByTitle("科技蓝");
@@ -437,7 +437,7 @@ describe("Shell Border Settings & Features", () => {
         renderWithProviders(<GeneralSettingsTab {...defaultSettingsProps} />);
       });
 
-      expect(screen.getByText("shell边框宽度")).toBeInTheDocument();
+      expect(screen.getByText(translate("zh", "settings.system.shellBorderWidth"))).toBeInTheDocument();
       expect(screen.getByTestId("shell-border-width-1")).toBeInTheDocument();
       expect(screen.getByTestId("shell-border-width-1.5")).toBeInTheDocument();
       expect(screen.getByTestId("shell-border-width-2")).toBeInTheDocument();

@@ -1,3 +1,4 @@
+use crate::i18n;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -406,7 +407,7 @@ pub fn fetch_agent_latest_version(agent_name: &str) -> Result<String, String> {
         .connect_timeout(std::time::Duration::from_secs(3))
         .timeout(std::time::Duration::from_secs(5))
         .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+        .map_err(|e| i18n::msgf("agent.http_client_failed", &[("detail", &e.to_string())]))?;
 
     if lower == "agy" || lower == "antigravity" {
         // 请求 Antigravity CLI 官方 auto-updater manifest
@@ -440,9 +441,12 @@ pub fn fetch_agent_latest_version(agent_name: &str) -> Result<String, String> {
                         return Ok(ver.to_string());
                     }
                 }
-                Err("Failed to parse version from updater manifest".to_string())
+                Err(i18n::msg("agent.version_parse_failed"))
             }
-            Ok(resp) => Err(format!("HTTP {}", resp.status())),
+            Ok(resp) => Err(i18n::msgf(
+                "agent.http_status",
+                &[("status", &resp.status().to_string())],
+            )),
             Err(e) => {
                 // 回退尝试跨平台 linux_amd64.json
                 let fallback_url = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json";
@@ -463,7 +467,7 @@ pub fn fetch_agent_latest_version(agent_name: &str) -> Result<String, String> {
             "opencode" => ("opencode-ai", false),
             "mcode" => ("@minimax-ai/code", true),
             "zcode" => ("zcode-app-cli", false),
-            other => return Err(format!("Unsupported agent: {}", other)),
+            other => return Err(i18n::msgf("agent.unsupported", &[("name", other)])),
         };
 
         let url = if is_scoped {
@@ -480,9 +484,12 @@ pub fn fetch_agent_latest_version(agent_name: &str) -> Result<String, String> {
                             return Ok(ver.to_string());
                         }
                     }
-                    Err("Failed to parse version from response".to_string())
+                    Err(i18n::msg("agent.version_parse_failed_response"))
                 } else {
-                    Err(format!("HTTP {}", resp.status()))
+                    Err(i18n::msgf(
+                        "agent.http_status",
+                        &[("status", &resp.status().to_string())],
+                    ))
                 }
             }
             Err(e) => Err(e.to_string()),
@@ -583,7 +590,7 @@ pub fn discover_agents() -> DiscoveryOverview {
         extra_config_paths: agy_gemini_config_path()
             .ok()
             .map(|p| vec![AgentConfigFile {
-                label: "自定义 API 配置".to_string(),
+                label: i18n::msg("agent.extra_config_label"),
                 path: p.to_string_lossy().to_string(),
             }])
             .unwrap_or_default(),
@@ -669,7 +676,7 @@ pub fn fetch_models_blocking(
         .connect_timeout(std::time::Duration::from_secs(5))
         .timeout(std::time::Duration::from_secs(8))
         .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+        .map_err(|e| i18n::msgf("agent.http_client_failed", &[("detail", &e.to_string())]))?;
 
     let mut req = client.get(&url);
 
@@ -683,17 +690,25 @@ pub fn fetch_models_blocking(
         }
     }
 
-    let resp = req.send().map_err(|e| format!("Request failed: {}", e))?;
+    let resp = req
+        .send()
+        .map_err(|e| i18n::msgf("agent.request_failed", &[("detail", &e.to_string())]))?;
 
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().unwrap_or_default();
-        return Err(format!("Server returned error status {}: {}", status, body));
+        return Err(i18n::msgf(
+            "agent.server_error",
+            &[
+                ("status", &status.to_string()),
+                ("body", &body),
+            ],
+        ));
     }
 
     let json_val: serde_json::Value = resp
         .json()
-        .map_err(|e| format!("Failed to parse response JSON: {}", e))?;
+        .map_err(|e| i18n::msgf("agent.parse_json_failed", &[("detail", &e.to_string())]))?;
 
     let mut result = Vec::new();
 
@@ -706,7 +721,12 @@ pub fn fetch_models_blocking(
 
     let arr = match models_array {
         Some(a) => a,
-        None => return Err(format!("Unrecognized models payload structure: {:?}", json_val)),
+        None => {
+            return Err(i18n::msgf(
+                "agent.unknown_models_payload",
+                &[("detail", &format!("{:?}", json_val))],
+            ))
+        }
     };
 
     for item in arr {
@@ -848,7 +868,7 @@ pub fn get_agent_config_path(agent_name: &str) -> Result<PathBuf, String> {
         "agy" | "antigravity" | "antigravity cli" => agy_config_path(),
         "agy-gemini" | "agy_gemini" | "agy:gemini" | "settings.gemini.json" => agy_gemini_config_path(),
         "opencode" => opencode_config_path(),
-        other => Err(format!("Unsupported agent: {}", other)),
+        other => Err(i18n::msgf("agent.unsupported", &[("name", other)])),
     }
 }
 
@@ -861,7 +881,7 @@ pub fn write_opencode_config(
 ) -> Result<String, String> {
     let config_file = opencode_config_path()?;
     if let Some(opencode_config_dir) = config_file.parent() {
-        fs::create_dir_all(opencode_config_dir).map_err(|e| format!("Failed to create config dir: {}", e))?;
+        fs::create_dir_all(opencode_config_dir).map_err(|e| i18n::msgf("agent.create_config_dir_failed", &[("detail", &e.to_string())]))?;
     }
 
     let mut existing_config: serde_json::Value = if config_file.exists() {
@@ -881,12 +901,12 @@ pub fn write_opencode_config(
     existing_config["provider"][provider_key] = provider_config;
 
     let formatted_json = serde_json::to_string_pretty(&existing_config)
-        .map_err(|e| format!("Failed to serialize opencode.json: {}", e))?;
+        .map_err(|e| i18n::msgf("agent.serialize_failed", &[("file", "opencode.json"), ("detail", &e.to_string())]))?;
 
     // Atomic write to prevent file corruption
     let tmp_file = config_file.with_extension("json.tmp");
-    fs::write(&tmp_file, &formatted_json).map_err(|e| format!("Failed to write tmp opencode.json: {}", e))?;
-    fs::rename(&tmp_file, &config_file).map_err(|e| format!("Failed to rename opencode.json: {}", e))?;
+    fs::write(&tmp_file, &formatted_json).map_err(|e| i18n::msgf("agent.write_tmp_failed", &[("file", "opencode.json"), ("detail", &e.to_string())]))?;
+    fs::rename(&tmp_file, &config_file).map_err(|e| i18n::msgf("agent.rename_failed", &[("file", "opencode.json"), ("detail", &e.to_string())]))?;
 
     Ok(config_file.to_string_lossy().to_string())
 }
@@ -1154,7 +1174,7 @@ pub fn write_mcode_config_to_path(
     selected_models: &[String],
 ) -> Result<String, String> {
     if let Some(parent) = config_file.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed to create config dir: {}", e))?;
+        fs::create_dir_all(parent).map_err(|e| i18n::msgf("agent.create_config_dir_failed", &[("detail", &e.to_string())]))?;
     }
 
     let mut existing_val: serde_yaml::Value = if config_file.exists() {
@@ -1188,11 +1208,11 @@ pub fn write_mcode_config_to_path(
     custom_providers.insert(serde_yaml::Value::String(provider_key.to_string()), provider_config);
 
     let formatted_yaml = serde_yaml::to_string(&existing_val)
-        .map_err(|e| format!("Failed to serialize config.yaml: {}", e))?;
+        .map_err(|e| i18n::msgf("agent.serialize_failed", &[("file", "config.yaml"), ("detail", &e.to_string())]))?;
 
     let tmp_file = config_file.with_extension("yaml.tmp");
-    fs::write(&tmp_file, &formatted_yaml).map_err(|e| format!("Failed to write tmp config.yaml: {}", e))?;
-    fs::rename(&tmp_file, config_file).map_err(|e| format!("Failed to rename config.yaml: {}", e))?;
+    fs::write(&tmp_file, &formatted_yaml).map_err(|e| i18n::msgf("agent.write_tmp_failed", &[("file", "config.yaml"), ("detail", &e.to_string())]))?;
+    fs::rename(&tmp_file, config_file).map_err(|e| i18n::msgf("agent.rename_failed", &[("file", "config.yaml"), ("detail", &e.to_string())]))?;
 
     Ok(config_file.to_string_lossy().to_string())
 }
@@ -1256,7 +1276,7 @@ pub fn write_agy_config_to_path(
     default_model: Option<&str>,
 ) -> Result<String, String> {
     if let Some(parent) = config_file.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed to create config dir: {}", e))?;
+        fs::create_dir_all(parent).map_err(|e| i18n::msgf("agent.create_config_dir_failed", &[("detail", &e.to_string())]))?;
     }
 
     let mut existing_config: serde_json::Value = if config_file.exists() {
@@ -1303,11 +1323,11 @@ pub fn write_agy_config_to_path(
     }
 
     let formatted_json = serde_json::to_string_pretty(&existing_config)
-        .map_err(|e| format!("Failed to serialize settings.json: {}", e))?;
+        .map_err(|e| i18n::msgf("agent.serialize_failed", &[("file", "settings.json"), ("detail", &e.to_string())]))?;
 
     let tmp_file = config_file.with_extension("json.tmp");
-    fs::write(&tmp_file, &formatted_json).map_err(|e| format!("Failed to write tmp settings.json: {}", e))?;
-    fs::rename(&tmp_file, config_file).map_err(|e| format!("Failed to rename settings.json: {}", e))?;
+    fs::write(&tmp_file, &formatted_json).map_err(|e| i18n::msgf("agent.write_tmp_failed", &[("file", "settings.json"), ("detail", &e.to_string())]))?;
+    fs::rename(&tmp_file, config_file).map_err(|e| i18n::msgf("agent.rename_failed", &[("file", "settings.json"), ("detail", &e.to_string())]))?;
 
     Ok(config_file.to_string_lossy().to_string())
 }
@@ -1328,12 +1348,12 @@ pub fn write_agy_config_to_paths(
                 if let Some(obj) = global_json.as_object_mut() {
                     if obj.remove("modelProvider").is_some() {
                         let formatted_global = serde_json::to_string_pretty(&global_json)
-                            .map_err(|e| format!("Failed to serialize global settings.json: {}", e))?;
+                            .map_err(|e| i18n::msgf("agent.serialize_failed", &[("file", "global settings.json"), ("detail", &e.to_string())]))?;
                         let tmp_global = global_settings_file.with_extension("json.tmp");
                         fs::write(&tmp_global, &formatted_global)
-                            .map_err(|e| format!("Failed to write tmp global settings.json: {}", e))?;
+                            .map_err(|e| i18n::msgf("agent.write_tmp_failed", &[("file", "global settings.json"), ("detail", &e.to_string())]))?;
                         fs::rename(&tmp_global, global_settings_file)
-                            .map_err(|e| format!("Failed to rename global settings.json: {}", e))?;
+                            .map_err(|e| i18n::msgf("agent.rename_failed", &[("file", "global settings.json"), ("detail", &e.to_string())]))?;
                     }
                 }
             }
@@ -1396,7 +1416,7 @@ pub fn write_zcode_config_to_path(
     selected_models: &[String],
 ) -> Result<String, String> {
     if let Some(parent) = config_file.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed to create config dir: {}", e))?;
+        fs::create_dir_all(parent).map_err(|e| i18n::msgf("agent.create_config_dir_failed", &[("detail", &e.to_string())]))?;
     }
 
     let mut root: serde_json::Value = if config_file.exists() {
@@ -1535,11 +1555,11 @@ pub fn write_zcode_config_to_path(
     }
 
     let formatted_json = serde_json::to_string_pretty(&root)
-        .map_err(|e| format!("Failed to serialize provider_config.json: {}", e))?;
+        .map_err(|e| i18n::msgf("agent.serialize_failed", &[("file", "provider_config.json"), ("detail", &e.to_string())]))?;
 
     let tmp_file = config_file.with_extension("json.tmp");
-    fs::write(&tmp_file, &formatted_json).map_err(|e| format!("Failed to write tmp provider_config.json: {}", e))?;
-    fs::rename(&tmp_file, config_file).map_err(|e| format!("Failed to rename provider_config.json: {}", e))?;
+    fs::write(&tmp_file, &formatted_json).map_err(|e| i18n::msgf("agent.write_tmp_failed", &[("file", "provider_config.json"), ("detail", &e.to_string())]))?;
+    fs::rename(&tmp_file, config_file).map_err(|e| i18n::msgf("agent.rename_failed", &[("file", "provider_config.json"), ("detail", &e.to_string())]))?;
 
     Ok(config_file.to_string_lossy().to_string())
 }

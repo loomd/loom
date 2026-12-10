@@ -1,6 +1,8 @@
 import React from 'react';
+import { useOptionalI18n } from '../I18nContext';
 
 export function EditorPlaceholder() {
+  const { t } = useOptionalI18n();
   return (
     <div
       style={{
@@ -27,7 +29,7 @@ export function EditorPlaceholder() {
             margin: '0 auto 12px',
           }}
         />
-        <div>Loading editor...</div>
+        <div>{t('editor.placeholder.loading')}</div>
       </div>
       <style>{`
         @keyframes editor-spin {

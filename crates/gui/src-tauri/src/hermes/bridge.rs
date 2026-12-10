@@ -417,7 +417,10 @@ impl HermesBridge {
             eprintln!("[Hermes] 启动 ACP 失败: {}", err);
             let mut s = self.status.lock().unwrap();
             s.state = "error".to_string();
-            s.error_message = Some(format!("启动 ACP 失败: {}", err));
+            s.error_message = Some(loom_core::i18n::msgf(
+                "hermes.acp_start_failed",
+                &[("detail", &err)],
+            ));
             self.broadcast_status(&s);
             return;
         }
@@ -489,9 +492,17 @@ impl HermesBridge {
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        let mut child = cmd.spawn().map_err(|e| format!("启动 ACP 进程错误: {}", e))?;
-        let stdout = child.stdout.take().ok_or_else(|| "无法获取 ACP stdout".to_string())?;
-        let stdin = child.stdin.take().ok_or_else(|| "无法获取 ACP stdin".to_string())?;
+        let mut child = cmd.spawn().map_err(|e| {
+            loom_core::i18n::msgf("hermes.acp_spawn_failed", &[("detail", &e.to_string())])
+        })?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| loom_core::i18n::msg("hermes.acp_stdout_unavailable"))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| loom_core::i18n::msg("hermes.acp_stdin_unavailable"))?;
 
         *self.acp_stdin.lock().unwrap() = Some(stdin);
         *self.acp_child.lock().unwrap() = Some(child);
@@ -561,11 +572,11 @@ impl HermesBridge {
             s.push('\n');
             stdin
                 .write_all(s.as_bytes())
-                .map_err(|e| format!("写入 ACP stdin 失败: {}", e))?;
+                .map_err(|e| loom_core::i18n::msgf("hermes.write_acp_stdin_failed", &[("detail", &e.to_string())]))?;
             stdin.flush().map_err(|e| e.to_string())?;
             Ok(())
         } else {
-            Err("ACP 子进程未运行".to_string())
+            Err(loom_core::i18n::msg("hermes.acp_not_running"))
         }
     }
 

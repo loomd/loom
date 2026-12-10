@@ -1,26 +1,27 @@
+use crate::i18n;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum StorageError {
-    #[error("Could not resolve local AppData or configuration directory")]
+    #[error("{}", i18n::msg("storage.error.directory"))]
     DirectoryResolutionError,
 
-    #[error("I/O error occurred: {0}")]
+    #[error("{}", i18n::msgf("storage.error.io", &[("detail", &.0.to_string())]))]
     IoError(#[from] std::io::Error),
 
-    #[error("Failed to parse or serialize configuration: {0}")]
+    #[error("{}", i18n::msgf("storage.error.serialization", &[("detail", &.0.to_string())]))]
     SerializationError(#[from] serde_json::Error),
 
-    #[error("CLI tool not found: {0}")]
+    #[error("{}", i18n::msgf("storage.error.cli_tool_not_found", &[("name", &.0)]))]
     CliToolNotFound(String),
 
-    #[error("Category not found: {0}")]
+    #[error("{}", i18n::msgf("storage.error.category_not_found", &[("name", &.0)]))]
     CategoryNotFound(String),
 
-    #[error("Template not found: {0}")]
+    #[error("{}", i18n::msgf("storage.error.template_not_found", &[("name", &.0)]))]
     TemplateNotFound(String),
 
-    #[error("Validation error: {0}")]
+    #[error("{}", i18n::msgf("storage.error.validation", &[("detail", &.0)]))]
     Validation(String),
 }
 

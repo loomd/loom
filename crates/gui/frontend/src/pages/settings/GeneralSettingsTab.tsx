@@ -71,17 +71,17 @@ const PRESETS = [
 ];
 
 const TERMINAL_LATIN_PRESETS = [
-	{ label: "Default Monospace", value: 'Consolas, "Courier New", monospace' },
-	{ label: "JetBrains Mono", value: "JetBrains Mono" },
-	{ label: "Fira Code", value: "Fira Code" },
-	{ label: "Consolas", value: "Consolas" },
-	{ label: "Cascadia Code", value: "Cascadia Code" },
+	{ labelKey: "settings.font.latinDefault", value: 'Consolas, "Courier New", monospace' },
+	{ labelKey: "settings.font.latinJetBrains", value: "JetBrains Mono" },
+	{ labelKey: "settings.font.latinFira", value: "Fira Code" },
+	{ labelKey: "settings.font.latinConsolas", value: "Consolas" },
+	{ labelKey: "settings.font.latinCascadia", value: "Cascadia Code" },
 ];
 
 const TERMINAL_CJK_PRESETS = [
-	{ label: "系统默认", value: "None" },
-	{ label: "霞鹜文楷", value: "LXGW WenKai Mono" },
-	{ label: "更纱黑体", value: "Sarasa Term SC" },
+	{ labelKey: "settings.font.cjkDefault", value: "None" },
+	{ labelKey: "settings.font.cjkWenkai", value: "LXGW WenKai Mono" },
+	{ labelKey: "settings.font.cjkSarasa", value: "Sarasa Term SC" },
 ];
 
 const SHELL_BORDER_WIDTH_OPTIONS = [
@@ -93,18 +93,18 @@ const SHELL_BORDER_WIDTH_OPTIONS = [
 ];
 
 const SHELL_BORDER_PRESET_COLORS = [
-	{ label: "紫色 (默认)", value: "#8b5cf6" },
-	{ label: "科技蓝", value: "#3b82f6" },
-	{ label: "青翠绿", value: "#10b981" },
-	{ label: "电光青", value: "#06b6d4" },
-	{ label: "亮黄色", value: "#eab308" },
-	{ label: "落日橙", value: "#f97316" },
-	{ label: "玫红色", value: "#f43f5e" },
-	{ label: "亮粉色", value: "#ec4899" },
-	{ label: "霓虹紫", value: "#a855f7" },
-	{ label: "薄荷绿", value: "#14b8a6" },
-	{ label: "琥珀色", value: "#f59e0b" },
-	{ label: "纯洁白", value: "#e4e4e7" },
+	{ labelKey: "settings.shellBorder.color.purple", value: "#8b5cf6" },
+	{ labelKey: "settings.shellBorder.color.blue", value: "#3b82f6" },
+	{ labelKey: "settings.shellBorder.color.emerald", value: "#10b981" },
+	{ labelKey: "settings.shellBorder.color.cyan", value: "#06b6d4" },
+	{ labelKey: "settings.shellBorder.color.yellow", value: "#eab308" },
+	{ labelKey: "settings.shellBorder.color.orange", value: "#f97316" },
+	{ labelKey: "settings.shellBorder.color.rose", value: "#f43f5e" },
+	{ labelKey: "settings.shellBorder.color.pink", value: "#ec4899" },
+	{ labelKey: "settings.shellBorder.color.neonPurple", value: "#a855f7" },
+	{ labelKey: "settings.shellBorder.color.teal", value: "#14b8a6" },
+	{ labelKey: "settings.shellBorder.color.amber", value: "#f59e0b" },
+	{ labelKey: "settings.shellBorder.color.white", value: "#e4e4e7" },
 ];
 
 const THEME_OPTIONS: Array<{
@@ -283,7 +283,7 @@ export default function GeneralSettingsTab({
 			setShowChangelog(true);
 		} catch (e) {
 			console.error("Failed to load changelog entries:", e);
-			toast.error("Failed to load changelog");
+			toast.error(t("settings.toast.changelogLoadFailed"));
 		}
 	};
 
@@ -294,12 +294,12 @@ export default function GeneralSettingsTab({
 					.then((v) => setAppVersion(v))
 					.catch((err) => {
 						console.error("Failed to get app version:", err);
-						toast.error("获取应用版本失败");
+						toast.error(t("settings.toast.versionFetchFailed"));
 					});
 			})
 			.catch((err) => {
 				console.error("Failed to import @tauri-apps/api/app:", err);
-				toast.error("获取应用版本失败");
+				toast.error(t("settings.toast.versionFetchFailed"));
 			});
 
 		getAutostart()
@@ -318,9 +318,9 @@ export default function GeneralSettingsTab({
 			.then((interval) => setCheckInterval(interval || ""))
 			.catch((err) => {
 				console.error("Failed to get update check interval:", err);
-				toast.error("获取更新检查间隔失败");
+				toast.error(t("settings.toast.intervalFetchFailed"));
 			});
-	}, [toast]);
+	}, [toast, t]);
 
 	const handleChangeInterval = async (interval: string) => {
 		try {
@@ -899,7 +899,7 @@ export default function GeneralSettingsTab({
 												transition: "all 150ms ease",
 											}}
 										>
-											{preset}
+											{preset === "System Default" ? t("settings.font.systemDefault") : preset}
 										</button>
 									);
 								})}
@@ -1017,7 +1017,7 @@ export default function GeneralSettingsTab({
 									alignItems: "center",
 								}}
 							>
-								The quick brown fox jumps over the lazy dog. 1234567890 (永和九年，岁在癸丑，暮春之初)
+								{t("settings.font.previewSample")}
 							</div>
 						</div>
 
@@ -1095,7 +1095,7 @@ export default function GeneralSettingsTab({
 												transition: "all 150ms ease",
 											}}
 										>
-											{preset.label}
+											{t(preset.labelKey)}
 										</button>
 									);
 								})}
@@ -1166,7 +1166,7 @@ export default function GeneralSettingsTab({
 												transition: "all 150ms ease",
 											}}
 										>
-											{preset.label}
+											{t(preset.labelKey)}
 										</button>
 									);
 								})}
@@ -1288,8 +1288,8 @@ export default function GeneralSettingsTab({
 								}}
 							>
 								<div><span style={{ color: "#4ade80" }}>user@loom</span>:<span style={{ color: "#60a5fa" }}>~/project</span>$ <span style={{ color: "#facc15" }}>loom run test</span></div>
-								<div style={{ color: "#a1a1aa" }}>[pty] 正在启动终端进程 (PID 1042) · 字符集与中文渲染测试</div>
-								<div style={{ color: "#4ade80" }}>[ok] 169 项测试全部通过 · 耗时 0.18s · 永和九年岁在癸丑</div>
+								<div style={{ color: "#a1a1aa" }}>{t("settings.font.termPreviewSample1")}</div>
+								<div style={{ color: "#4ade80" }}>{t("settings.font.termPreviewSample2")}</div>
 							</div>
 						</div>
 					</div>
@@ -1436,7 +1436,7 @@ export default function GeneralSettingsTab({
 									color: "var(--text-primary)",
 								}}
 							>
-								{t("proj.panel.left.enable") || "左侧固定面板"}
+								{t("proj.panel.left.enable")}
 							</div>
 							<div
 								style={{
@@ -1445,7 +1445,7 @@ export default function GeneralSettingsTab({
 									marginTop: "4px",
 								}}
 							>
-								{t("proj.panel.left.desc") || "在窗口左侧固定显示垂直项目导航栏（固定开启）"}
+								{t("proj.panel.left.desc")}
 							</div>
 						</div>
 						<span
@@ -1458,7 +1458,7 @@ export default function GeneralSettingsTab({
 								fontWeight: 500,
 							}}
 						>
-							固定打开
+							{t("proj.panel.fixedOpen")}
 						</span>
 					</div>
 
@@ -1478,7 +1478,7 @@ export default function GeneralSettingsTab({
 									color: "var(--text-primary)",
 								}}
 							>
-								{t("proj.panel.right.enable") || "右侧固定面板"}
+								{t("proj.panel.right.enable")}
 							</div>
 							<div
 								style={{
@@ -1487,7 +1487,7 @@ export default function GeneralSettingsTab({
 									marginTop: "4px",
 								}}
 							>
-								{t("proj.panel.right.desc") || "在窗口右侧固定显示垂直项目导航栏，支持拖拽调整宽度"}
+								{t("proj.panel.right.desc")}
 							</div>
 						</div>
 						<button
@@ -1540,7 +1540,7 @@ export default function GeneralSettingsTab({
 									color: "var(--text-primary)",
 								}}
 							>
-								{t("proj.panel.top.enable") || "顶部固定面板"}
+								{t("proj.panel.top.enable")}
 							</div>
 							<div
 								style={{
@@ -1549,7 +1549,7 @@ export default function GeneralSettingsTab({
 									marginTop: "4px",
 								}}
 							>
-								{t("proj.panel.top.desc") || "在窗口顶部固定显示横向项目导航栏、拖拽区与窗口控制"}
+								{t("proj.panel.top.desc")}
 							</div>
 						</div>
 						<button
@@ -1602,7 +1602,7 @@ export default function GeneralSettingsTab({
 									color: "var(--text-primary)",
 								}}
 							>
-								{t("proj.panel.bottom.enable") || "底部固定面板"}
+								{t("proj.panel.bottom.enable")}
 							</div>
 							<div
 								style={{
@@ -1611,7 +1611,7 @@ export default function GeneralSettingsTab({
 									marginTop: "4px",
 								}}
 							>
-								{t("proj.panel.bottom.desc") || "在窗口底部固定显示横向项目导航栏，支持拖拽调整高度"}
+								{t("proj.panel.bottom.desc")}
 							</div>
 						</div>
 						<button
@@ -2033,8 +2033,8 @@ export default function GeneralSettingsTab({
 			<section className="card remote-card">
 				<div className="remote-card-head">
 					<div className="remote-card-heading">
-						<h2 className="remote-card-title">功能导航开关</h2>
-						<p className="remote-card-desc">控制侧边栏与主导航各扩展功能的显示或隐藏。</p>
+						<h2 className="remote-card-title">{t("settings.navSwitch.title")}</h2>
+						<p className="remote-card-desc">{t("settings.navSwitch.desc")}</p>
 					</div>
 				</div>
 
@@ -2063,7 +2063,7 @@ export default function GeneralSettingsTab({
 									marginTop: "4px",
 								}}
 							>
-								在侧边栏显示 Hermes 飞书机器人 Agent 桥接服务入口
+								{t("settings.navSwitch.hermesDesc")}
 							</div>
 						</div>
 						<button
@@ -2116,7 +2116,7 @@ export default function GeneralSettingsTab({
 									color: "var(--text-primary)",
 								}}
 							>
-								配置引导
+								{t("nav.modelConfig")}
 							</div>
 							<div
 								style={{
@@ -2125,7 +2125,7 @@ export default function GeneralSettingsTab({
 									marginTop: "4px",
 								}}
 							>
-								在侧边栏显示 AI Agent 发现、配置引导与模板统一管理入口
+								{t("nav.modelConfig.desc")}
 							</div>
 						</div>
 						<button
@@ -2211,7 +2211,7 @@ export default function GeneralSettingsTab({
 							{/* Header */}
 							<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
 								<div style={{ fontSize: "15px", fontWeight: 600, color: "var(--text-primary)" }}>
-									选择 shell 边框颜色
+									{t("settings.shellBorder.modalTitle")}
 								</div>
 								<button
 									onClick={() => setShowColorModal(false)}
@@ -2233,7 +2233,7 @@ export default function GeneralSettingsTab({
 							{/* Presets Palette */}
 							<div>
 								<div style={{ fontSize: "12px", color: "var(--text-secondary)", marginBottom: "8px" }}>
-									预设色彩画板
+									{t("settings.shellBorder.presets")}
 								</div>
 								<div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: "8px" }}>
 									{SHELL_BORDER_PRESET_COLORS.map((c) => {
@@ -2241,7 +2241,7 @@ export default function GeneralSettingsTab({
 										return (
 											<button
 												key={c.value}
-												title={c.label}
+												title={t(c.labelKey)}
 												onClick={() => {
 													const presetParsed = parseArgbColor(c.value);
 													const updated = createArgbColor(parsedTemp.a, presetParsed.r, presetParsed.g, presetParsed.b);
@@ -2277,7 +2277,7 @@ export default function GeneralSettingsTab({
 							{/* Custom Color Row */}
 							<div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
 								<div style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
-									自定义取色 & 颜色值输入
+									{t("settings.shellBorder.custom")}
 								</div>
 								<div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
 									<input
@@ -2302,7 +2302,7 @@ export default function GeneralSettingsTab({
 										type="text"
 										value={tempColor}
 										onChange={(e) => setTempColor(e.target.value)}
-										placeholder="#8b5cf6 或 #cc8b5cf6"
+										placeholder={t("settings.shellBorder.inputPlaceholder")}
 										style={{
 											flex: 1,
 											padding: "8px 12px",
@@ -2322,7 +2322,7 @@ export default function GeneralSettingsTab({
 							<div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
 								<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
 									<span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
-										Alpha 通道 (不透明度)
+										{t("settings.system.shellBorderAlpha")}
 									</span>
 									<div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
 										<span style={{ fontSize: "12px", fontFamily: "monospace", color: "var(--text-primary)" }}>
@@ -2383,7 +2383,7 @@ export default function GeneralSettingsTab({
 							{/* Preview */}
 							<div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
 								<div style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
-									边框线条效果预览
+									{t("settings.shellBorder.previewLabel")}
 								</div>
 								<div
 									style={{
@@ -2403,7 +2403,7 @@ export default function GeneralSettingsTab({
 										fontFamily: "monospace",
 									}}
 								>
-									<span>$ bash (已派生 Shell)</span>
+									<span>{t("settings.shellBorder.previewTerm")}</span>
 									<div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
 										<span style={{ color: parsedTemp.cssRgba, fontWeight: 600 }}>
 											{tempColor}
@@ -2428,7 +2428,7 @@ export default function GeneralSettingsTab({
 										textDecoration: "underline",
 									}}
 								>
-									重置默认
+									{t("settings.shellBorder.resetDefault")}
 								</button>
 								<div style={{ display: "flex", gap: "8px" }}>
 									<button
@@ -2443,7 +2443,7 @@ export default function GeneralSettingsTab({
 											cursor: "pointer",
 										}}
 									>
-										取消
+										{t("cat.modal.btn.cancel")}
 									</button>
 									<button
 										onClick={() => handleSaveBorderColor(tempColor)}
@@ -2458,7 +2458,7 @@ export default function GeneralSettingsTab({
 											cursor: "pointer",
 										}}
 									>
-										确定
+										{t("dialog.btn.confirm")}
 									</button>
 								</div>
 							</div>

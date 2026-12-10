@@ -151,7 +151,10 @@ impl LarkClient {
             .send()
             .map_err(|e| LarkApiError {
                 code: -1,
-                message: format!("请求飞书长连接接入点失败: {}", e),
+                message: loom_core::i18n::msgf(
+                    "hermes.ws.request_endpoint_failed",
+                    &[("detail", &e.to_string())],
+                ),
                 is_fatal: false,
             })?;
 
@@ -160,7 +163,10 @@ impl LarkClient {
             let is_client_err = status.is_client_error();
             return Err(LarkApiError {
                 code: status.as_u16() as i64,
-                message: format!("获取接入点接口返回 HTTP 状态码: {}", status),
+                message: loom_core::i18n::msgf(
+                    "hermes.ws.endpoint_http_status",
+                    &[("status", &status.to_string())],
+                ),
                 is_fatal: is_client_err,
             });
         }
@@ -169,7 +175,10 @@ impl LarkClient {
             .json()
             .map_err(|e| LarkApiError {
                 code: -1,
-                message: format!("解析接入点响应失败: {}", e),
+                message: loom_core::i18n::msgf(
+                    "hermes.ws.endpoint_parse_failed",
+                    &[("detail", &e.to_string())],
+                ),
                 is_fatal: false,
             })?;
 
@@ -191,11 +200,14 @@ impl LarkClient {
 
             if err_msg.trim().is_empty() {
                 err_msg = match body.code {
-                    1000040346 => "飞书凭据无效，请检查 App ID 与 App Secret 是否匹配".to_string(),
-                    99991663 => "App Secret 错误".to_string(),
-                    99991668 => "App ID 不存在".to_string(),
-                    99991677 => "应用尚未在飞书开放平台配置长连接 (WebSocket) 模式".to_string(),
-                    _ => format!("飞书错误码: {}", body.code),
+                    1000040346 => loom_core::i18n::msg("hermes.ws.invalid_credentials"),
+                    99991663 => loom_core::i18n::msg("hermes.ws.app_secret_invalid"),
+                    99991668 => loom_core::i18n::msg("hermes.ws.app_id_missing"),
+                    99991677 => loom_core::i18n::msg("hermes.ws.websocket_mode_disabled"),
+                    _ => loom_core::i18n::msgf(
+                        "hermes.ws.unknown_error_code",
+                        &[("code", &body.code.to_string())],
+                    ),
                 };
             }
 
@@ -206,20 +218,23 @@ impl LarkClient {
 
             return Err(LarkApiError {
                 code: body.code,
-                message: format!("获取长连接失败 ({}): {}", body.code, err_msg),
+                message: loom_core::i18n::msgf(
+                    "hermes.ws.endpoint_failed",
+                    &[("code", &body.code.to_string()), ("detail", &err_msg)],
+                ),
                 is_fatal,
             });
         }
 
         let data = body.data.ok_or_else(|| LarkApiError {
             code: -1,
-            message: "接入点响应未包含数据".to_string(),
+            message: loom_core::i18n::msg("hermes.ws.endpoint_no_data"),
             is_fatal: true,
         })?;
         if data.url.is_empty() {
             return Err(LarkApiError {
                 code: -1,
-                message: "飞书返回的 WebSocket URL 为空".to_string(),
+                message: loom_core::i18n::msg("hermes.ws.endpoint_url_empty"),
                 is_fatal: true,
             });
         }

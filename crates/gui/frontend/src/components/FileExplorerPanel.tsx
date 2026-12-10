@@ -1,5 +1,6 @@
 import React from 'react';
 import type { FileEntry } from '../api';
+import { useOptionalI18n } from '../I18nContext';
 
 interface ContextMenuState {
   x: number;
@@ -147,6 +148,7 @@ export function FileExplorerPanel({
   onOpenInManager,
   onDeleteFile,
 }: FileExplorerPanelProps) {
+  const { t } = useOptionalI18n();
   const filtered = (files || []).filter(f => f.name.toLowerCase().includes(fileFilter.toLowerCase()));
 
   return (
@@ -186,7 +188,7 @@ export function FileExplorerPanel({
               justifyContent: 'center',
               fontSize: '0.8rem'
             }}
-            title="Go Up"
+            title={t('explorer.goUp')}
           >
             ⬆️
           </button>
@@ -204,7 +206,7 @@ export function FileExplorerPanel({
               justifyContent: 'center',
               fontSize: '0.8rem'
             }}
-            title="Refresh"
+            title={t('explorer.refresh')}
           >
             🔄
           </button>
@@ -216,7 +218,7 @@ export function FileExplorerPanel({
 
         <input
           type="text"
-          placeholder="Filter files..."
+          placeholder={t('explorer.filterPlaceholder')}
           value={fileFilter}
           onChange={(e) => onFilterChange(e.target.value)}
           style={{
@@ -247,23 +249,23 @@ export function FileExplorerPanel({
         }}>
         {loadingFiles ? (
           <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-secondary)' }}>
-            Loading files...
+            {t('explorer.loading')}
           </div>
         ) : fileError ? (
           <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', height: '100%', gap: '8px', color: 'var(--accent-red, #ef4444)', padding: '20px' }}>
-            <span>Error loading files:</span>
+            <span>{t('explorer.errorTitle')}</span>
             <span style={{ fontSize: '0.85rem', fontFamily: 'monospace', opacity: 0.8, textAlign: 'center', wordBreak: 'break-all' }}>{fileError}</span>
           </div>
         ) : filtered.length === 0 ? (
           <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-tertiary)', fontSize: '0.9rem', fontStyle: 'italic' }}>
-            No files found
+            {t('explorer.empty')}
           </div>
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
             <thead>
               <tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}>
-                <th style={{ padding: '10px 14px', fontWeight: 600 }}>Name</th>
-                <th style={{ padding: '10px 14px', fontWeight: 600, width: '100px', textAlign: 'right' }}>Size</th>
+                <th style={{ padding: '10px 14px', fontWeight: 600 }}>{t('explorer.col.name')}</th>
+                <th style={{ padding: '10px 14px', fontWeight: 600, width: '100px', textAlign: 'right' }}>{t('explorer.col.size')}</th>
               </tr>
             </thead>
             <tbody>
@@ -358,7 +360,7 @@ export function FileExplorerPanel({
               onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.08)')}
               onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
             >
-              📂 在管理器中打开
+              📂 {t('explorer.menu.openInManager')}
             </button>
             <button
               onClick={onDeleteFile}
@@ -379,7 +381,7 @@ export function FileExplorerPanel({
               onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'rgba(239,68,68,0.12)')}
               onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
             >
-              🗑 删除{contextMenu.file.is_dir ? '文件夹' : '文件'}
+              🗑 {contextMenu.file.is_dir ? t('explorer.menu.deleteDir') : t('explorer.menu.deleteFile')}
             </button>
           </div>
         </div>

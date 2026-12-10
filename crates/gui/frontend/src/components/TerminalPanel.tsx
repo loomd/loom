@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import { TerminalPlaceholder } from './TerminalPlaceholder';
 import { SplitGrid } from './SplitGrid';
+import { useOptionalI18n } from '../I18nContext';
 import type { ConsoleTab, GridLayout } from '../hooks/useTabs';
 import { gridCellAreas, gridCellCount, gridDims, layoutPreview } from '../hooks/useTabs';
 import { computeCollapsedBorders } from '../utils';
@@ -26,6 +27,7 @@ interface TerminalPanelProps {
 }
 
 export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMode, showGrid, isVisible, theme, fontSize, fontFamily, onAddTerminal, onPaneFocus, projectId, shellBorderEnabled, shellBorderColor, shellBorderWidth }: TerminalPanelProps) {
+  const { t } = useOptionalI18n();
   const dims = showGrid && layoutMode ? gridDims(layoutMode) : null;
   const areas = showGrid && layoutMode ? (gridCellAreas(layoutMode) ?? layoutPreview(layoutMode).areas) : null;
   const cellCount = dims ? gridCellCount(layoutMode!) : 0;
@@ -169,7 +171,7 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
                 userSelect: 'none',
               }}
             >
-              + 新派生
+              {t('term.addSlot')}
             </button>
           </div>
         );

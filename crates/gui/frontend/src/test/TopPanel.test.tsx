@@ -1,7 +1,7 @@
 import React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
-import { I18nProvider } from "../I18nContext";
+import { I18nProvider, translate } from "../I18nContext";
 import { TopPanel } from "../components/TopPanel";
 import type { Project } from "../types";
 
@@ -101,10 +101,10 @@ describe("TopPanel", () => {
       </TestWrapper>
     );
 
-    fireEvent.click(screen.getByText("Agents"));
+    fireEvent.click(screen.getByText(translate("zh", "nav.modelConfig")));
     expect(onNav).toHaveBeenCalledWith("agents");
 
-    fireEvent.click(screen.getByTitle("系统设置"));
+    fireEvent.click(screen.getByTitle(translate("zh", "nav.settings")));
     expect(onNav).toHaveBeenCalledWith("settings");
   });
 

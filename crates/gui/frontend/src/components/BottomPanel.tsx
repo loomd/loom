@@ -130,7 +130,7 @@ export default function BottomPanel({
         }}
         onMouseDown={handleResizerMouseDown}
         onDoubleClick={handleResizerDoubleClick}
-        title="拖动调整高度 / 双击恢复自动"
+        title={t("proj.panel.dragResize")}
       />
 
       {/* 项目列表 */}
@@ -158,7 +158,7 @@ export default function BottomPanel({
               fontStyle: "italic",
             }}
           >
-            {t("proj.sidebar.title") || "暂无项目"}
+            {t("proj.empty.noProjects")}
           </span>
         )}
         {projects.map((project) => {
@@ -229,7 +229,7 @@ export default function BottomPanel({
                 transition: "background-color 0.15s ease",
                 border: "1px solid transparent",
               }}
-              title={t("proj.register") || "新建项目"}
+              title={t("proj.sidebar.add")}
               onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-elevated)"; }}
               onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
             >
@@ -256,7 +256,7 @@ export default function BottomPanel({
                 transition: "background-color 0.15s ease",
                 border: "1px solid transparent",
               }}
-              title={t("settings") || "设置"}
+              title={t("nav.settings")}
               onMouseEnter={(e) => {
                 if (page !== "settings") e.currentTarget.style.background = "var(--bg-elevated)";
               }}

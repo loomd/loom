@@ -104,7 +104,7 @@ export default function GlobalDocModal({ doc, onClose, onSave }: Props) {
 						className="input"
 						value={alias}
 						onChange={(e) => setAlias(e.target.value)}
-						placeholder="e.g. Strict Rule Set (CLAUDE.md)"
+						placeholder={t("libs.modal.docAliasPlaceholder")}
 						style={{ width: "100%" }}
 					/>
 				</div>
@@ -118,7 +118,7 @@ export default function GlobalDocModal({ doc, onClose, onSave }: Props) {
 						className="input"
 						value={defaultFilename}
 						onChange={(e) => setDefaultFilename(e.target.value)}
-						placeholder="e.g. CLAUDE.md"
+						placeholder={t("libs.modal.docFilenamePlaceholder")}
 						style={{ width: "100%" }}
 					/>
 				</div>

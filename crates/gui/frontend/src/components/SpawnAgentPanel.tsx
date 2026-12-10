@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { getTemplates } from "../api";
+import { useI18n } from "../I18nContext";
 import type { Template } from "../types";
 
 interface Props {
@@ -11,6 +12,7 @@ interface Props {
 type Item = { kind: "blank" } | { kind: "template"; tpl: Template };
 
 export default function SpawnAgentPanel({ onSpawn, onSpawnBlank, onClose }: Props) {
+  const { t } = useI18n();
   const [templates, setTemplates] = useState<Template[]>([]);
   const [search, setSearch] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -100,7 +102,7 @@ export default function SpawnAgentPanel({ onSpawn, onSpawnBlank, onClose }: Prop
             ref={inputRef}
             className="spawn-agent-input"
             type="text"
-            placeholder="搜索 Agent..."
+            placeholder={t("spawn.searchPlaceholder")}
             value={search}
             onChange={(e) => { setSearch(e.target.value); setSelectedIndex(0); }}
           />
@@ -119,17 +121,17 @@ export default function SpawnAgentPanel({ onSpawn, onSpawnBlank, onClose }: Prop
               </svg>
             </div>
             <div className="spawn-agent-item-info">
-              <div className="spawn-agent-item-name">空白终端</div>
-              <div className="spawn-agent-item-path">新开一个空白终端会话</div>
+              <div className="spawn-agent-item-name">{t("spawn.blankTitle")}</div>
+              <div className="spawn-agent-item-path">{t("spawn.blankDesc")}</div>
             </div>
-            <div className="spawn-agent-item-badge">终端</div>
+            <div className="spawn-agent-item-badge">{t("spawn.badge.terminal")}</div>
           </div>
 
           {loading ? (
-            <div className="spawn-agent-empty">Loading...</div>
+            <div className="spawn-agent-empty">{t("spawn.loading")}</div>
           ) : filtered.length === 0 ? (
             <div className="spawn-agent-empty">
-              {templates.length === 0 ? "暂无派生模板" : "无匹配结果"}
+              {templates.length === 0 ? t("spawn.empty.noTemplates") : t("spawn.empty.noMatch")}
             </div>
           ) : (
             filtered.map((tpl, i) => {
@@ -152,9 +154,9 @@ export default function SpawnAgentPanel({ onSpawn, onSpawnBlank, onClose }: Prop
                   </div>
                   <div className="spawn-agent-item-info">
                     <div className="spawn-agent-item-name">{tpl.name}</div>
-                    <div className="spawn-agent-item-path">{tpl.args?.join(" ") || "无参数"}</div>
+                    <div className="spawn-agent-item-path">{tpl.args?.join(" ") || t("spawn.noArgs")}</div>
                   </div>
-                  <div className="spawn-agent-item-badge">派生</div>
+                  <div className="spawn-agent-item-badge">{t("spawn.badge.spawn")}</div>
                 </div>
               );
             })

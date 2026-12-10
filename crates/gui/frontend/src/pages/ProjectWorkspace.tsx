@@ -248,7 +248,7 @@ const performRestore = useCallback((list: PersistedTerminal[], layout: GridLayou
       id: newId,
       // 持久化数据里可能存着空标题（历史上某次保存时标题为空，之后会被反复写回）。
       // 这里兜底生成一个非空标题，避免标签页空白并导致系统通知缺少会话标识。
-      title: p.title && p.title.trim() ? p.title : `Terminal ${newTabs.length + 1}`,
+      title: p.title && p.title.trim() ? p.title : t('term.tab.defaultTitle', { n: newTabs.length + 1 }),
       type: 'terminal',
       cwd: p.cwd,
       command,
@@ -431,7 +431,7 @@ const handleAddAgentsSkills = useCallback(() => {
   const tabId = crypto.randomUUID();
   const newTab = {
     id: tabId,
-    title: t('proj.tab.skills') || '技能管理',
+    title: t('proj.tab.skills'),
     type: 'agents-skills' as const,
     cwd: project.root_path
   };
@@ -682,7 +682,7 @@ const closeActiveByShortcut = useCallback(() => {
                 gap: '6px', padding: '4px 4px', cursor: 'pointer', marginRight: '2px',
               }}>
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', lineHeight: 1.3, transform: 'translateY(-0.06em)', maxWidth: tab.id === 'overview' ? '80px' : '60px' }}>
-                {tab.title}
+                {tab.id === 'overview' ? t('workspace.tab.overview') : tab.title}
               </span>
             </div>
           ))}
@@ -699,7 +699,7 @@ const closeActiveByShortcut = useCallback(() => {
         >
           <button
             onClick={() => openSpawnPanel()}
-            title={t('proj.btn.spawn') || '派生'}
+            title={t('proj.btn.spawn')}
             style={{
               flexShrink: 0,
               display: 'inline-flex',
@@ -771,14 +771,14 @@ const closeActiveByShortcut = useCallback(() => {
                 <span onClick={(e) => { e.stopPropagation(); setAgentStateMap(prev => { const n = { ...prev }; delete n[tab.id]; return n; }); closeTerminalTab(tab.id, e); }}
                   style={{ marginLeft: '2px', cursor: 'pointer', display: 'inline-block', width: '12px', height: '12px', textAlign: 'center', lineHeight: '12px', fontSize: tab.isDirty ? '0.6rem' : '0.7rem' }}
                   className={`tab-close-icon ${tab.isDirty ? 'dirty' : ''}`}
-                  title={tab.isDirty ? '有未保存的更改' : undefined}
+                  title={tab.isDirty ? t('proj.tab.dirtyTip') : undefined}
                 />
               </div>
             );
           })}
         </div>
         <div data-tauri-drag-region onDoubleClick={() => { document.querySelector('.titlebar-tabs-scroll')?.scrollTo({ left: 0, behavior: 'smooth' }); }}
-          style={{ width: '24px', flexShrink: 0, alignSelf: 'stretch', cursor: 'grab' }} title="拖拽窗口 / 双击回到起始位置" />
+          style={{ width: '24px', flexShrink: 0, alignSelf: 'stretch', cursor: 'grab' }} title={t('proj.tab.dragResetTip')} />
         <div style={{ display: 'flex', gap: '0px', alignItems: 'stretch', alignSelf: 'stretch', height: '100%' }}>
           <WindowControlButtons />
         </div>
@@ -830,7 +830,7 @@ const closeActiveByShortcut = useCallback(() => {
         <div style={{ flexGrow: 1, minHeight: 0, display: activeTabId === 'overview' && !showGrid ? 'flex' : 'none', flexDirection: 'row', gap: '24px', padding: '12px 24px', position: 'relative', overflow: 'hidden' }}>
 <div data-tour-target="templates-section" style={{ flex: 1, minWidth: '180px', display: 'flex', flexDirection: 'column', gap: '16px', paddingTop: '2px', paddingBottom: '10px', overflowY: 'auto', scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
 				<h3 style={{ margin: 0, fontSize: '1.0rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-					{t('proj.launcher.title') || 'Quick Spawn'}
+					{t('proj.launcher.title')}
               </h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%', paddingBottom: '10px' }}>
                  <button type="button"
@@ -845,7 +845,7 @@ const closeActiveByShortcut = useCallback(() => {
                      transition: 'background-color 0.2s, border-color 0.2s',
                    }}>
                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexGrow: 1 }}>
-                     {t('proj.launcher.blankTerminal') || '空白终端'}
+                     {t('proj.launcher.blankTerminal')}
                    </span>
                  </button>
                   <button type="button"
@@ -860,7 +860,7 @@ const closeActiveByShortcut = useCallback(() => {
                       transition: 'background-color 0.2s, border-color 0.2s',
                     }}>
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexGrow: 1 }}>
-                      {t('proj.launcher.skills') || '技能管理'}
+                      {t('proj.launcher.skills')}
                     </span>
                   </button>
                  {(data.templates || []).map((tpl, i) => {
@@ -924,7 +924,7 @@ const closeActiveByShortcut = useCallback(() => {
               {/* 文件区域（自适应高度：最少 50%，中间按内容撑开，最高 65%） */}
               <div style={{ flex: '0 0 auto', minHeight: '50%', maxHeight: '65%', display: 'flex', flexDirection: 'column', gap: '8px', overflow: 'hidden' }}>
               <h3 style={{ margin: 0, marginBottom: '8px', fontSize: '1.0rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>{t('proj.explorer.title') || 'File Explorer'}</span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>{t('proj.explorer.title')}</span>
                 <button onClick={() => onUnregisterProject(project)} className="btn-delete-project" style={{ fontSize: '0.75rem', padding: '3px 8px' }}>
                   🗑 {t('proj.modal.btn.delete')}
                 </button>
@@ -952,21 +952,21 @@ const closeActiveByShortcut = useCallback(() => {
               {/* 近期 Agent 会话（自适应填充剩下的区域） */}
               <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: '8px', overflow: 'hidden' }}>
                 <h3 style={{ margin: 0, fontSize: '1.0rem', color: 'var(--text-primary)', flexShrink: 0 }}>
-                  历史会话
+                  {t('proj.history.title')}
                 </h3>
                 {(!agentHistory || agentHistory.length === 0) ? (
                   <div style={{ fontSize: '0.82rem', color: 'var(--text-tertiary)', fontStyle: 'italic', padding: '8px 0' }}>
-                    暂无历史会话
+                    {t('proj.history.empty')}
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', overflowY: 'auto', scrollbarWidth: 'none' }}>
                     {(agentHistory || []).map((entry) => {
                       const timeAgo = (() => {
                         const diff = Math.floor(Date.now() / 1000) - entry.last_seen;
-                        if (diff < 60) return '刚刚';
-                        if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-                        if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-                        return `${Math.floor(diff / 86400)} 天前`;
+                        if (diff < 60) return t('proj.history.justNow');
+                        if (diff < 3600) return t('proj.history.minutesAgo', { n: Math.floor(diff / 60) });
+                        if (diff < 86400) return t('proj.history.hoursAgo', { n: Math.floor(diff / 3600) });
+                        return t('proj.history.daysAgo', { n: Math.floor(diff / 86400) });
                       })();
                       const isAgy = entry.agent_type === 'agy' || isUuidFormat(entry.session_id);
                       const isZcode = !isAgy && (entry.agent_type === 'zcode' || entry.session_id.startsWith('sess_'));
@@ -1064,7 +1064,7 @@ const closeActiveByShortcut = useCallback(() => {
                             e.preventDefault();
                             setHistoryCtxMenu({ x: e.clientX, y: e.clientY, sessionId: entry.session_id });
                           }}
-                          title={`恢复会话：${displayTitle} (${entry.session_id})`}
+                          title={t('proj.history.resumeTip', { title: displayTitle, id: entry.session_id })}
                           style={{
                             display: 'flex', alignItems: 'center', gap: '10px',
                             padding: '8px 12px', borderRadius: 'var(--radius-sm, 6px)',
@@ -1105,8 +1105,8 @@ const closeActiveByShortcut = useCallback(() => {
                         }}
                       >
                         {loadingMoreHistory
-                          ? '正在加载...'
-                          : `显示更早对话（还有 ${Math.max(0, historyTotal - agentHistory.length)} 条）`}
+                          ? t('proj.history.loadingMore')
+                          : t('proj.history.showMore', { count: Math.max(0, historyTotal - agentHistory.length) })}
                       </button>
                     )}
                   </div>
@@ -1158,7 +1158,7 @@ const closeActiveByShortcut = useCallback(() => {
                       <path d="M10 11v6M14 11v6" />
                       <path d="M9 6V4h6v2" />
                     </svg>
-                    删除记录
+                    {t('proj.history.deleteRecord')}
                   </button>
                 </div>
               )}
@@ -1169,29 +1169,29 @@ const closeActiveByShortcut = useCallback(() => {
           <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'row', gap: '24px', padding: '12px 24px', overflow: 'hidden' }}>
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '16px', paddingTop: '2px', overflow: 'hidden' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3 style={{ margin: 0, fontSize: '1.0rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>🔌 指令管理</h3>
+                <h3 style={{ margin: 0, fontSize: '1.0rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>🔌 {t('proj.skills.panelTitle')}</h3>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <button onClick={() => data.loadSkillsAndDocs()} style={{ display: 'inline-flex', alignItems: 'center', lineHeight: 1, padding: '4px 10px', fontSize: '0.82rem', borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer', backgroundColor: 'var(--bg-elevated, #18181b)', border: '1px solid var(--border-subtle, #27272a)', color: 'var(--text-primary, #fff)', fontWeight: 500 }}>
-                    ↻ 刷新
+                    ↻ {t('proj.common.refresh')}
                   </button>
                   <button onClick={data.handleOpenImportSkillModal} style={{ display: 'inline-flex', alignItems: 'center', lineHeight: 1, padding: '4px 10px', fontSize: '0.82rem', borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer', backgroundColor: 'var(--bg-elevated, #18181b)', border: '1px solid var(--border-subtle, #27272a)', color: 'var(--text-primary, #fff)', fontWeight: 500 }}>
-                    从全局库导入
+                    {t('proj.common.importGlobal')}
                   </button>
                 </div>
               </div>
               <div style={{ flex: 1, overflowY: 'auto', backgroundColor: 'var(--bg-card-inner, rgba(255,255,255,0.03))', borderRadius: 'var(--radius-md, 14px)', border: '1px solid var(--border-subtle, #27272a)', boxShadow: 'var(--shadow-card-inset)', padding: '12px' }}>
                 {data.loadingSkills ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-secondary)' }}>正在加载技能...</div>
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-secondary)' }}>{t('proj.skills.loading')}</div>
                 ) : data.skills.length === 0 ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-tertiary)', fontSize: '0.9rem', fontStyle: 'italic' }}>未检测到项目技能</div>
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-tertiary)', fontSize: '0.9rem', fontStyle: 'italic' }}>{t('proj.skills.empty')}</div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                     {data.skills.map(skill => (
                       <div key={skill.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px', backgroundColor: 'var(--bg-elevated, rgba(255,255,255,0.02))', border: '1px solid var(--border-subtle, #27272a)', borderRadius: 'var(--radius-sm, 8px)' }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1, minWidth: 0, paddingRight: '12px' }}>
                           <span style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>{skill.name}</span>
-                          <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }} title={skill.skill_path}>路径: {skill.skill_path}</span>
-                          <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>来源: {skill.source}</span>
+                          <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }} title={skill.skill_path}>{t('proj.skills.path', { path: skill.skill_path })}</span>
+                          <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>{t('proj.skills.source', { source: skill.source })}</span>
                         </div>
                         <label className="switch" style={{ display: 'inline-block', position: 'relative', width: '40px', height: '20px' }}>
                           <input type="checkbox" checked={skill.enabled} onChange={(e) => data.handleToggleSkill(skill.name, e.target.checked)} style={{ opacity: 0, width: 0, height: 0 }} />
@@ -1207,28 +1207,28 @@ const closeActiveByShortcut = useCallback(() => {
             </div>
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '16px', paddingTop: '2px', overflow: 'hidden' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3 style={{ margin: 0, fontSize: '1.0rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>📝 规则管理</h3>
+                <h3 style={{ margin: 0, fontSize: '1.0rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>📝 {t('proj.docs.panelTitle')}</h3>
                 <div style={{ display: 'flex', gap: '6px' }}>
                   <button onClick={data.handleOpenImportDocModal} style={{ display: 'inline-flex', alignItems: 'center', lineHeight: 1, padding: '4px 10px', fontSize: '0.82rem', borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer', backgroundColor: 'var(--bg-elevated, #18181b)', border: '1px solid var(--border-subtle, #27272a)', color: 'var(--text-primary, #fff)', fontWeight: 500 }}>
-                    从全局库导入
+                    {t('proj.common.importGlobal')}
                   </button>
                   <button onClick={data.handleOpenAddDocModal} style={{ display: 'inline-flex', alignItems: 'center', lineHeight: 1, padding: '4px 10px', fontSize: '0.82rem', borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer', backgroundColor: 'var(--bg-elevated, #18181b)', border: '1px solid var(--border-subtle, #27272a)', color: 'var(--text-primary, #fff)', fontWeight: 500 }}>
-                    + 新建指令
+                    {t('proj.docs.newBtn')}
                   </button>
                 </div>
               </div>
               <div style={{ flex: 1, overflowY: 'auto', backgroundColor: 'var(--bg-card-inner, rgba(255,255,255,0.03))', borderRadius: 'var(--radius-md, 14px)', border: '1px solid var(--border-subtle, #27272a)', boxShadow: 'var(--shadow-card-inset)' }}>
                 {data.loadingDocs ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-secondary)' }}>正在扫描规则文档...</div>
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-secondary)' }}>{t('proj.docs.scanning')}</div>
                 ) : data.agentDocs.length === 0 ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-tertiary)', fontSize: '0.9rem', fontStyle: 'italic' }}>未检测到指令文件 (CLAUDE.md / AGENTS.md / gemini.md 等)</div>
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-tertiary)', fontSize: '0.9rem', fontStyle: 'italic' }}>{t('proj.docs.empty')}</div>
                 ) : (
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
                     <thead>
                       <tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}>
-                        <th style={{ padding: '10px 14px', fontWeight: 600 }}>文件名</th>
-                        <th style={{ padding: '10px 14px', fontWeight: 600 }}>相对路径</th>
-                        <th style={{ padding: '10px 14px', fontWeight: 600, width: '80px', textAlign: 'center' }}>操作</th>
+                        <th style={{ padding: '10px 14px', fontWeight: 600 }}>{t('proj.docs.colName')}</th>
+                        <th style={{ padding: '10px 14px', fontWeight: 600 }}>{t('proj.docs.colPath')}</th>
+                        <th style={{ padding: '10px 14px', fontWeight: 600, width: '80px', textAlign: 'center' }}>{t('proj.docs.colAction')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1240,7 +1240,7 @@ const closeActiveByShortcut = useCallback(() => {
                           <td style={{ padding: '10px 14px', textAlign: 'center' }}>
                             <button onClick={(e) => { e.stopPropagation(); handleOpenFile({ name: doc.file_name, path: doc.absolute_path, is_dir: false, size: 0 }, data.currentPath); }}
                               style={{ padding: '2px 6px', fontSize: '0.75rem', borderRadius: '4px', border: '1px solid var(--border-subtle, #27272a)', backgroundColor: 'var(--bg-elevated, #18181b)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                              编辑
+                              {t('proj.docs.editBtn')}
                             </button>
                           </td>
                         </tr>
@@ -1292,25 +1292,25 @@ const closeActiveByShortcut = useCallback(() => {
       {data.showAddDocModal && (
         <div className="modal-backdrop" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
           <div className="modal-content" style={{ backgroundColor: 'var(--bg-modal, #1c1917)', padding: '24px', borderRadius: 'var(--radius-md, 8px)', border: '1px solid var(--border-subtle, #27272a)', width: '90%', maxWidth: '400px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>新建规则文档</h3>
+            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>{t('proj.docs.modalNewTitle')}</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>文档类型 / 预设模板</label>
+              <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{t('proj.docs.modalTypeLabel')}</label>
               <select value={data.newDocType} onChange={(e) => { const val = e.target.value; data.setNewDocType(val); if (val === 'claude') data.setNewDocPath('./CLAUDE.md'); else if (val === 'gemini') data.setNewDocPath('./gemini.md'); else if (val === 'agents') data.setNewDocPath('./AGENTS.md'); else if (val === 'agents_instructions') data.setNewDocPath('./agents_instructions.md'); }}
                 style={{ backgroundColor: 'var(--bg-input, #09090b)', color: 'var(--text-primary, #fff)', border: '1px solid var(--border-subtle, #27272a)', borderRadius: 'var(--radius-sm, 6px)', padding: '8px 10px', fontSize: '0.85rem', outline: 'none' }}>
-                <option value="claude">CLAUDE.md (Claude Code)说明文件</option>
-                <option value="gemini">gemini.md (Gemini)说明文件</option>
-                <option value="agents">AGENTS.md (通用Agent)说明文件</option>
-                <option value="agents_instructions">agents_instructions.md 说明文件</option>
+                <option value="claude">{t('proj.docs.presetClaude')}</option>
+                <option value="gemini">{t('proj.docs.presetGemini')}</option>
+                <option value="agents">{t('proj.docs.presetAgents')}</option>
+                <option value="agents_instructions">{t('proj.docs.presetAgentsInst')}</option>
               </select>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>相对路径</label>
+              <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{t('proj.docs.relPath')}</label>
               <input type="text" value={data.newDocPath} onChange={(e) => data.setNewDocPath(e.target.value)}
                 style={{ backgroundColor: 'var(--bg-input, #09090b)', color: 'var(--text-primary, #fff)', border: '1px solid var(--border-subtle, #27272a)', borderRadius: 'var(--radius-sm, 6px)', padding: '8px 10px', fontSize: '0.85rem', outline: 'none' }} placeholder="./CLAUDE.md" />
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
-              <button onClick={() => data.setShowAddDocModal(false)} className="btn btn-ghost" style={{ border: '1px solid var(--border-subtle, #27272a)', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem' }}>取消</button>
-              <button onClick={data.handleCreateDoc} style={{ backgroundColor: 'var(--accent-emerald, #10b981)', color: '#fff', border: 'none', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600 }}>创建</button>
+              <button onClick={() => data.setShowAddDocModal(false)} className="btn btn-ghost" style={{ border: '1px solid var(--border-subtle, #27272a)', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem' }}>{t('cat.modal.btn.cancel')}</button>
+              <button onClick={data.handleCreateDoc} style={{ backgroundColor: 'var(--accent-emerald, #10b981)', color: '#fff', border: 'none', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600 }}>{t('cat.modal.btn.create')}</button>
             </div>
           </div>
         </div>
@@ -1319,22 +1319,22 @@ const closeActiveByShortcut = useCallback(() => {
       {data.showImportSkillModal && (
         <div className="modal-backdrop" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }} onClick={() => data.setShowImportSkillModal(false)}>
           <div className="modal-content" style={{ backgroundColor: 'var(--bg-modal, #1c1917)', padding: '24px', borderRadius: 'var(--radius-md, 8px)', border: '1px solid var(--border-subtle, #27272a)', width: '90%', maxWidth: '460px', display: 'flex', flexDirection: 'column', gap: '16px' }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>从全局库导入项目技能</h3>
+            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>{t('proj.modal.importSkillTitle')}</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '300px', overflowY: 'auto' }}>
               {data.globalSkills.length === 0 ? (
-                <div style={{ color: 'var(--text-tertiary)', fontSize: '0.85rem', fontStyle: 'italic', textAlign: 'center', padding: '16px 0' }}>暂无全局技能模版，请先前往"设置"界面创建全局模版。</div>
+                <div style={{ color: 'var(--text-tertiary)', fontSize: '0.85rem', fontStyle: 'italic', textAlign: 'center', padding: '16px 0' }}>{t('proj.modal.importSkillEmpty')}</div>
               ) : data.globalSkills.map(skill => (
                 <div key={skill.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', backgroundColor: 'var(--bg-elevated, rgba(255,255,255,0.02))', border: '1px solid var(--border-subtle, #27272a)', borderRadius: 'var(--radius-sm, 6px)' }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', flex: 1, minWidth: 0, paddingRight: '12px' }}>
                     <span style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--text-primary)' }}>{skill.name}</span>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{skill.description || '无具体描述'}</span>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{skill.description || t('proj.modal.noDesc')}</span>
                   </div>
-                  <button onClick={() => data.handleImportSkill(skill.id)} style={{ backgroundColor: 'var(--accent-emerald, #10b981)', color: '#fff', border: 'none', padding: '4px 10px', borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600, flexShrink: 0 }}>导入</button>
+                  <button onClick={() => data.handleImportSkill(skill.id)} style={{ backgroundColor: 'var(--accent-emerald, #10b981)', color: '#fff', border: 'none', padding: '4px 10px', borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600, flexShrink: 0 }}>{t('proj.modal.importBtn')}</button>
                 </div>
               ))}
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '8px' }}>
-              <button onClick={() => data.setShowImportSkillModal(false)} className="btn btn-ghost" style={{ border: '1px solid var(--border-subtle, #27272a)', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem' }}>关闭</button>
+              <button onClick={() => data.setShowImportSkillModal(false)} className="btn btn-ghost" style={{ border: '1px solid var(--border-subtle, #27272a)', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem' }}>{t('proj.modal.closeBtn')}</button>
             </div>
           </div>
         </div>
@@ -1343,29 +1343,29 @@ const closeActiveByShortcut = useCallback(() => {
       {data.showImportDocModal && (
         <div className="modal-backdrop" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }} onClick={() => data.setShowImportDocModal(false)}>
           <div className="modal-content" style={{ backgroundColor: 'var(--bg-modal, #1c1917)', padding: '24px', borderRadius: 'var(--radius-md, 8px)', border: '1px solid var(--border-subtle, #27272a)', width: '90%', maxWidth: '400px', display: 'flex', flexDirection: 'column', gap: '16px' }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>从全局库导入项目指令</h3>
+            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>{t('proj.modal.importDocTitle')}</h3>
             {data.globalDocs.length === 0 ? (
-              <div style={{ color: 'var(--text-tertiary)', fontSize: '0.85rem', fontStyle: 'italic', textAlign: 'center', padding: '16px 0' }}>暂无全局规则文档，请先前往"设置"界面创建全局模版。</div>
+              <div style={{ color: 'var(--text-tertiary)', fontSize: '0.85rem', fontStyle: 'italic', textAlign: 'center', padding: '16px 0' }}>{t('proj.modal.importDocEmpty')}</div>
             ) : (
               <>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>选用指令模版</label>
+                  <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{t('proj.modal.selectDocTpl')}</label>
                   <select value={data.selectedGlobalDoc?.id || ''} onChange={(e) => { const s = data.globalDocs.find(d => d.id === e.target.value); if (s) { data.setSelectedGlobalDoc(s); data.setImportDocRelPath(s.default_filename); } }}
                     style={{ backgroundColor: 'var(--bg-input, #09090b)', color: 'var(--text-primary, #fff)', border: '1px solid var(--border-subtle, #27272a)', borderRadius: 'var(--radius-sm, 6px)', padding: '8px 10px', fontSize: '0.85rem', outline: 'none' }}>
                     {data.globalDocs.map(doc => <option key={doc.id} value={doc.id}>{doc.alias}</option>)}
                   </select>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>项目相对路径</label>
+                  <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{t('proj.modal.projRelPath')}</label>
                   <input type="text" value={data.importDocRelPath} onChange={(e) => data.setImportDocRelPath(e.target.value)}
                     style={{ backgroundColor: 'var(--bg-input, #09090b)', color: 'var(--text-primary, #fff)', border: '1px solid var(--border-subtle, #27272a)', borderRadius: 'var(--radius-sm, 6px)', padding: '8px 10px', fontSize: '0.85rem', outline: 'none' }} placeholder="./CLAUDE.md" />
                 </div>
               </>
             )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
-              <button onClick={() => data.setShowImportDocModal(false)} className="btn btn-ghost" style={{ border: '1px solid var(--border-subtle, #27272a)', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem' }}>取消</button>
+              <button onClick={() => data.setShowImportDocModal(false)} className="btn btn-ghost" style={{ border: '1px solid var(--border-subtle, #27272a)', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem' }}>{t('cat.modal.btn.cancel')}</button>
               {data.globalDocs.length > 0 && (
-                <button onClick={data.handleImportDoc} style={{ backgroundColor: 'var(--accent-emerald, #10b981)', color: '#fff', border: 'none', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600 }}>导入</button>
+                <button onClick={data.handleImportDoc} style={{ backgroundColor: 'var(--accent-emerald, #10b981)', color: '#fff', border: 'none', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600 }}>{t('proj.modal.importBtn')}</button>
               )}
             </div>
           </div>
@@ -1421,7 +1421,7 @@ const closeActiveByShortcut = useCallback(() => {
                 cursor: 'pointer',
               }}
             >
-              <span>编辑模板</span>
+              <span>{t('proj.tplMenu.edit')}</span>
             </button>
             <button
               onClick={() => data.handleDuplicateTemplate(data.templateContextMenu!.tpl)}
@@ -1438,7 +1438,7 @@ const closeActiveByShortcut = useCallback(() => {
                 cursor: 'pointer',
               }}
             >
-              <span>复制模板</span>
+              <span>{t('proj.tplMenu.duplicate')}</span>
             </button>
             {/* 颜色标记快捷选择 */}
             <div
@@ -1448,7 +1448,7 @@ const closeActiveByShortcut = useCallback(() => {
               }}
             >
               <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary, #71717a)', marginBottom: '5px' }}>
-                标签颜色
+                {t('proj.tplMenu.tagColor')}
               </div>
               <div
                 style={{
@@ -1508,7 +1508,7 @@ const closeActiveByShortcut = useCallback(() => {
                     cursor: 'pointer',
                   }}
                 >
-                  清除颜色
+                  {t('proj.tplMenu.clearColor')}
                 </button>
               )}
             </div>
@@ -1528,7 +1528,7 @@ const closeActiveByShortcut = useCallback(() => {
                 color: 'var(--color-danger, #ef4444)',
               }}
             >
-              <span>删除模板</span>
+              <span>{t('proj.tplMenu.delete')}</span>
             </button>
           </div>
         </div>

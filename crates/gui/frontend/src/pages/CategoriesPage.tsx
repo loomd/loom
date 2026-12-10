@@ -12,7 +12,7 @@ interface Props {
 }
 
 export default function CategoriesPage({ categories, tools, onCategoriesChange }: Props) {
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   const dialog = useDialog();
   const [showModal, setShowModal] = useState(false);
   const [newName, setNewName] = useState('');
@@ -149,9 +149,7 @@ export default function CategoriesPage({ categories, tools, onCategoriesChange }
               <div className="flex items-center gap-2" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
                 <span>💡</span>
                 <span>
-                  {language === 'zh'
-                    ? `有 ${uncategorizedCount} 个未分类的工具。试试使用“智能分类”自动分类您的系统和开发指令吧！`
-                    : `There are ${uncategorizedCount} uncategorized tools. Try using "Smart Classify" to auto-categorize standard system & dev tools!`}
+                  {t('cat.uncategorizedHint', { count: uncategorizedCount })}
                 </span>
               </div>
               <button className="btn btn-ghost" onClick={handleSmartClassify} disabled={classifying} style={{ fontSize: 12, padding: '4px 10px' }}>
