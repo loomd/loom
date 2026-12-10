@@ -672,6 +672,26 @@ export function isUuidFormat(s: string | undefined | null): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s.trim());
 }
 
+export type AgentType = 'opencode' | 'mcode' | 'agy' | 'zcode';
+
+/**
+ * 从终端标题 / 启动命令 / 参数中识别 Agent 类型。
+ *
+ * 判定顺序必须与恢复会话时的优先级保持一致：agy → zcode → mcode → opencode。
+ * 其中 zcode 必须先于 mcode 判定：zcode 模板名常带模型厂商后缀
+ * （如 "zcode MiniMax-M3.1-Flash"），小写后包含 "minimax"，
+ * 若先判 mcode 会把 zcode 终端误判成 mcode，导致灯态监控去找 mcode 会话而始终停在"停顿中"。
+ */
+export function detectAgentTypeFromText(text: string | undefined | null): AgentType | undefined {
+  const str = (text || '').toLowerCase();
+  if (!str) return undefined;
+  if (str.includes('agy') || str.includes('antigravity')) return 'agy';
+  if (str.includes('zcode')) return 'zcode';
+  if (str.includes('mcode') || str.includes('minimax')) return 'mcode';
+  if (str.includes('opencode')) return 'opencode';
+  return undefined;
+}
+
 /**
  * 规范化 Antigravity CLI 的 Base URL
  * agy 必须为站点根路径，移除 /models, /v1, /v1beta, /gemini 等后缀

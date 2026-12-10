@@ -11,7 +11,7 @@ tags:
 depends_on:
 - 079-zcode-config-onboarding
 created_at: 2026-11-17T11:24:46.050920600Z
-updated_at: 2026-11-17T11:36:31.962507700Z
+updated_at: 2026-12-10T09:58:17.094521Z
 completed_at: 2026-11-17T11:36:31.962507700Z
 transitions:
 - status: complete
@@ -85,5 +85,31 @@ Loom 侧边栏终端的呼吸灯态、项目复合灯态与历史会话恢复已
 ### 验证
 - 单元测试：`test_zcode_session_state_mapping`（日志驱动的六种状态迁移）、`test_zcode_candidate_sessions_matching_workspace`（大小写/斜杠匹配、子会话与已删除会话排除）、`test_zcode_session_id_prefix`（前缀不冲突）、`test_zcode_busy_turns_from_runtime_log`（日志配对）、`test_parse_iso8601_utc_ms`（时间戳解析）。
 - 真机观测：启动一次真实 zcode 回合并以 300ms 间隔采样运行时日志，35 次采样中有 25 次捕捉到「有 started 无 completed」的忙碌态（约覆盖整个回合时长），回合结束后立即归零。
+
+## 缺陷修复（2026-12-10）
+
+### 1. zcode 灯态长期停滞为「停顿中」（天蓝）
+
+**现象**：zcode 终端在回合运行期间灯态一直停在蓝色（Waiting / 停顿中），不随实际运行状态变化。
+
+**根因**：前端 `getTerminalAgentType` 的关键字判定顺序为 `agy → mcode(含 minimax) → zcode → opencode`。zcode 模板名常带模型厂商后缀（如 `zcode MiniMax-M3.1-Flash`），小写后包含 `minimax`，会先命中 mcode 分支被判成 **mcode** 终端。后端据此只去匹配 `mvs_*` 会话，工作区内不存在 mcode 会话 → 永远返回 `Waiting`。
+
+同一份判定逻辑在会话恢复路径（`isAgy` → `isZcode` → `isMcode`）里顺序是正确的，两条路径不一致才暴露了该问题。
+
+**修复**：抽出纯函数 `detectAgentTypeFromText()`（`crates/gui/frontend/src/utils.ts`），统一为 `agy → zcode → mcode → opencode` 的优先级，`getTerminalAgentType` 与恢复路径共用同一套顺序。
+
+### 2. 长回合进行中灯态中途回落为「停顿中」
+
+**现象**：回合进行时间较长时，灯态会在回合中途从「运行中」跳回「停顿中」。
+
+**根因**：运行时日志按天累积且被本机所有 zcode 进程共享（Loom 终端与独立客户端写同一份日志），而 `zcode_busy_turns()` 每次轮询都只用文件尾部 2MB 窗口**从头重建**在飞回合集合。实测日志增速约 150KB/min，长回合的 `turn.started` 会被后续输出挤出窗口，回合尚未结束却被判为空闲。
+
+**修复**：引入跨轮询缓存 `ZCODE_TURN_ACTIVITY`（会话 → 回合起始时间 + 最近活动时间）：
+
+- 以「会话在尾部窗口内最后一次出现的回合生命周期事件」为准：`turn.started` 记为在飞，`turn.phase.started` / `turn.phase.completed` 刷新最近活动时间（回合进行中会持续产生阶段事件），`turn.completed` / `turn.failed` 解除在飞。
+- 跨轮询合并缓存，`turn.started` 滑出窗口后仍保持「运行中」，直到日志里出现终态事件。
+- 陈旧兜底由 15 分钟放宽到 2 小时（`ZCODE_TURN_STALE_MS`），仅用于清理进程被强杀、永远写不出终态事件的孤儿回合；正常回合的终态事件紧跟回合产出，轮询周期内必定仍在尾部窗口内。
+
+**新增测试**：`test_zcode_busy_turns_survives_log_window_advance`（turn.started 被挤出 2MB 窗口后仍判定在飞）、`test_zcode_busy_turns_from_phase_events`（仅有阶段事件时判定在飞）、`test_zcode_busy_turns_cleared_after_completion`（终态事件到达后立即解除）。
 
 

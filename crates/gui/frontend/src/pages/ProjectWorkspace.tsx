@@ -26,7 +26,7 @@ const TEMPLATE_PRESET_COLORS = [
 ];
 import { EditorPlaceholder } from '../components/EditorPlaceholder';
 import { clearProjectTerminals, deleteProjectAgentHistory, getProjectAgentHistory, getProjectLayout, getProjectTerminals, getRestoreTerminals, pollAgentState, saveProjectAgentHistory, saveProjectLayout, saveProjectTerminals } from '../api';
-import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildZcodeResumeArgs, isUuidFormat } from '../utils';
+import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, isUuidFormat, type AgentType } from '../utils';
 import { syncProjectShells, useProjectCompositeStates } from '../hooks/useProjectCompositeStates';
 import type { CompositeState } from '../hooks/useProjectCompositeStates';
 import type { Project, AgentStateInfo, PersistedTerminal, AgentHistoryEntry } from '../types';
@@ -84,7 +84,7 @@ export default function ProjectWorkspace({ project, isVisible, onUnregisterProje
 		agentStateMapRef.current = agentStateMap;
 	}, [agentStateMap]);
 
-	const getTerminalAgentType = useCallback((t: ConsoleTab): 'opencode' | 'mcode' | 'agy' | 'zcode' | undefined => {
+	const getTerminalAgentType = useCallback((t: ConsoleTab): AgentType | undefined => {
 		const sessionId = t.opencodeSessionId || agentStateMapRef.current[t.id]?.session_id;
 		if (sessionId && sessionId.startsWith('mvs_')) return 'mcode';
 		if (sessionId && (sessionId.startsWith('ses_') || sessionId.startsWith('session_'))) return 'opencode';
@@ -93,12 +93,8 @@ export default function ProjectWorkspace({ project, isVisible, onUnregisterProje
 		// agy 会话 ID 为 36 位的标准 UUID 格式
 		if (sessionId && isUuidFormat(sessionId)) return 'agy';
 
-		const str = `${t.title || ''} ${t.command || ''} ${t.initialCommand || ''} ${(t.args || []).join(' ')}`.toLowerCase();
-		if (str.includes('agy') || str.includes('antigravity')) return 'agy';
-		if (str.includes('mcode') || str.includes('minimax')) return 'mcode';
-		if (str.includes('zcode')) return 'zcode';
-		if (str.includes('opencode')) return 'opencode';
-		return undefined;
+		const str = `${t.title || ''} ${t.command || ''} ${t.initialCommand || ''} ${(t.args || []).join(' ')}`;
+		return detectAgentTypeFromText(str);
 	}, []);
 
 	const opencodeTerms = useMemo(() => terminals.filter(t => isAgentTerminal(t)), [terminals, isAgentTerminal]);
