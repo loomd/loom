@@ -12,9 +12,14 @@ fn cli_exe_name() -> String {
     "loom.exe".to_string()
 }
 
+/// `~/.loom` 根目录（Loom 存放 CLI 及相关数据的用户目录）
+pub fn loom_home_dir() -> Option<PathBuf> {
+    dirs::home_dir().map(|home| home.join(".loom"))
+}
+
 /// `~/.loom/bin` 安装目录
 pub fn loom_bin_dir() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join(".loom").join("bin"))
+    loom_home_dir().map(|dir| dir.join("bin"))
 }
 
 /// 安装后的 CLI 完整路径

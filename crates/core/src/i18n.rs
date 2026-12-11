@@ -208,6 +208,14 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ("mcp.entry_not_found", "未找到条目: {name}", "Entry not found: {name}"),
     ("mcp.toggle_unsupported", "该 Agent 不支持启用/停用条目: {name}", "This agent does not support toggling entries: {name}"),
     ("mcp.read_failed", "读取配置失败: {detail}", "Failed to read config: {detail}"),
+    // ---- MCP 中转站 (hub) ----
+    ("hub.dir_unresolved", "无法定位 ~/.loom 目录", "Could not resolve the ~/.loom directory"),
+    ("hub.env_ref_missing", "$LOOM 全局变量缺失: {keys}", "Missing $LOOM global variables: {keys}"),
+    ("hub.transport_invalid", "非法的传输类型: {transport}", "Invalid transport type: {transport}"),
+    ("hub.drift_detail", "Agent 侧条目已被外部修改，与台账不一致", "The agent-side entry was modified externally and no longer matches the ledger"),
+    ("hub.adopt_detail", "条目内容与目标一致（非台账托管）", "Entry matches the target (not ledger-managed)"),
+    ("hub.shadow_detail", "同名条目由外部创建且内容不同", "A same-named entry exists externally with different content"),
+    ("hub.skip_unmanaged", "条目非台账托管，跳过删除", "Entry is not ledger-managed; deletion skipped"),
     // ---- Skill 可视化 ----
     ("skill.name_invalid", "Skill 名称非法", "Invalid skill name"),
     ("skill.dir_not_found", "未找到 Skill 目录: {name}", "Skill directory not found: {name}"),

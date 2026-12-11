@@ -355,12 +355,12 @@ export default function Sidebar({
 							}}
 						>
 							<span
+								className="extensions-nav-text"
 								style={{
 									overflow: "hidden",
 									textOverflow: "ellipsis",
 									whiteSpace: "nowrap",
 									flexGrow: 1,
-									fontWeight: 400,
 									display: "inline-flex",
 									alignItems: "center",
 									lineHeight: "1.2",

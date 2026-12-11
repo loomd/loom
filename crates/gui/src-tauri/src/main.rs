@@ -2435,6 +2435,19 @@ fn get_loom_cli_status() -> Result<CliInstallStatus, String> {
 }
 
 #[tauri::command]
+fn get_loom_home_dir() -> Result<String, String> {
+    // 返回 ~/.loom（Loom CLI 存放目录）并确保存在，供控制台终端作为默认运行目录。
+    let dir = cli_install::loom_home_dir().ok_or_else(|| loom_core::i18n::msg("agent.home_missing"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        loom_core::i18n::msgf(
+            "file.write_failed",
+            &[("path", &dir.display().to_string()), ("detail", &e.to_string())],
+        )
+    })?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
+#[tauri::command]
 fn get_injected_skill_paths() -> Result<Vec<String>, String> {
     Ok(get_existing_skill_paths())
 }
@@ -2624,6 +2637,78 @@ async fn mcp_set_enabled(agent: Option<String>, name: Option<String>, enabled: b
     let agent = agent.unwrap_or_default();
     let name = name.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || loom_core::mcp::set_mcp_enabled(&agent, &name, enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn mcp_probe_entry(agent: Option<String>, name: Option<String>) -> Result<loom_core::mcp::McpProbeResult, String> {
+    let agent = agent.unwrap_or_default();
+    let name = name.unwrap_or_default();
+    // 测活涉及子进程拉起与网络请求（用户点击触发），必须走阻塞线程池。
+    tauri::async_runtime::spawn_blocking(move || loom_core::mcp::probe_mcp_entry(&agent, &name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// ---- MCP 中转站（hub）（spec 091-087d）----
+
+#[tauri::command]
+async fn hub_overview() -> Result<loom_core::mcp_hub::HubOverview, String> {
+    tauri::async_runtime::spawn_blocking(loom_core::mcp_hub::hub_overview)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn hub_upsert(name: Option<String>, server: Option<loom_core::mcp_hub::HubServer>) -> Result<(), String> {
+    let name = name.unwrap_or_default();
+    let server = server.ok_or_else(|| loom_core::i18n::msg("mcp.entry_not_object"))?;
+    tauri::async_runtime::spawn_blocking(move || loom_core::mcp_hub::hub_upsert_server(&name, server).map(|_| ()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn hub_get(name: Option<String>) -> Result<loom_core::mcp_hub::HubServer, String> {
+    let name = name.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || loom_core::mcp_hub::hub_get_server(&name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn hub_delete(name: Option<String>) -> Result<bool, String> {
+    let name = name.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || loom_core::mcp_hub::hub_delete_server(&name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn hub_diff() -> Result<Vec<loom_core::mcp_hub::HubServerDiff>, String> {
+    tauri::async_runtime::spawn_blocking(loom_core::mcp_hub::hub_diff)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn hub_sync(agent: Option<String>, force: bool) -> Result<loom_core::mcp_hub::HubSyncReport, String> {
+    // 扇出同步读写多个 Agent 配置文件，走阻塞线程池。
+    tauri::async_runtime::spawn_blocking(move || loom_core::mcp_hub::hub_sync(agent.as_deref(), force))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn hub_collect() -> Result<loom_core::mcp_hub::HubCollectReport, String> {
+    // 收集扫描全部 Agent 配置并写 hub/台账（spec 093-087f），走阻塞线程池。
+    tauri::async_runtime::spawn_blocking(loom_core::mcp_hub::hub_collect)
         .await
         .map_err(|e| e.to_string())?
 }
@@ -3166,6 +3251,7 @@ fn main() {
             trigger_inject_loom_skills,
             install_loom_cli,
             get_loom_cli_status,
+            get_loom_home_dir,
             get_injected_skill_paths,
             get_loom_skill_version,
             get_agent_discovery_status,
@@ -3174,6 +3260,14 @@ fn main() {
             mcp_upsert_entry,
             mcp_delete_entry,
             mcp_set_enabled,
+            mcp_probe_entry,
+            hub_overview,
+            hub_upsert,
+            hub_get,
+            hub_delete,
+            hub_diff,
+            hub_sync,
+            hub_collect,
             skills_overview,
             skill_set_enabled,
             check_agent_latest_version,

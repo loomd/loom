@@ -288,6 +288,87 @@ export interface AgentMcpStatus {
   note_detail: string | null;
 }
 
+export interface McpProbeResult {
+  agent: string;
+  name: string;
+  /** "alive" | "dead" */
+  state: 'alive' | 'dead';
+  /** 结构化原因码（alive 时为空串） */
+  code: string;
+  /** 技术细节：alive 为 serverInfo 摘要，dead 为原始错误 */
+  detail: string;
+  latency_ms: number;
+}
+
+// ─── MCP 中转站（hub，spec 091/092）──────────────────────────
+
+export interface HubServer {
+  /** "stdio" | "http" | "sse" */
+  transport: string;
+  command: string | null;
+  args: string[];
+  env: Record<string, string>;
+  url: string | null;
+  headers: Record<string, string>;
+  enabled: boolean;
+  /** 目标 Agent 名数组；["all"] 表示全部已适配 Agent */
+  targets: string[];
+}
+
+export interface AgentSyncState {
+  agent: string;
+  /** synced | pending | pending_update | conflict | env_missing | invalid | pending_remove | clean */
+  state: string;
+  detail: string;
+}
+
+export interface HubServerView {
+  name: string;
+  transport: string;
+  command: string | null;
+  args: string[];
+  url: string | null;
+  enabled: boolean;
+  targets: string[];
+  /** 敏感值仅露键名（088 遮蔽惯例） */
+  env_keys: string[];
+  header_keys: string[];
+  states: AgentSyncState[];
+}
+
+export interface HubOverview {
+  hub_file: string;
+  ledger_file: string;
+  servers: HubServerView[];
+}
+
+export interface HubSyncAction {
+  server: string;
+  agent: string;
+  /** written | forced | removed | skipped | failed */
+  action: string;
+  state: string;
+  detail: string;
+}
+
+export interface HubSyncReport {
+  actions: HubSyncAction[];
+  written: number;
+  removed: number;
+  skipped: number;
+  failed: number;
+}
+
+/** 收集结果（spec 093-087f）：仅计数与条目名，不含明文值。 */
+export interface HubCollectReport {
+  imported: number;
+  names: string[];
+  skipped_existing: number;
+  skipped_disabled: number;
+  conflicts: number;
+  failed: number;
+}
+
 export interface SkillView {
   name: string;
   dir_path: string;

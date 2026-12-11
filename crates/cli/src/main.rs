@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
+use loom_core::mcp_hub::{self, HubServer};
 use loom_core::storage::{
     create_global_env_var, create_project, create_template, delete_global_env_var, delete_project,
     delete_template_by_name, get_cli_tools, get_global_env_vars, get_projects, get_templates,
@@ -33,6 +34,8 @@ enum AppCommand {
     Env(EnvArgs),
     /// 管理 CLI 工具的运行模板
     Template(TemplateArgs),
+    /// 管理 MCP 中转站（hub，spec 091）
+    McpHub(McpHubArgs),
     #[cfg(debug_assertions)]
     #[command(hide = true)]
     MockRun(MockRunArgs),
@@ -224,6 +227,78 @@ struct TemplateReorderArgs {
     /// 模板 ID 列表
     #[arg(required = true, num_args = 1..)]
     ids: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct McpHubArgs {
+    #[command(subcommand)]
+    command: Option<McpHubCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+enum McpHubCommand {
+    /// 列出 hub 条目与各 Agent 同步状态（env/headers 仅显示键名）
+    List(McpHubListArgs),
+    /// 新增或更新 hub 条目
+    Add(McpHubAddArgs),
+    /// 从 hub 移除条目（Agent 侧回收在下一次 sync 执行）
+    Rm(McpHubRmArgs),
+    /// 逐 server × Agent 展示三方差异
+    Diff(McpHubJsonArgs),
+    /// 将 hub 条目扇出同步到目标 Agent
+    Sync(McpHubSyncArgs),
+    /// 收集各 Agent 已注册的原生 MCP 条目导入 hub（只写 ~/.loom，不反写 Agent）
+    Collect(McpHubJsonArgs),
+}
+
+#[derive(Debug, Args)]
+struct McpHubListArgs {
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct McpHubJsonArgs {
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct McpHubAddArgs {
+    /// hub 条目名称
+    name: String,
+    #[arg(long, help = "stdio 命令行（字符串，与 --url 二选一）")]
+    command: Option<String>,
+    #[arg(long, action = clap::ArgAction::Append, num_args = 1, allow_hyphen_values = true, help = "命令参数（可多次，允许 -y 等连字符值）")]
+    arg: Vec<String>,
+    #[arg(long, help = "http/sse 端点（与 --command 二选一）")]
+    url: Option<String>,
+    #[arg(long, value_name = "stdio|http|sse", help = "传输类型（缺省按 command/url 推断）")]
+    transport: Option<String>,
+    #[arg(long, action = clap::ArgAction::Append, value_name = "KEY=VALUE", help = "环境变量（可多次；值 $LOOM:KEY 引用全局变量）")]
+    env: Vec<String>,
+    #[arg(long, action = clap::ArgAction::Append, value_name = "KEY=VALUE", help = "请求头（可多次；值 $LOOM:KEY 引用全局变量）")]
+    header: Vec<String>,
+    #[arg(long, action = clap::ArgAction::Append, value_name = "AGENT", help = "目标 Agent（可多次或逗号分隔；all 表示全部，缺省 all）")]
+    target: Vec<String>,
+    #[arg(long, help = "创建为停用状态（不参与投递）")]
+    disabled: bool,
+}
+
+#[derive(Debug, Args)]
+struct McpHubRmArgs {
+    /// hub 条目名称
+    name: String,
+}
+
+#[derive(Debug, Args)]
+struct McpHubSyncArgs {
+    #[arg(long, help = "强制覆盖 Agent 侧漂移/冲突条目")]
+    force: bool,
+    #[arg(long, help = "仅同步指定 Agent")]
+    agent: Option<String>,
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -728,6 +803,198 @@ fn cmd_mock_run(args: &MockRunArgs) -> Result<i32, CliError> {
     Ok(0)
 }
 
+// ---------------------------------------------------------------------------
+// mcp-hub: MCP 中转站（spec 091-087d）
+// ---------------------------------------------------------------------------
+
+fn cmd_mcp_hub(args: &McpHubArgs) -> Result<(), CliError> {
+    match args.command.as_ref() {
+        Some(McpHubCommand::List(a)) => mcp_hub_list(a),
+        Some(McpHubCommand::Add(a)) => mcp_hub_add(a),
+        Some(McpHubCommand::Rm(a)) => mcp_hub_rm(a),
+        Some(McpHubCommand::Diff(a)) => mcp_hub_diff(a),
+        Some(McpHubCommand::Sync(a)) => mcp_hub_sync(a),
+        Some(McpHubCommand::Collect(a)) => mcp_hub_collect(a),
+        None => Err(CliError::InvalidInput(
+            "usage: loom mcp-hub <list|add|rm|diff|sync|collect>".into(),
+        )),
+    }
+}
+
+fn parse_kv_items(items: &[String]) -> Result<std::collections::BTreeMap<String, String>, CliError> {
+    let mut map = std::collections::BTreeMap::new();
+    for item in items {
+        let (k, v) = item
+            .split_once('=')
+            .ok_or_else(|| CliError::InvalidInput(format!("expected KEY=VALUE, got '{}'", item)))?;
+        if k.trim().is_empty() {
+            return Err(CliError::InvalidInput(format!("empty key in '{}'", item)));
+        }
+        map.insert(k.trim().to_string(), v.to_string());
+    }
+    Ok(map)
+}
+
+fn mcp_hub_add(args: &McpHubAddArgs) -> Result<(), CliError> {
+    let has_command = args.command.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_some();
+    let has_url = args.url.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_some();
+    if has_command == has_url {
+        return Err(CliError::InvalidInput("exactly one of --command or --url is required".into()));
+    }
+    let transport = match args.transport.as_deref().map(|t| t.trim().to_ascii_lowercase()) {
+        Some(t) if matches!(t.as_str(), "stdio" | "http" | "sse") => {
+            if t == "stdio" && !has_command {
+                return Err(CliError::InvalidInput("transport stdio requires --command".into()));
+            }
+            if t != "stdio" && !has_url {
+                return Err(CliError::InvalidInput("http/sse transport requires --url".into()));
+            }
+            t
+        }
+        Some(t) => return Err(CliError::InvalidInput(format!("invalid transport '{}'", t))),
+        None => {
+            if has_command {
+                "stdio".to_string()
+            } else {
+                "http".to_string()
+            }
+        }
+    };
+    let server = HubServer {
+        transport,
+        command: args.command.clone(),
+        args: args.arg.clone(),
+        env: parse_kv_items(&args.env)?,
+        url: args.url.clone(),
+        headers: parse_kv_items(&args.header)?,
+        enabled: !args.disabled,
+        targets: {
+            let targets: Vec<String> = args
+                .target
+                .iter()
+                .flat_map(|t| t.split(','))
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if targets.is_empty() {
+                vec!["all".to_string()]
+            } else {
+                targets
+            }
+        },
+    };
+    mcp_hub::hub_upsert_server(&args.name, server).map_err(CliError::ToolExecFailed)?;
+    println!("Hub entry '{}' saved (run `loom mcp-hub sync` to fan out)", args.name.trim());
+    Ok(())
+}
+
+fn mcp_hub_rm(args: &McpHubRmArgs) -> Result<(), CliError> {
+    let removed = mcp_hub::hub_delete_server(&args.name).map_err(CliError::ToolExecFailed)?;
+    if !removed {
+        return Err(CliError::InvalidInput(format!("hub entry not found: {}", args.name)));
+    }
+    println!("Hub entry '{}' removed (run `loom mcp-hub sync` to reclaim agent-side copies)", args.name.trim());
+    Ok(())
+}
+
+fn mcp_hub_list(args: &McpHubListArgs) -> Result<(), CliError> {
+    let overview = mcp_hub::hub_overview().map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&overview).unwrap());
+        return Ok(());
+    }
+    println!("Hub file: {}", overview.hub_file);
+    if overview.servers.is_empty() {
+        println!("(empty)");
+        return Ok(());
+    }
+    println!("{:<20} {:<8} {:<24} {:<8} Sync", "Name", "Type", "Targets", "Enabled");
+    println!("{}", "-".repeat(96));
+    for s in &overview.servers {
+        let sync = s
+            .states
+            .iter()
+            .map(|st| format!("{}:{}", st.agent, st.state))
+            .collect::<Vec<_>>()
+            .join(" ");
+        println!(
+            "{:<20} {:<8} {:<24} {:<8} {}",
+            s.name,
+            if s.transport.is_empty() { "(deleted)" } else { &s.transport },
+            s.targets.join(","),
+            if s.enabled { "yes" } else { "no" },
+            sync
+        );
+    }
+    Ok(())
+}
+
+fn mcp_hub_diff(args: &McpHubJsonArgs) -> Result<(), CliError> {
+    let diff = mcp_hub::hub_diff().map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&diff).unwrap());
+        return Ok(());
+    }
+    let mut lines = 0usize;
+    for entry in &diff {
+        for st in &entry.states {
+            if st.state == "synced" {
+                continue;
+            }
+            let detail = if st.detail.is_empty() { String::new() } else { format!(" — {}", st.detail) };
+            println!("{} → {}: {}{}", entry.name, st.agent, st.state, detail);
+            lines += 1;
+        }
+    }
+    if lines == 0 {
+        println!("All hub entries are in sync.");
+    }
+    Ok(())
+}
+
+fn mcp_hub_sync(args: &McpHubSyncArgs) -> Result<(), CliError> {
+    let report = mcp_hub::hub_sync(args.agent.as_deref(), args.force).map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    } else {
+        for a in &report.actions {
+            let detail = if a.detail.is_empty() { String::new() } else { format!(" — {}", a.detail) };
+            println!("{} → {}: {}{}", a.server, a.agent, a.action, detail);
+        }
+        println!(
+            "Sync done: {} written, {} removed, {} skipped, {} failed",
+            report.written, report.removed, report.skipped, report.failed
+        );
+    }
+    // 结构化退出码：0 全部落定 / 2 存在待人工处理的冲突或引用缺失 / 3 执行失败
+    if report.failed > 0 {
+        process::exit(3);
+    }
+    if report.skipped > 0 {
+        process::exit(2);
+    }
+    Ok(())
+}
+
+fn mcp_hub_collect(args: &McpHubJsonArgs) -> Result<(), CliError> {
+    let report = mcp_hub::hub_collect().map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+        return Ok(());
+    }
+    for name in &report.names {
+        println!("imported: {}", name);
+    }
+    println!(
+        "Collect done: {} imported, {} already in hub, {} disabled, {} name-conflict, {} unrecognized",
+        report.imported, report.skipped_existing, report.skipped_disabled, report.conflicts, report.failed
+    );
+    if report.imported > 0 {
+        println!("Run `loom mcp-hub sync` to align agent-side entries with the hub.");
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -743,6 +1010,7 @@ fn main() {
                 Some(AppCommand::Project(a)) => cmd_project(&a),
                 Some(AppCommand::Env(a)) => cmd_env(&a),
                 Some(AppCommand::Template(a)) => cmd_template(&a),
+                Some(AppCommand::McpHub(a)) => cmd_mcp_hub(&a),
                 #[cfg(debug_assertions)]
                 Some(AppCommand::MockRun(a)) => cmd_mock_run(&a).map(|_| ()),
                 None => {
@@ -764,7 +1032,7 @@ fn main() {
                 process::exit(0);
             }
             // 如果第一个参数是已知子命令（但参数解析失败，例如缺少必填参数），直接打印错误信息
-            let known_subcommands = ["list", "search", "tool", "project", "env", "template"];
+            let known_subcommands = ["list", "search", "tool", "project", "env", "template", "mcp-hub"];
             if known_subcommands.contains(&args[1].as_str()) {
                 eprintln!("{}", e.render());
                 process::exit(1);
