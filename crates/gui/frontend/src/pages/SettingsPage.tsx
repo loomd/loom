@@ -56,8 +56,6 @@ interface Props {
 	onShellBorderWidthChange?: (width: string) => void;
 	hermesEnabled?: boolean;
 	onHermesEnabledChange?: (enabled: boolean) => void;
-	agentsGuideEnabled?: boolean;
-	onAgentsGuideEnabledChange?: (enabled: boolean) => void;
 	isSidebarCollapsed?: boolean;
 	onToggleSidebar?: () => void;
 }
@@ -108,8 +106,6 @@ export default function SettingsPage({
 	onShellBorderWidthChange,
 	hermesEnabled,
 	onHermesEnabledChange,
-	agentsGuideEnabled,
-	onAgentsGuideEnabledChange,
 	isSidebarCollapsed,
 	onToggleSidebar,
 }: Props) {
@@ -273,8 +269,6 @@ export default function SettingsPage({
 						onShellBorderWidthChange={onShellBorderWidthChange}
 						hermesEnabled={hermesEnabled}
 						onHermesEnabledChange={onHermesEnabledChange}
-						agentsGuideEnabled={agentsGuideEnabled}
-						onAgentsGuideEnabledChange={onAgentsGuideEnabledChange}
 					/>
 				)}
 				{activeSubTab === "tools" && <CliToolsTab />}

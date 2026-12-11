@@ -50,6 +50,7 @@ describe("AgentManagementPage", () => {
               installed: true,
               version: "0.6.10",
               executable_path: "C:\\bin\\mcode.cmd",
+              config_path: "C:\\Users\\test\\.minimax\\config.yaml",
               install_command: "irm https://install.ps1 | iex",
               download_url: "https://minimaxi.com",
             },
@@ -662,5 +663,64 @@ describe("AgentManagementPage", () => {
     const editor = (await findByTestId("monaco-editor")) as HTMLTextAreaElement;
     expect(editor.value).toBe("{\"modelProvider\":\"gemini\"}");
     expect(editor.dataset.language).toBe("json");
+  });
+
+  it("embedded 模式隐藏顶部窗口控制按钮与侧边栏开关，且内容区与弹窗仍正常工作", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "get_agent_discovery_status") {
+        return {
+          agents: [
+            {
+              name: "mcode",
+              installed: true,
+              version: "0.6.10",
+              executable_path: "C:\\bin\\mcode.cmd",
+              config_path: "C:\\Users\\test\\.minimax\\config.yaml",
+              install_command: "irm https://install.ps1 | iex",
+              download_url: "https://minimaxi.com",
+            },
+          ],
+          npm_installed: true,
+          npm_path: "C:\\bin\\npm.cmd",
+          node_install_command: "winget install NodeJS",
+          node_download_url: "https://nodejs.org",
+        };
+      }
+      if (cmd === "get_agent_config_path") return "C:\\Users\\test\\.minimax\\config.yaml";
+      if (cmd === "read_text_file") return "defaultModel: minimax/MiniMax-M3\n";
+      if (cmd === "get_injected_skill_paths") return [];
+      if (cmd === "get_loom_skill_version") return "0.8.25";
+      if (cmd === "get_loom_cli_status") return { installed: true, version: "0.8.25" };
+      if (cmd === "get_cli_tools") return [];
+      return null;
+    });
+
+    const { container, findByText } = render(
+      <TestWrapper>
+        <AgentManagementPage active={true} embedded={true} isSidebarCollapsed={false} onToggleSidebar={vi.fn()} />
+      </TestWrapper>
+    );
+
+    expect(container.querySelectorAll(".window-ctrl-btn").length).toBe(0);
+    expect(container.querySelector(".sidebar-toggle-mini-btn")).toBeNull();
+    expect(await findByText("C:\\Users\\test\\.minimax\\config.yaml")).toBeDefined();
+
+    const editBtn = await findByText("编辑配置");
+    fireEvent.click(editBtn);
+    expect(await findByText("编辑 MiniMax Code 配置文件")).toBeDefined();
+  });
+
+  it("独立页模式传入 onBack 时渲染返回按钮并触发回调", () => {
+    const onBack = vi.fn();
+    const { getByText } = render(
+      <TestWrapper>
+        <AgentManagementPage active={true} onBack={onBack} />
+      </TestWrapper>
+    );
+
+    const backBtn = getByText("返回");
+    expect(backBtn).toBeTruthy();
+    fireEvent.click(backBtn);
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });
