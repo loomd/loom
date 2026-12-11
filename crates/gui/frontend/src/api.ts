@@ -535,6 +535,9 @@ export const installLoomCli = (): Promise<CliInstallStatus> =>
 export const getLoomCliStatus = (): Promise<CliInstallStatus> =>
 	invoke("get_loom_cli_status");
 
+export const getLoomHomeDir = (): Promise<string> =>
+	invoke("get_loom_home_dir");
+
 export const getAgentDiscoveryStatus = (): Promise<AgentDiscoveryStatus> =>
 	invoke("get_agent_discovery_status");
 
@@ -672,8 +675,8 @@ export const pullGitProject = (
 	invoke("pull_git_project", { projectPath });
 
 
-// ─── MCP / Skill 控制台 (spec 088/090) ──────────────────────────
-import type { AgentMcpStatus, AgentSkillStatus } from "./types";
+// ─── MCP / Skill 控制台 (spec 088/090/091) ──────────────────────────
+import type { AgentMcpStatus, AgentSkillStatus, HubCollectReport, HubOverview, HubServer, HubSyncReport, McpProbeResult } from "./types";
 
 export const mcpOverview = (): Promise<AgentMcpStatus[]> =>
 	invoke("mcp_overview");
@@ -694,6 +697,31 @@ export const mcpSetEnabled = (
 	enabled: boolean,
 ): Promise<string> =>
 	invoke("mcp_set_enabled", { agent, name, enabled });
+
+export const mcpProbeEntry = (agent: string, name: string): Promise<McpProbeResult> =>
+	invoke("mcp_probe_entry", { agent, name });
+
+// ─── MCP 中转站 (hub, spec 091-087d) ──────────────────────────
+
+export const hubOverview = (): Promise<HubOverview> =>
+	invoke("hub_overview");
+
+/** 编辑回填专用：返回含 env/headers 明文值的完整条目（列表面勿用）。 */
+export const hubGet = (name: string): Promise<HubServer> =>
+	invoke("hub_get", { name });
+
+export const hubUpsert = (name: string, server: HubServer): Promise<void> =>
+	invoke("hub_upsert", { name, server });
+
+export const hubDelete = (name: string): Promise<boolean> =>
+	invoke("hub_delete", { name });
+
+export const hubSync = (agent: string | null, force: boolean): Promise<HubSyncReport> =>
+	invoke("hub_sync", { agent, force });
+
+/** 一键收集各 Agent 已注册的原生条目入 hub（spec 093-087f，只写 ~/.loom）。 */
+export const hubCollect = (): Promise<HubCollectReport> =>
+	invoke("hub_collect");
 
 export const skillsOverview = (): Promise<AgentSkillStatus[]> =>
 	invoke("skills_overview");

@@ -50,3 +50,14 @@ transitions:
 - 新页面可选模板启动终端，切到其他页面再回来，终端会话保留且输出连续。
 - 对 opencode 或 zcode 完整走通「新增 stdio 条目 → 列表可见 → 编辑 → 启停（opencode）→ 删除」，每次变更后重新读取一致。
 - 现有四个页面的行为与终端不受影响；e2e 与前端测试全绿。
+
+## 实现追加（2026-12-11 二期，待提交）
+
+- 布局改版：左侧默认运行模板列表（点击直启终端，tab 标题栏可关闭回列表）；删除页顶标题行；左右 50/50；顶部条带 `data-tauri-drag-region`；去包边、4px 圆角、列表态留白（终端态贴边）。
+- 终端运行目录恒为 `~/.loom`（core `loom_home_dir()` → 命令 `get_loom_home_dir`），不受模板 pwd 影响。
+- MCP 面板扩展至 opencode/zcode/mcode/agy 四个 Agent（088 勘误后），弹窗支持 Claude 风格字符串 command 回环与 `env` 键编辑。
+- 测活（088 增补）：每个条目「测活」按钮 → `mcp_probe_entry`（stdio initialize 握手 10s / http initialize POST 8s，sse 回退 GET 流）；行内「在线/无响应」徽章，悬停显示 serverInfo 或错误与耗时；探测中禁用防止并发。
+- 091/092 后布局定稿：MCP 栏取消「中转站 / 按 Agent」双视图开关，改单条子 tab 行 `[中转站][agent…]`（默认中转站），切 tab 切换下方显示；中转站 tab 为条目卡+同步徽章与 `同步/新增MCP`（右对齐，与其他 tab 同构），Agent tab 操作行为 `从中转站同步/新增MCP`；刷新按钮仅 Skill 栏保留；模板列表标题去提示语、加副标题「使用Agent智能化的管理 MCP 和全局 Skill」；右栏上/右 padding 14px 与左栏对齐；左栏标题/副标题/终端 tab 补 `data-tauri-drag-region`（Tauri 命中要求逐层标注）；移除 hub 文件路径行内显示。
+- 修复：在其他页面新建模板后回控制台列表不更新——页面激活 effect 现同步重读 工具/模板/全局变量。
+- 取消左右联动：启动/派生模板不再自动切换右侧 MCP/Skill 视图 tab（087 一期「Agent 选择跟随模板推断」设计作废，视图选择纯手动）。
+- 093 收集：中转站 tab 工具栏「同步」左侧新增「收集」按钮（`hubCollect` → Tauri `hub_collect`），一键把各可写 Agent 已注册条目逆向归一导入 hub（只写 `~/.loom`，零反写）；进行中禁用显示「收集中…」，完成后 toast 汇总（新增/已存在/停用跳过/同名冲突/无法识别）并刷新 hub 总览与 MCP overview。

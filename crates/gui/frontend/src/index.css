@@ -3087,6 +3087,79 @@ body.theme-day .settings-nav-tab.active {
   }
 }
 
+/* ─── 智能扩展导航项：金橙红慢流动渐变 + 左→右扫光（全局单一效果，无悬停/选中差异态） ─── */
+/* 两层位移解耦为独立可动画变量：扫光与色流可用各自周期调速而互不影响 */
+@property --ext-shine-x {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+@property --ext-flow-x {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+
+.nav-item .extensions-nav-text {
+  /* 底层暖色渐变与上层扫光带均整周期匀速慢流动（各滑过一个完整周期，回环无缝）；
+     扫光带与色流同向，自文字左侧缓缓掠向右外侧 */
+  background:
+    linear-gradient(
+      90deg,
+      transparent 47%,
+      rgba(255, 255, 255, 0.85) 50%,
+      transparent 53%
+    ) no-repeat,
+    linear-gradient(
+      90deg,
+      #fbbf24 0%,
+      #fb923c 16.67%,
+      #ef4444 33.33%,
+      #fbbf24 50%,
+      #fb923c 66.67%,
+      #ef4444 83.33%,
+      #fbbf24 100%
+    );
+  background-size: 400% 100%, 200% 100%;
+  /* 起始相位：扫光带位于文字左侧可视区外（变量默认值即静止态） */
+  background-position: var(--ext-shine-x) 0, var(--ext-flow-x) 50%;
+  animation:
+    extensions-shine 12s linear infinite,
+    extensions-flow 5s linear infinite;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  display: inline-flex;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+}
+
+@keyframes extensions-shine {
+  0% {
+    --ext-shine-x: 100%;
+  }
+  100% {
+    --ext-shine-x: 0%;
+  }
+}
+
+/* 色流每 5s 滑过恰好一个整色环，回环仍无缝 */
+@keyframes extensions-flow {
+  0% {
+    --ext-flow-x: 100%;
+  }
+  100% {
+    --ext-flow-x: 0%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-item .extensions-nav-text {
+    animation: none;
+  }
+}
+
 /* ─── Settings Theme Option Cards ───────────────────────── */
 .theme-options-grid {
   display: grid;
@@ -3164,6 +3237,44 @@ body.theme-day .settings-nav-tab.active {
   height: 8px;
   border-radius: 50%;
   background: var(--accent-purple);
+}
+
+/* ─── MCP/Skill Console: Running Session Tab ────────────────── */
+.console-session-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 2px;
+  max-width: 70%;
+  min-width: 0;
+}
+.console-session-pill .csp-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 32px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.console-session-pill .csp-close {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary, #8d8d96);
+  cursor: pointer;
+  width: 20px;
+  height: 32px;
+  padding: 0;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.console-session-pill .csp-close svg {
+  transform: translate(-1px, 1.5px);
 }
 
 
