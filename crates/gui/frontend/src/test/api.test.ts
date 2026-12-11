@@ -764,6 +764,53 @@ describe("api - File Explorer", () => {
       limit: 20,
     });
   });
+
+  it("hubSync passes server filter and hubProbeEntry passes name", async () => {
+    mockInvoke.mockResolvedValueOnce({ actions: [], written: 0, removed: 0, skipped: 0, failed: 0 });
+    const { hubSync, hubProbeEntry } = await import("../api");
+    await hubSync("zcode", true, "tavily");
+    expect(mockInvoke).toHaveBeenCalledWith("hub_sync", { agent: "zcode", server: "tavily", force: true });
+
+    mockInvoke.mockResolvedValueOnce({ agent: "hub", name: "tavily", state: "alive", code: "", detail: "", latency_ms: 10 });
+    await hubProbeEntry("tavily");
+    expect(mockInvoke).toHaveBeenCalledWith("hub_probe_entry", { name: "tavily" });
+  });
+
+  it("skillHub API helpers call expected Tauri commands", async () => {
+    const {
+      skillHubOverview,
+      skillHubUpsert,
+      skillHubDelete,
+      skillHubSync,
+      skillHubCollect,
+    } = await import("../api");
+
+    mockInvoke.mockResolvedValueOnce({ hub_file: "", ledger_file: "", skills_dir: "", skills: [] });
+    await skillHubOverview();
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_overview");
+
+    mockInvoke.mockResolvedValueOnce("/path/SKILL.md");
+    await skillHubUpsert("my-skill", ["zcode"], true, "desc", "# body");
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_upsert", {
+      name: "my-skill",
+      description: "desc",
+      body: "# body",
+      targets: ["zcode"],
+      enabled: true,
+    });
+
+    mockInvoke.mockResolvedValueOnce(true);
+    await skillHubDelete("my-skill");
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_delete", { name: "my-skill" });
+
+    mockInvoke.mockResolvedValueOnce({ actions: [], written: 1, removed: 0, skipped: 0, failed: 0 });
+    await skillHubSync("zcode", true, "my-skill");
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_sync", { agent: "zcode", skill: "my-skill", force: true });
+
+    mockInvoke.mockResolvedValueOnce({ imported: 1, names: ["s"], skipped_existing: 0, skipped_disabled: 0, conflicts: 0, failed: 0 });
+    await skillHubCollect();
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_collect");
+  });
 });
 
 describe("api - Error Propagation", () => {

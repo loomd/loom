@@ -676,7 +676,7 @@ export const pullGitProject = (
 
 
 // ─── MCP / Skill 控制台 (spec 088/090/091) ──────────────────────────
-import type { AgentMcpStatus, AgentSkillStatus, HubCollectReport, HubOverview, HubServer, HubSyncReport, McpProbeResult } from "./types";
+import type { AgentMcpStatus, AgentSkillStatus, HubCollectReport, HubOverview, HubServer, HubServerDiff, HubSyncReport, McpProbeResult, SkillHubOverview } from "./types";
 
 export const mcpOverview = (): Promise<AgentMcpStatus[]> =>
 	invoke("mcp_overview");
@@ -716,8 +716,15 @@ export const hubUpsert = (name: string, server: HubServer): Promise<void> =>
 export const hubDelete = (name: string): Promise<boolean> =>
 	invoke("hub_delete", { name });
 
-export const hubSync = (agent: string | null, force: boolean): Promise<HubSyncReport> =>
-	invoke("hub_sync", { agent, force });
+export const hubSync = (
+	agent: string | null = null,
+	force: boolean = false,
+	server: string | null = null,
+): Promise<HubSyncReport> =>
+	invoke("hub_sync", { agent, server, force });
+
+export const hubProbeEntry = (name: string): Promise<McpProbeResult> =>
+	invoke("hub_probe_entry", { name });
 
 /** 一键收集各 Agent 已注册的原生条目入 hub（spec 093-087f，只写 ~/.loom）。 */
 export const hubCollect = (): Promise<HubCollectReport> =>
@@ -732,3 +739,39 @@ export const skillSetEnabled = (
 	enabled: boolean,
 ): Promise<string> =>
 	invoke("skill_set_enabled", { agent, name, enabled });
+
+// ─── Skill 中转站 (spec 095-087h) ──────────────────────────
+
+export const skillHubOverview = (): Promise<SkillHubOverview> =>
+	invoke("skill_hub_overview");
+
+export const skillHubUpsert = (
+	name: string,
+	targets: string[],
+	enabled: boolean,
+	description?: string | null,
+	body?: string | null,
+): Promise<string> =>
+	invoke("skill_hub_upsert", {
+		name,
+		description: description ?? null,
+		body: body ?? null,
+		targets,
+		enabled,
+	});
+
+export const skillHubDelete = (name: string): Promise<boolean> =>
+	invoke("skill_hub_delete", { name });
+
+export const skillHubDiff = (): Promise<HubServerDiff[]> =>
+	invoke("skill_hub_diff");
+
+export const skillHubSync = (
+	agent: string | null = null,
+	force: boolean = false,
+	skill: string | null = null,
+): Promise<HubSyncReport> =>
+	invoke("skill_hub_sync", { agent, skill, force });
+
+export const skillHubCollect = (): Promise<HubCollectReport> =>
+	invoke("skill_hub_collect");

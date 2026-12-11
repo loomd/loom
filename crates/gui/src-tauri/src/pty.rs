@@ -399,12 +399,23 @@ fn build_command_line(
 // ─── Fresh PATH from Registry ────────────────────────────────────────────────
 fn fresh_path_value() -> Option<String> {
     use loom_core::storage::manager::registry_path_entries;
-    let mut segments: Vec<String> = registry_path_entries();
+    let mut segments: Vec<String> = Vec::new();
+    // 优先前置注入 ~/.loom/bin（以及 dev 模式的 target/debug 目录），确保终端内可直接调用 `loom` CLI。
+    if let Some(bin) = loom_core::cli_install::loom_bin_dir() {
+        segments.push(bin.to_string_lossy().to_string());
+    }
+    #[cfg(debug_assertions)]
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            segments.push(dir.to_string_lossy().to_string());
+        }
+    }
+    segments.extend(registry_path_entries());
     if let Ok(path_val) = std::env::var("PATH") {
         segments.extend(std::env::split_paths(&path_val).map(|p| p.to_string_lossy().to_string()));
     }
     let mut seen = std::collections::HashSet::new();
-    segments.retain(|s| !s.is_empty() && seen.insert(s.clone()));
+    segments.retain(|s| !s.is_empty() && seen.insert(s.to_lowercase()));
     if segments.is_empty() {
         None
     } else {
@@ -433,11 +444,18 @@ pub fn spawn_pty_session(
 
     let mut merged_envs: HashMap<String, String> = std::env::vars().collect();
     if let Some(fresh_path) = fresh_path_value() {
+        // Windows 环境变量键大小写不敏感，先清理原有 Path/PATH 变体防止重复覆盖。
+        merged_envs.retain(|k, _| !k.eq_ignore_ascii_case("PATH"));
         merged_envs.insert("PATH".to_string(), fresh_path);
     }
     if let Some(ref custom_envs) = env {
         for (key, val) in custom_envs {
-            merged_envs.insert(key.clone(), val.clone());
+            if key.eq_ignore_ascii_case("PATH") {
+                merged_envs.retain(|k, _| !k.eq_ignore_ascii_case("PATH"));
+                merged_envs.insert("PATH".to_string(), val.clone());
+            } else {
+                merged_envs.insert(key.clone(), val.clone());
+            }
         }
     }
 

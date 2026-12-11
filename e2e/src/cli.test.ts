@@ -1,6 +1,7 @@
 import { execa } from 'execa';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
 import { describe, test, expect, beforeEach, afterAll } from 'vitest';
 
 const CLI_BINARY = path.resolve(__dirname, '../../target/debug/loom');
@@ -235,5 +236,69 @@ describe('loom CLI E2E tests', () => {
     const res = await runCli(['non-existent-override']);
     expect(res.exitCode).toBe(1);
     expect(res.stderr).toContain("Error: Unknown command 'non-existent-override'");
+  });
+
+  test('test_cli_mcp_hub_and_skill_hub_sandbox_lifecycle', async () => {
+    const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-e2e-hub-'));
+    const hubEnv = {
+      LOOM_MCP_HUB_DIR: path.join(sandbox, 'hub'),
+      LOOM_SKILL_HUB_DIR: path.join(sandbox, 'hub'),
+      MINIMAX_DATA_DIR: path.join(sandbox, 'minimax'),
+      ZCODE_DATA_BASE_DIR: path.join(sandbox, 'zcode'),
+      LOOM_MCODE_SKILLS_DIR: path.join(sandbox, 'minimax', 'skills'),
+      LOOM_AGENTS_SKILLS_DIR: path.join(sandbox, 'agents', 'skills'),
+      LOOM_OPENCODE_SKILLS_DIR: path.join(sandbox, 'opencode', 'skills'),
+      LOOM_AGY_SKILLS_DIR: path.join(sandbox, 'agy', 'skills'),
+      LOOM_CLAUDE_SKILLS_DIR: path.join(sandbox, 'claude', 'skills'),
+    };
+    try {
+      // 1) mcp-hub: add -> list -> sync -> rm -> sync
+      const addMcp = await runCli(
+        ['mcp-hub', 'add', 'demo-srv', '--command', 'npx', '--arg=-y', '--arg=demo-pkg', '--target', 'mcode,zcode'],
+        hubEnv,
+      );
+      expect(addMcp.exitCode).toBe(0);
+
+      const listMcp = await runCli(['mcp-hub', 'list', '--json'], hubEnv);
+      expect(listMcp.exitCode).toBe(0);
+      expect(JSON.parse(listMcp.stdout).servers.some((s: any) => s.name === 'demo-srv')).toBe(true);
+
+      const syncMcp = await runCli(['mcp-hub', 'sync', '--server', 'demo-srv', '--json'], hubEnv);
+      expect(syncMcp.exitCode).toBe(0);
+      expect(JSON.parse(syncMcp.stdout).written).toBe(2);
+
+      const rmMcp = await runCli(['mcp-hub', 'rm', 'demo-srv'], hubEnv);
+      expect(rmMcp.exitCode).toBe(0);
+
+      const reclaimMcp = await runCli(['mcp-hub', 'sync', '--server', 'demo-srv', '--json'], hubEnv);
+      expect(reclaimMcp.exitCode).toBe(0);
+      expect(JSON.parse(reclaimMcp.stdout).removed).toBe(2);
+
+      // 2) skill-hub: add -> list -> sync -> rm -> sync
+      const addSkill = await runCli(
+        ['skill-hub', 'add', 'e2e-skill', '--description', 'E2E test skill', '--body', '# Hello E2E', '--target', 'mcode,zcode'],
+        hubEnv,
+      );
+      expect(addSkill.exitCode).toBe(0);
+
+      const listSkill = await runCli(['skill-hub', 'list', '--json'], hubEnv);
+      expect(listSkill.exitCode).toBe(0);
+      expect(JSON.parse(listSkill.stdout).skills.some((s: any) => s.name === 'e2e-skill')).toBe(true);
+
+      const syncSkill = await runCli(['skill-hub', 'sync', '--skill', 'e2e-skill', '--json'], hubEnv);
+      expect(syncSkill.exitCode).toBe(0);
+      expect(JSON.parse(syncSkill.stdout).written).toBe(2);
+      expect(fs.existsSync(path.join(hubEnv.LOOM_AGENTS_SKILLS_DIR, 'e2e-skill', 'SKILL.md'))).toBe(true);
+
+      const rmSkill = await runCli(['skill-hub', 'rm', 'e2e-skill'], hubEnv);
+      expect(rmSkill.exitCode).toBe(0);
+
+      const reclaimSkill = await runCli(['skill-hub', 'sync', '--skill', 'e2e-skill', '--json'], hubEnv);
+      expect(reclaimSkill.exitCode).toBe(0);
+      expect(JSON.parse(reclaimSkill.stdout).removed).toBe(2);
+      expect(fs.existsSync(path.join(hubEnv.LOOM_AGENTS_SKILLS_DIR, 'e2e-skill'))).toBe(false);
+    } finally {
+      fs.rmSync(sandbox, { recursive: true, force: true });
+    }
   });
 });

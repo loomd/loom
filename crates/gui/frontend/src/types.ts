@@ -342,6 +342,11 @@ export interface HubOverview {
   servers: HubServerView[];
 }
 
+export interface HubServerDiff {
+  name: string;
+  states: AgentSyncState[];
+}
+
 export interface HubSyncAction {
   server: string;
   agent: string;
@@ -384,6 +389,25 @@ export interface AgentSkillStatus {
   root_exists: boolean;
   editable: boolean;
   skills: SkillView[];
+}
+
+export interface HubSkillView {
+  name: string;
+  dir_path: string;
+  skill_md_path: string | null;
+  description: string | null;
+  version: string | null;
+  enabled: boolean;
+  targets: string[];
+  file_count: number;
+  states: AgentSyncState[];
+}
+
+export interface SkillHubOverview {
+  hub_file: string;
+  ledger_file: string;
+  skills_dir: string;
+  skills: HubSkillView[];
 }
 
 declare global {

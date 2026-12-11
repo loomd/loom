@@ -17,15 +17,49 @@ pub struct SkillRootSpec {
     pub editable: bool,
 }
 
+fn env_dir(key: &str) -> Option<PathBuf> {
+    std::env::var(key)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
 fn agents_skills_path() -> Result<PathBuf, String> {
+    if let Some(dir) = env_dir("LOOM_AGENTS_SKILLS_DIR") {
+        return Ok(dir);
+    }
     Ok(home()?.join(".agents").join("skills"))
 }
 
 fn opencode_skills_path() -> Result<PathBuf, String> {
+    if let Some(dir) = env_dir("LOOM_OPENCODE_SKILLS_DIR") {
+        return Ok(dir);
+    }
     Ok(home()?.join(".config").join("opencode").join("skills"))
 }
 
+fn mcode_skills_path() -> Result<PathBuf, String> {
+    if let Some(dir) = env_dir("LOOM_MCODE_SKILLS_DIR") {
+        return Ok(dir);
+    }
+    if let Some(base) = env_dir("MINIMAX_DATA_DIR") {
+        return Ok(base.join("skills"));
+    }
+    Ok(home()?.join(".minimax").join("skills"))
+}
+
+fn agy_skills_path() -> Result<PathBuf, String> {
+    if let Some(dir) = env_dir("LOOM_AGY_SKILLS_DIR") {
+        return Ok(dir);
+    }
+    Ok(home()?.join(".gemini").join("config").join("skills"))
+}
+
 fn claude_skills_path() -> Result<PathBuf, String> {
+    if let Some(dir) = env_dir("LOOM_CLAUDE_SKILLS_DIR") {
+        return Ok(dir);
+    }
     Ok(home()?.join(".claude").join("skills"))
 }
 
@@ -35,10 +69,27 @@ fn home() -> Result<PathBuf, String> {
 
 pub fn skill_roots() -> Vec<SkillRootSpec> {
     vec![
-        SkillRootSpec { agent: "zcode", path: agents_skills_path, editable: true },
         SkillRootSpec { agent: "opencode", path: opencode_skills_path, editable: true },
+        SkillRootSpec { agent: "mcode", path: mcode_skills_path, editable: true },
+        SkillRootSpec { agent: "zcode", path: agents_skills_path, editable: true },
+        SkillRootSpec { agent: "agy", path: agy_skills_path, editable: true },
         SkillRootSpec { agent: "claude", path: claude_skills_path, editable: false },
     ]
+}
+
+/// 所有支持写入/同步的 Agent 名列表（按适配表顺序）。
+pub fn editable_skill_agents() -> Vec<&'static str> {
+    skill_roots()
+        .into_iter()
+        .filter(|s| s.editable)
+        .map(|s| s.agent)
+        .collect()
+}
+
+/// 获取指定可写 Agent 的全局 skill 根目录路径。
+pub fn editable_skill_root(agent: &str) -> Result<PathBuf, String> {
+    let (_spec, root) = find_root(agent)?;
+    Ok(root)
 }
 
 #[derive(Debug, Clone, Serialize)]

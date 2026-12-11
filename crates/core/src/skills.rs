@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const LOOM_SKILL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -53,6 +53,107 @@ Templates define how to launch an agent/tool in the Loom workspace (parameters, 
 ### 4. System Status & Tools
 - List registered CLI tools: `loom tool list [--json]` (or `loom list [--json]`)
 - Search registered CLI tools: `loom tool search <query> [--json]` (or `loom search <query> [--json]`)
+
+### 5. Cross-Agent MCP & Skill Hub
+- Manage MCP hub (`~/.loom/mcp.json`): `loom mcp-hub <list|add|rm|diff|sync|collect|probe>`
+- Manage Skill hub (`~/.loom/skills/`): `loom skill-hub <list|add|rm|diff|sync|collect>`
+"#,
+        LOOM_SKILL_VERSION
+    )
+}
+
+/// 生成 `~/.loom/.agents/skills/loom-hub/SKILL.md`：控制台左侧智能扩展工作区专属管理 Skill。
+pub fn get_loom_hub_skill_content() -> String {
+    format!(
+        r#"---
+name: loom-hub
+version: {ver}
+description: Loom 智能扩展中转站运维指南。在 ~/.loom 目录内通过 loom mcp-hub 与 loom skill-hub 统一管理跨 Agent 的 MCP 服务与全局 Skill，含密钥收纳、测活自检与冲突处理。
+---
+
+# Loom 智能扩展中转站（`~/.loom`）运维指南
+
+当前工作区 `~/.loom` 是 Loom 的全局扩展中转站（Hub），作为各 Agent（`opencode`、`mcode`、`zcode`、`agy` 等）的单一事实源。
+
+## 核心原则
+
+1. **严禁直接手改各 Agent 原生配置文件**（如 `~/.config/opencode/opencode.json`、`~/.zcode/cli/setting.json`、`~/.minimax/mcp.json`、`~/.gemini/config/mcp_config.json`）或手动篡改 `*-ledger.json` 台账；一切增删改查、收集与扇出同步必须通过 `loom` CLI 完成。
+2. **先验证 CLI 可用**：执行 `loom --version` 确认可用；若提示找不到命令，检查 `$HOME/.loom/bin` 是否在 `PATH` 中。
+3. **PowerShell 参数防展开提醒（Windows 必读）**：向 `--env` 或 `--header` 传递 `$LOOM:KEY` 引用时，**必须使用单引号包裹**（例如 `--env 'TAVILY_API_KEY=$LOOM:TAVILY_API_KEY'`），防止 PowerShell 将 `$LOOM:` 展开为空字符串；连字符参数值必须使用等号语法（如 `--arg=-y`）。
+
+---
+
+## 一、MCP 中转站全流程 SOP
+
+### 1. 查询现状与差异
+- 查看中转站条目及各 Agent 同步态：`loom mcp-hub list --json`
+- 查看未同步详情与冲突原因：`loom mcp-hub diff --json`
+- 一键收集各 Agent 存量原生条目入中转站（只写 `~/.loom`，不改 Agent 文件）：`loom mcp-hub collect --json`
+
+### 2. 密钥优先收纳（严禁到处散落明文密钥）
+当 MCP 需要 API Key、Token 或认证 Header 时：
+1. 先查已有全局变量：`loom env list --json`
+2. 若尚未收录或用户提供了新密钥，先存入 Loom 全局变量：`loom env set <KEY_NAME> <VALUE> "<用途说明>"`
+3. 在中转站条目中以 `$LOOM:<KEY_NAME>` 引用，Loom 会在 `sync` 与 `probe` 时刻自动展开，且台账列表对外只露键名。
+
+### 3. 新增 / 更新 -> 握手测活 -> 扇出同步（推荐标准闭环）
+1. **写入中转站**：
+   - 本地 stdio MCP：
+     `loom mcp-hub add <name> --command <exe> --arg=-y --arg=<pkg> --env 'KEY=$LOOM:KEY' --target all`
+   - 远程 HTTP / SSE MCP：
+     `loom mcp-hub add <name> --transport http --url https://example.com/mcp --header 'Authorization=$LOOM:AUTH_TOKEN' --target all`
+   - 支持 `--target opencode,zcode` 指定部分 Agent，或加 `--disabled` 暂不投递。
+2. **握手测活自检（先测通再同步）**：
+   - 运行 `loom mcp-hub probe <name> --json`
+   - 确认返回 `"state": "alive"`；若返回 `"dead"`（如包名拼写错误、缺少 `$LOOM:` 变量、端点不可达），根据 `code` / `detail` 当场修正并复测。
+3. **扇出同步到各 Agent**：
+   - 正常同步：`loom mcp-hub sync --server <name> --json`（或全量 `loom mcp-hub sync --json`）
+   - 退出码语义：`0` 全部落定；`2` 存在 `conflict` 或 `env_missing` 被安全跳过；`3` 执行失败。
+
+### 4. 冲突处理与安全回收
+- 出现 `conflict` 代表 Agent 侧配置在外部被手动改过。**先运行 `loom mcp-hub diff --json` 向用户说明差异并确认**，得到确认后再用：
+  `loom mcp-hub sync --server <name> --force`
+- 移除 MCP：`loom mcp-hub rm <name>`，随后运行 `loom mcp-hub sync --server <name>` 依据台账精确回收各 Agent 侧托管条目（非中转站创建的条目不会被误删）。
+
+---
+
+## 二、全局 Skill 中转站全流程 SOP
+
+Skill 中转站真身目录位于 `./skills/<skill-name>/`，分发配置为 `./skill-hub.json`。
+
+### 1. 查询与收集存量 Skill
+- 查看状态：`loom skill-hub list --json`
+- 查看差异：`loom skill-hub diff --json`
+- 从各可写 Agent 全局目录收集存量启用的 Skill 入中转站：`loom skill-hub collect --json`
+
+### 2. 创建或更新 Skill
+- **方式 A（单文件快速创建）**：
+  `loom skill-hub add <name> --description "<适用场景描述>" --body "<Markdown 正文>" --target all`
+- **方式 B（多文件完整 Skill，含 `references/` / `scripts/`）**：
+  直接在 `./skills/<name>/` 下编写 `SKILL.md`（带 `name`、`description` frontmatter）及附属文件，再执行 `loom skill-hub list`（会自动纳管）或 `loom skill-hub add <name> --target all` 配置目标。
+- **方式 C（从现有目录导入）**：
+  `loom skill-hub add <name> --from <source_dir> --target all`
+
+### 3. 同步、强覆与回收
+- 同步全部或指定条目：`loom skill-hub sync [--skill <name>] [--agent <agent>] --json`
+- 确认覆盖外部改动：`loom skill-hub sync --skill <name> --force`
+- 删除并从各 Agent 精确回收：`loom skill-hub rm <name>` 后执行 `loom skill-hub sync --skill <name>`
+"#,
+        ver = LOOM_SKILL_VERSION
+    )
+}
+
+/// 生成 `~/.loom/AGENTS.md`：兼容不自动扫描 `.agents/skills` 的 CLI Agent 的入口指引。
+pub fn get_loom_hub_agents_md_content() -> String {
+    format!(
+        r#"<!-- loom-version: {} -->
+# Loom 智能扩展中转站（~/.loom）
+
+本目录是 Loom 的跨 Agent MCP 与全局 Skill 中转站工作区。
+
+- 当用户要求新增、修改、排查、测活、收集或同步 **MCP 服务** 或 **全局 Skill** 时，**请先阅读 `./.agents/skills/loom-hub/SKILL.md`** 并严格按其中的 `loom mcp-hub` / `loom skill-hub` SOP 执行。
+- 严禁直接修改各 Agent 的原生配置文件（如 `opencode.json`、`setting.json`、`mcp_config.json`、`mcp.json`）或手改 `*-ledger.json` 台账文件。
+- 涉及密钥或敏感环境变量时，优先使用 `loom env list --json` / `loom env set` 收纳，并在中转站以 `'$LOOM:VAR_NAME'` 引用（PowerShell 中务必使用单引号包裹）。
 "#,
         LOOM_SKILL_VERSION
     )
@@ -92,8 +193,36 @@ fn parse_version(content: &str) -> Option<String> {
                 return Some(parts[1].trim().trim_matches('"').trim_matches('\'').to_string());
             }
         }
+        if let Some(rest) = trimmed.strip_prefix("<!--") {
+            if let Some(inner) = rest.strip_suffix("-->") {
+                if let Some(ver) = inner.trim().strip_prefix("loom-version:") {
+                    let v = ver.trim().trim_matches('"').trim_matches('\'');
+                    if !v.is_empty() {
+                        return Some(v.to_string());
+                    }
+                }
+            }
+        }
     }
     None
+}
+
+fn should_write_versioned(file_path: &Path) -> bool {
+    if !file_path.exists() {
+        return true;
+    }
+    match fs::read_to_string(file_path) {
+        Ok(existing_content) => {
+            if existing_content.contains("user-override: true") {
+                false
+            } else if let Some(existing_ver) = parse_version(&existing_content) {
+                is_version_newer(LOOM_SKILL_VERSION, &existing_ver)
+            } else {
+                true
+            }
+        }
+        Err(_) => true,
+    }
 }
 
 fn is_version_newer(new_ver: &str, old_ver: &str) -> bool {
@@ -118,24 +247,7 @@ pub fn inject_loom_skills() -> Result<usize, String> {
         }
 
         let file_path = dir.join("SKILL.md");
-        let should_write = if file_path.exists() {
-            match fs::read_to_string(&file_path) {
-                Ok(existing_content) => {
-                    if existing_content.contains("user-override: true") {
-                        false
-                    } else if let Some(existing_ver) = parse_version(&existing_content) {
-                        is_version_newer(LOOM_SKILL_VERSION, &existing_ver)
-                    } else {
-                        true
-                    }
-                }
-                Err(_) => true,
-            }
-        } else {
-            true
-        };
-
-        if should_write {
+        if should_write_versioned(&file_path) {
             let content = get_loom_skill_content();
             if let Err(e) = fs::write(&file_path, content) {
                 eprintln!("[SkillInjector] Failed to write skill to {:?}: {}", file_path, e);
@@ -146,7 +258,39 @@ pub fn inject_loom_skills() -> Result<usize, String> {
         }
     }
 
+    let _ = inject_loom_hub_workspace();
     Ok(injected_count)
+}
+
+/// 向指定 `loom_home` 目录（如 `~/.loom`）注入工作区级 `loom-hub` Skill 与 `AGENTS.md` 双层指引，
+/// 并确保 `skills/` 真身目录就绪。支持版本升级与 `user-override: true` 保护。
+pub fn inject_loom_hub_workspace_at(loom_home: &Path) -> Result<usize, String> {
+    fs::create_dir_all(loom_home.join("skills")).map_err(|e| e.to_string())?;
+    let skill_dir = loom_home.join(".agents").join("skills").join("loom-hub");
+    fs::create_dir_all(&skill_dir).map_err(|e| e.to_string())?;
+
+    let mut written = 0usize;
+    let skill_file = skill_dir.join("SKILL.md");
+    if should_write_versioned(&skill_file) {
+        fs::write(&skill_file, get_loom_hub_skill_content()).map_err(|e| e.to_string())?;
+        written += 1;
+    }
+
+    let agents_file = loom_home.join("AGENTS.md");
+    if should_write_versioned(&agents_file) {
+        fs::write(&agents_file, get_loom_hub_agents_md_content()).map_err(|e| e.to_string())?;
+        written += 1;
+    }
+
+    Ok(written)
+}
+
+/// 向默认 `~/.loom` 工作区注入 `loom-hub` Skill 与 `AGENTS.md` 双层指引。
+pub fn inject_loom_hub_workspace() -> Result<usize, String> {
+    let Some(home) = crate::cli_install::loom_home_dir() else {
+        return Ok(0);
+    };
+    inject_loom_hub_workspace_at(&home)
 }
 
 #[cfg(test)]
@@ -157,6 +301,7 @@ mod tests {
     fn test_version_parse() {
         let content = "---\nname: loom\nversion: 0.1.0\n---";
         assert_eq!(parse_version(content), Some("0.1.0".to_string()));
+        assert_eq!(parse_version("<!-- loom-version: 0.8.28 -->\n# Title"), Some("0.8.28".to_string()));
     }
 
     #[test]
@@ -165,5 +310,44 @@ mod tests {
         assert!(is_version_newer("0.1.1", "0.1.0"));
         assert!(!is_version_newer("0.1.0", "0.1.0"));
         assert!(!is_version_newer("0.1.0", "0.2.0"));
+    }
+
+    #[test]
+    fn test_inject_loom_hub_workspace_lifecycle() {
+        let base = std::env::temp_dir().join(format!(
+            "loom_hub_ws_test_{}",
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&base);
+
+        // 1) 首次注入写入 SKILL.md 与 AGENTS.md 并创建 skills/ 目录。
+        let n1 = inject_loom_hub_workspace_at(&base).unwrap();
+        assert_eq!(n1, 2);
+        let skill_md = base.join(".agents").join("skills").join("loom-hub").join("SKILL.md");
+        let agents_md = base.join("AGENTS.md");
+        assert!(skill_md.is_file());
+        assert!(agents_md.is_file());
+        assert!(base.join("skills").is_dir());
+
+        // 2) 同版本幂等跳过。
+        let n2 = inject_loom_hub_workspace_at(&base).unwrap();
+        assert_eq!(n2, 0);
+
+        // 3) 低版本自动升级。
+        fs::write(&skill_md, "---\nname: loom-hub\nversion: 0.0.1\n---\nold").unwrap();
+        fs::write(&agents_md, "<!-- loom-version: 0.0.1 -->\nold").unwrap();
+        let n3 = inject_loom_hub_workspace_at(&base).unwrap();
+        assert_eq!(n3, 2);
+        assert!(fs::read_to_string(&skill_md).unwrap().contains("loom mcp-hub probe"));
+
+        // 4) user-override: true 保护不被覆盖。
+        fs::write(&skill_md, "---\nname: loom-hub\nversion: 0.0.1\nuser-override: true\n---\ncustom").unwrap();
+        fs::write(&agents_md, "<!-- loom-version: 0.0.1 -->\n<!-- user-override: true -->\ncustom").unwrap();
+        let n4 = inject_loom_hub_workspace_at(&base).unwrap();
+        assert_eq!(n4, 0);
+        assert!(fs::read_to_string(&skill_md).unwrap().contains("custom"));
+        assert!(fs::read_to_string(&agents_md).unwrap().contains("custom"));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -716,3 +716,59 @@ export function normalizeAgyBaseUrl(url: string): string {
   return trimmed;
 }
 
+/**
+ * 解析命令行文本为参数数组：支持双引号 `"..."`（仅 `\"` 转义引号，保留 Windows 反斜杠）
+ * 与单引号 `'...'`，引号外按空白字符切分。
+ */
+export function splitCommandLine(text: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let inToken = false;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote !== null) {
+      if (quote === '"' && ch === '\\' && text[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      inToken = true;
+    } else if (/\s/.test(ch)) {
+      if (inToken) {
+        tokens.push(current);
+        current = '';
+        inToken = false;
+      }
+    } else {
+      current += ch;
+      inToken = true;
+    }
+  }
+  if (inToken) {
+    tokens.push(current);
+  }
+  return tokens;
+}
+
+/**
+ * 将命令与参数数组格式化为单行文本，含空格、引号或空串时自动加双引号包裹。
+ */
+export function formatCommandLine(parts: string[]): string {
+  return parts
+    .map((p) => {
+      if (p.length === 0 || /[\s"']/.test(p)) {
+        return `"${p.replace(/"/g, '\\"')}"`;
+      }
+      return p;
+    })
+    .join(' ');
+}
+

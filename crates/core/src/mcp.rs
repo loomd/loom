@@ -1015,18 +1015,22 @@ pub fn find_raw_entry(adapter: &AgentMcpAdapter, name: &str) -> Option<Value> {
     None
 }
 
+/// 对任意条目原始 JSON 执行握手测活（stdio 拉起 initialize / http(sse) initialize 请求）。
+pub fn probe_raw_entry(owner: &str, name: &str, raw: &Value) -> McpProbeResult {
+    let started = Instant::now();
+    match infer_transport(raw) {
+        McpTransport::Stdio => probe_stdio(owner, name, raw, started),
+        McpTransport::Http => probe_http(owner, name, raw, started),
+        McpTransport::Unknown => probe_result(owner, name, started, "dead", "mcp.probe.unknown_transport", String::new()),
+    }
+}
+
 /// 对单个条目测活：stdio 拉起握手 / http(sse) initialize 请求。不修改任何配置。
 pub fn probe_mcp_entry(agent: &str, name: &str) -> Result<McpProbeResult, String> {
     let adapter = find_adapter(agent)?;
     let raw = find_raw_entry(&adapter, name)
         .ok_or_else(|| i18n::msgf("mcp.entry_not_found", &[("name", name)]))?;
-    let started = Instant::now();
-    let result = match infer_transport(&raw) {
-        McpTransport::Stdio => probe_stdio(agent, name, &raw, started),
-        McpTransport::Http => probe_http(agent, name, &raw, started),
-        McpTransport::Unknown => probe_result(agent, name, started, "dead", "mcp.probe.unknown_transport", String::new()),
-    };
-    Ok(result)
+    Ok(probe_raw_entry(agent, name, &raw))
 }
 
 #[cfg(test)]
