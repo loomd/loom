@@ -261,4 +261,63 @@ describe("McpSkillConsolePage", () => {
     expect(mockInvoke).toHaveBeenCalledWith("mcp_overview");
     expect(mockInvoke).toHaveBeenCalledWith("skills_overview");
   });
+
+  it("renders hub command stats and launches/closes agent template terminal", async () => {
+    const mockInvoke = setupDefaultInvoke();
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "get_cli_tools") {
+        return Promise.resolve([
+          {
+            id: "tool-zcode",
+            name: "zcode",
+            path: "C:\\bin\\zcode.exe",
+            category: "agent",
+            custom_args: [],
+            custom_env: {},
+            is_agent: true,
+          },
+        ]);
+      }
+      if (cmd === "get_templates") {
+        return Promise.resolve([
+          {
+            id: "tpl-1",
+            cli_id: "tool-zcode",
+            name: "ZCode Agent",
+            args: ["--yolo"],
+            env: {},
+            env_var_ids: [],
+          },
+        ]);
+      }
+      if (cmd === "get_language") return Promise.resolve("zh");
+      if (cmd === "get_global_env_vars") return Promise.resolve([]);
+      if (cmd === "get_loom_home_dir") return Promise.resolve("~/.loom");
+      if (cmd === "mcp_overview") return Promise.resolve(mockMcp);
+      if (cmd === "hub_overview") return Promise.resolve(mockHub);
+      if (cmd === "skills_overview") return Promise.resolve(mockSkills);
+      if (cmd === "skill_hub_overview") return Promise.resolve(mockSkillHub);
+      return Promise.resolve(undefined);
+    });
+
+    renderConsole(true);
+    await act(async () => {});
+
+    // 中转站指挥条态势统计（mockHub 有 2 个条目，2 处冲突）
+    expect(screen.getByText("MCP 中转站")).toBeTruthy();
+    expect(screen.getByText("托管 2")).toBeTruthy();
+    expect(screen.getByText("2 处异常")).toBeTruthy();
+
+    // 左侧模板卡片点击启动测试台终端，关闭后回到模板列表
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /ZCode Agent/ }));
+    });
+    expect(screen.getByTestId("mock-terminal-tab")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "关闭终端" }));
+    });
+    expect(screen.queryByTestId("mock-terminal-tab")).toBeNull();
+    expect(screen.getByRole("button", { name: /ZCode Agent/ })).toBeTruthy();
+  });
 });
