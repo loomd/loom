@@ -2444,6 +2444,7 @@ fn get_loom_home_dir() -> Result<String, String> {
             &[("path", &dir.display().to_string()), ("detail", &e.to_string())],
         )
     })?;
+    let _ = loom_core::skills::inject_loom_hub_workspace();
     Ok(dir.to_string_lossy().to_string())
 }
 
@@ -2698,9 +2699,24 @@ async fn hub_diff() -> Result<Vec<loom_core::mcp_hub::HubServerDiff>, String> {
 
 #[tauri::command]
 #[allow(non_snake_case)]
-async fn hub_sync(agent: Option<String>, force: bool) -> Result<loom_core::mcp_hub::HubSyncReport, String> {
+async fn hub_sync(
+    agent: Option<String>,
+    server: Option<String>,
+    force: bool,
+) -> Result<loom_core::mcp_hub::HubSyncReport, String> {
     // 扇出同步读写多个 Agent 配置文件，走阻塞线程池。
-    tauri::async_runtime::spawn_blocking(move || loom_core::mcp_hub::hub_sync(agent.as_deref(), force))
+    tauri::async_runtime::spawn_blocking(move || {
+        loom_core::mcp_hub::hub_sync_filtered(agent.as_deref(), server.as_deref(), force)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn hub_probe_entry(name: Option<String>) -> Result<loom_core::mcp::McpProbeResult, String> {
+    let name = name.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || loom_core::mcp_hub::hub_probe_server(&name))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2728,6 +2744,77 @@ async fn skill_set_enabled(agent: Option<String>, name: Option<String>, enabled:
     let agent = agent.unwrap_or_default();
     let name = name.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || loom_core::skill_console::set_skill_enabled(&agent, &name, enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// ---- Skill 中转站（hub）（spec 095-087h）----
+
+#[tauri::command]
+async fn skill_hub_overview() -> Result<loom_core::skill_hub::SkillHubOverview, String> {
+    tauri::async_runtime::spawn_blocking(loom_core::skill_hub::skill_hub_overview)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn skill_hub_upsert(
+    name: Option<String>,
+    description: Option<String>,
+    body: Option<String>,
+    targets: Option<Vec<String>>,
+    enabled: bool,
+) -> Result<String, String> {
+    let name = name.unwrap_or_default();
+    let targets = targets.unwrap_or_else(|| vec!["all".to_string()]);
+    tauri::async_runtime::spawn_blocking(move || {
+        loom_core::skill_hub::skill_hub_upsert(
+            &name,
+            description.as_deref(),
+            body.as_deref(),
+            None,
+            targets,
+            enabled,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn skill_hub_delete(name: Option<String>) -> Result<bool, String> {
+    let name = name.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || loom_core::skill_hub::skill_hub_delete(&name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn skill_hub_diff() -> Result<Vec<loom_core::mcp_hub::HubServerDiff>, String> {
+    tauri::async_runtime::spawn_blocking(loom_core::skill_hub::skill_hub_diff)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn skill_hub_sync(
+    agent: Option<String>,
+    skill: Option<String>,
+    force: bool,
+) -> Result<loom_core::mcp_hub::HubSyncReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        loom_core::skill_hub::skill_hub_sync_filtered(agent.as_deref(), skill.as_deref(), force)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn skill_hub_collect() -> Result<loom_core::mcp_hub::HubCollectReport, String> {
+    tauri::async_runtime::spawn_blocking(loom_core::skill_hub::skill_hub_collect)
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2784,6 +2871,61 @@ fn spawn_config_watcher(app_handle: tauri::AppHandle) {
                 if let Err(e) = app_handle.emit("config-changed", ()) {
                     eprintln!("[ConfigWatcher] failed to emit config-changed: {}", e);
                 }
+            }
+        }
+    });
+}
+
+/// 监听 `~/.loom` 目录中中转站台账、配置与 `skills/` 目录变更，推送 `hub-changed` 事件
+/// 以便控制台右侧管理面板在左侧终端执行 `loom mcp-hub` / `loom skill-hub` 后无感实时刷新。
+fn spawn_loom_hub_watcher(app_handle: tauri::AppHandle) {
+    use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+
+    let Some(hub_dir) = cli_install::loom_home_dir() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&hub_dir);
+    let skills_root = hub_dir.join("skills");
+
+    std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut watcher = match RecommendedWatcher::new(tx, notify::Config::default()) {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("[HubWatcher] failed to create watcher: {}", e);
+                return;
+            }
+        };
+        if let Err(e) = watcher.watch(&hub_dir, RecursiveMode::Recursive) {
+            eprintln!("[HubWatcher] failed to watch {:?}: {}", hub_dir, e);
+            return;
+        }
+        let mut last_emit = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        while let Ok(ev) = rx.recv() {
+            let is_target = match ev {
+                Ok(event) => event.paths.iter().any(|p| {
+                    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    if name.ends_with(".tmp") || name.starts_with(".loom_tmp_") {
+                        return false;
+                    }
+                    let is_hub_file = p.parent() == Some(hub_dir.as_path())
+                        && matches!(
+                            name,
+                            "mcp.json" | "mcp-ledger.json" | "skill-hub.json" | "skill-ledger.json"
+                        );
+                    is_hub_file || p.starts_with(&skills_root)
+                }),
+                Err(_) => false,
+            };
+            if !is_target {
+                continue;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            while rx.try_recv().is_ok() {}
+            if last_emit.elapsed() >= std::time::Duration::from_millis(400) {
+                last_emit = std::time::Instant::now();
+                use tauri::Emitter;
+                let _ = app_handle.emit("hub-changed", ());
             }
         }
     });
@@ -2963,6 +3105,7 @@ fn main() {
             // Watch loom.json for external changes (e.g. the `loom` CLI adding or
             // removing templates) so the derive panel refreshes in real time.
             spawn_config_watcher(app.handle().clone());
+            spawn_loom_hub_watcher(app.handle().clone());
 
             // Restore autostart setting from config after version update
             // The OS registry entry may be cleared during app update, but our config preserves the user's preference.
@@ -3267,9 +3410,16 @@ fn main() {
             hub_delete,
             hub_diff,
             hub_sync,
+            hub_probe_entry,
             hub_collect,
             skills_overview,
             skill_set_enabled,
+            skill_hub_overview,
+            skill_hub_upsert,
+            skill_hub_delete,
+            skill_hub_diff,
+            skill_hub_sync,
+            skill_hub_collect,
             check_agent_latest_version,
             fetch_provider_models,
             configure_opencode_provider,

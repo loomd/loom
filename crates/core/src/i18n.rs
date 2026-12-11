@@ -218,7 +218,13 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ("hub.skip_unmanaged", "条目非台账托管，跳过删除", "Entry is not ledger-managed; deletion skipped"),
     // ---- Skill 可视化 ----
     ("skill.name_invalid", "Skill 名称非法", "Invalid skill name"),
+    ("skill.name_reserved", "Skill 名称 '{name}' 为 Loom 保留名称，不可覆盖或回收", "Skill name '{name}' is reserved by Loom"),
     ("skill.dir_not_found", "未找到 Skill 目录: {name}", "Skill directory not found: {name}"),
+    ("skill.md_missing", "Skill 目录缺少 SKILL.md: {path}", "Skill directory is missing SKILL.md: {path}"),
+    ("skill.drift_detail", "Agent 侧 Skill 内容已被外部修改，与台账不一致", "The agent-side skill was modified externally and no longer matches the ledger"),
+    ("skill.adopt_detail", "Skill 内容与中转站一致（非台账托管）", "Skill matches the hub (not ledger-managed)"),
+    ("skill.shadow_detail", "同名 Skill 由外部创建且内容不同", "A same-named skill exists externally with different content"),
+    ("skill.skip_unmanaged", "Skill 非台账托管，跳过删除", "Skill is not ledger-managed; deletion skipped"),
     ("skill.toggle_failed", "切换 Skill 状态失败: {detail}", "Failed to toggle skill state: {detail}"),
     ("agent.extra_config_label", "自定义 API 配置", "Custom API Configuration"),
     ("agent.fetch_thread_panic", "拉取线程执行异常", "Model fetch thread panicked"),

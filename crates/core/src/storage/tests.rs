@@ -4,16 +4,13 @@ use super::models::{AppConfig, Category, CliTool, Template};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use uuid::Uuid;
-
-static TEST_MUTEX: Mutex<()> = Mutex::new(());
 
 fn run_test_with_temp_config<F>(f: F)
 where
     F: FnOnce(&Path),
 {
-    let _lock = TEST_MUTEX.lock().unwrap();
+    let _lock = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
 
     let temp_dir = tempfile::tempdir().expect("Failed to create temp directory");
     let temp_config_path = temp_dir.path().join("loom.json");

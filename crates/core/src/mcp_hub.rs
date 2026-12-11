@@ -507,15 +507,30 @@ pub struct HubSyncReport {
 
 /// 执行扇出同步。`agent_filter` 限定单个 Agent；`force` 允许覆盖冲突条目。
 pub fn hub_sync(agent_filter: Option<&str>, force: bool) -> Result<HubSyncReport, String> {
+    hub_sync_filtered(agent_filter, None, force)
+}
+
+/// 执行扇出同步（支持同时按 Agent 与中转站条目名称过滤）。
+pub fn hub_sync_filtered(
+    agent_filter: Option<&str>,
+    server_filter: Option<&str>,
+    force: bool,
+) -> Result<HubSyncReport, String> {
     let hub = load_hub()?;
     let mut ledger = load_ledger()?;
     let filter = agent_filter.map(mcp::normalize_agent_name);
+    let target_server = server_filter.map(str::trim).filter(|s| !s.is_empty());
     let mut report = HubSyncReport::default();
     let vars_holder =
         collect_vars_if_needed(hub.servers.values().map(Some).chain(ledger.snapshots.keys().map(|_| None)));
 
     // 1) hub 内条目（含停用/目标摘除的回收判定）。
     for (name, server) in &hub.servers {
+        if let Some(wanted) = target_server {
+            if name != wanted {
+                continue;
+            }
+        }
         let mut states = server_states(name, Some(server), &ledger);
         // server_states 不会产出 hub==None 分支，目标集合已含台账托管者。
         states.retain(|st| filter.as_ref().map(|f| f == &st.agent).unwrap_or(true));
@@ -542,7 +557,7 @@ pub fn hub_sync(agent_filter: Option<&str>, force: bool) -> Result<HubSyncReport
     let orphan_servers: Vec<String> = ledger
         .snapshots
         .keys()
-        .filter(|name| !hub.servers.contains_key(*name))
+        .filter(|name| !hub.servers.contains_key(*name) && target_server.map(|w| w == name.as_str()).unwrap_or(true))
         .cloned()
         .collect();
     for name in orphan_servers {
@@ -880,6 +895,39 @@ pub fn hub_get_server(name: &str) -> Result<HubServer, String> {
         .ok_or_else(|| i18n::msgf("mcp.entry_not_found", &[("name", name)]))
 }
 
+/// 对中转站条目执行握手测活（展开 `$LOOM:` 引用后按 zcode 规范形态发起 initialize 探测）。
+pub fn hub_probe_server(name: &str) -> Result<mcp::McpProbeResult, String> {
+    let trimmed = name.trim();
+    let hub = load_hub()?;
+    let srv = hub
+        .servers
+        .get(trimmed)
+        .ok_or_else(|| i18n::msgf("mcp.entry_not_found", &[("name", trimmed)]))?;
+    let vars_holder = collect_vars_if_needed(std::iter::once(Some(srv)));
+    let empty_vars = BTreeMap::new();
+    let vars = vars_holder.as_ref().unwrap_or(&empty_vars);
+    let mut missing_keys: Vec<String> = Vec::new();
+    if let Err(keys) = expand_refs(&srv.env, vars) {
+        missing_keys.extend(keys);
+    }
+    if let Err(keys) = expand_refs(&srv.headers, vars) {
+        missing_keys.extend(keys);
+    }
+    if !missing_keys.is_empty() {
+        return Ok(mcp::McpProbeResult {
+            agent: "hub".to_string(),
+            name: trimmed.to_string(),
+            state: "dead".to_string(),
+            code: "hub.env_ref_missing".to_string(),
+            detail: env_missing_msg(&missing_keys),
+            latency_ms: 0,
+        });
+    }
+    // zcode 形态完整保留 type(stdio/http/sse)、command、args、env、url、headers，最贴近中转站语义。
+    let raw = to_agent_entry("zcode", srv, vars_holder.as_ref())?;
+    Ok(mcp::probe_raw_entry("hub", trimmed, &raw))
+}
+
 /// 从 hub 移除条目；各 Agent 文件的实际回收发生在下一次 `hub_sync`（依据台账）。
 pub fn hub_delete_server(name: &str) -> Result<bool, String> {
     let mut hub = load_hub()?;
@@ -1079,9 +1127,6 @@ pub fn hub_collect() -> Result<HubCollectReport, String> {
 mod tests {
     use super::*;
 
-    /// 本模块测试会修改进程级环境变量（hub/适配目录重定向），必须串行。
-    static TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     struct HubSandbox;
     impl HubSandbox {
         fn new(tag: &str) -> Self {
@@ -1206,7 +1251,7 @@ mod tests {
 
     #[test]
     fn test_hub_load_save_roundtrip() {
-        let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let _sandbox = HubSandbox::new("roundtrip");
         let mut hub = load_hub().unwrap();
         assert!(hub.servers.is_empty());
@@ -1223,7 +1268,7 @@ mod tests {
 
     #[test]
     fn test_hub_upsert_validation() {
-        let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let _sandbox = HubSandbox::new("validation");
         let err = hub_upsert_server("bad", stdio_server("  ", &[], &["all"])).expect_err("no command");
         assert!(!err.is_empty());
@@ -1247,7 +1292,7 @@ mod tests {
 
     #[test]
     fn test_sync_write_conflict_force_and_reclaim() {
-        let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let _sandbox = HubSandbox::new("sync");
         // 仅投递 mcode/zcode（路径可被沙箱重定向），避免触碰真实用户配置与其他 Agent。
         hub_upsert_server("demo", stdio_server("npx", &["-y", "demo-pkg"], &["mcode", "zcode"])).unwrap();
@@ -1309,7 +1354,7 @@ mod tests {
 
     #[test]
     fn test_upsert_keeps_empty_targets_and_reclaims_all() {
-        let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let _sandbox = HubSandbox::new("empty-targets");
         hub_upsert_server("demo", stdio_server("npx", &["-y", "demo-pkg"], &["mcode"])).unwrap();
         hub_sync(None, false).unwrap();
@@ -1334,7 +1379,7 @@ mod tests {
 
     #[test]
     fn test_sync_reclaims_target_removed_drifted_entry_forced_reclaim() {
-        let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let _sandbox = HubSandbox::new("reclaim-drift");
         hub_upsert_server("demo", stdio_server("npx", &["-y", "demo-pkg"], &["mcode", "zcode"])).unwrap();
         hub_sync(None, false).unwrap();
@@ -1368,7 +1413,7 @@ mod tests {
 
     #[test]
     fn test_sync_reclaims_deleted_server_and_protects_unmanaged() {
-        let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let _sandbox = HubSandbox::new("reclaim");
         hub_upsert_server("temp", stdio_server("cmd-a", &[], &["zcode"])).unwrap();
         // 同时在 zcode 文件里放一个非 hub 创建的条目。
@@ -1394,7 +1439,7 @@ mod tests {
 
     #[test]
     fn test_sync_env_missing_skips_and_literal_needs_no_storage() {
-        let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let _sandbox = HubSandbox::new("envmissing");
         let mut srv = stdio_server("npx", &["-y", "p"], &["mcode"]);
         srv.env.insert("SECRET".into(), "$LOOM:NO_SUCH_VAR_9F3".into());
@@ -1452,7 +1497,7 @@ mod tests {
 
     #[test]
     fn test_hub_collect_merge_conflict_skip_and_idempotent() {
-        let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let _sandbox = HubSandbox::new("collect");
         // 沙箱内布置 mcode/zcode 原生配置；opencode/agy 路径不可重定向，断言只针对 coll-* 前缀。
         let mcode_dir = PathBuf::from(std::env::var("MINIMAX_DATA_DIR").unwrap());
@@ -1513,5 +1558,51 @@ mod tests {
         assert_eq!(r2.imported, 0);
         assert!(r2.names.is_empty());
         assert!(r2.skipped_existing >= 3, "{:?}", r2);
+    }
+
+    #[test]
+    fn test_hub_sync_server_filter_isolates_force() {
+        let _guard = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let _sandbox = HubSandbox::new("server-filter");
+        hub_upsert_server("srv-a", stdio_server("npx", &["-y", "a"], &["mcode"])).unwrap();
+        hub_upsert_server("srv-b", stdio_server("npx", &["-y", "b"], &["mcode"])).unwrap();
+        hub_sync(None, false).unwrap();
+
+        // 人为篡改两个条目制造双冲突。
+        let mcode_file = PathBuf::from(std::env::var("MINIMAX_DATA_DIR").unwrap()).join("mcp.json");
+        let mut root: Value = serde_json::from_str(&fs::read_to_string(&mcode_file).unwrap()).unwrap();
+        root["mcpServers"]["srv-a"]["command"] = Value::String("tampered-a".into());
+        root["mcpServers"]["srv-b"]["command"] = Value::String("tampered-b".into());
+        fs::write(&mcode_file, serde_json::to_string_pretty(&root).unwrap()).unwrap();
+
+        // 仅对 srv-a 执行强制覆盖：srv-b 必须保留外部修改且继续处于 conflict。
+        let report = hub_sync_filtered(None, Some("srv-a"), true).unwrap();
+        assert!(report.actions.iter().any(|a| a.server == "srv-a" && a.action == "forced"));
+        assert!(!report.actions.iter().any(|a| a.server == "srv-b"));
+
+        let after: Value = serde_json::from_str(&fs::read_to_string(&mcode_file).unwrap()).unwrap();
+        assert_eq!(after["mcpServers"]["srv-a"]["command"], "npx");
+        assert_eq!(after["mcpServers"]["srv-b"]["command"], "tampered-b");
+
+        let diff = hub_diff().unwrap();
+        assert_eq!(diff.iter().find(|d| d.name == "srv-a").unwrap().states[0].state, "synced");
+        assert_eq!(diff.iter().find(|d| d.name == "srv-b").unwrap().states[0].state, "conflict");
+    }
+
+    #[test]
+    fn test_hub_probe_missing_env_ref_and_not_found() {
+        let _guard = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let _sandbox = HubSandbox::new("hub-probe");
+        assert!(hub_probe_server("no-such-server").is_err());
+
+        let mut srv = stdio_server("npx", &["-y", "p"], &["mcode"]);
+        srv.env.insert("TOKEN".into(), "$LOOM:NO_SUCH_KEY_TEST_999".into());
+        hub_upsert_server("probe-missing-env", srv).unwrap();
+
+        let res = hub_probe_server("probe-missing-env").unwrap();
+        assert_eq!(res.agent, "hub");
+        assert_eq!(res.state, "dead");
+        assert_eq!(res.code, "hub.env_ref_missing");
+        assert!(res.detail.contains("NO_SUCH_KEY_TEST_999"));
     }
 }

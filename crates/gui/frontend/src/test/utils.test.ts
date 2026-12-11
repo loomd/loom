@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, isUuidFormat, mergeCliArgs, projectPathKey } from "../utils";
+import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, formatCommandLine, isUuidFormat, mergeCliArgs, projectPathKey, splitCommandLine } from "../utils";
 
 describe("mergeCliArgs", () => {
   it("merges empty arrays", () => {
@@ -267,5 +267,25 @@ describe("detectAgentTypeFromText", () => {
     expect(detectAgentTypeFromText("")).toBeUndefined();
     expect(detectAgentTypeFromText(undefined)).toBeUndefined();
     expect(detectAgentTypeFromText(null)).toBeUndefined();
+  });
+});
+
+describe("splitCommandLine & formatCommandLine", () => {
+  it("保留含空格的 Windows 路径与引号参数", () => {
+    const parts = splitCommandLine('"C:\\Program Files\\nodejs\\node.exe" "my script.js" --flag \'val with space\'');
+    expect(parts).toEqual([
+      "C:\\Program Files\\nodejs\\node.exe",
+      "my script.js",
+      "--flag",
+      "val with space",
+    ]);
+  });
+
+  it("处理空串、多余空白与引号往返一致", () => {
+    expect(splitCommandLine("   ")).toEqual([]);
+    const raw = ["C:\\Program Files\\Tool\\app.exe", "--name", "hello world", "-y"];
+    const text = formatCommandLine(raw);
+    expect(text).toBe('"C:\\Program Files\\Tool\\app.exe" --name "hello world" -y');
+    expect(splitCommandLine(text)).toEqual(raw);
   });
 });

@@ -6,6 +6,7 @@ use std::process;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use loom_core::mcp_hub::{self, HubServer};
+use loom_core::skill_hub;
 use loom_core::storage::{
     create_global_env_var, create_project, create_template, delete_global_env_var, delete_project,
     delete_template_by_name, get_cli_tools, get_global_env_vars, get_projects, get_templates,
@@ -36,6 +37,8 @@ enum AppCommand {
     Template(TemplateArgs),
     /// 管理 MCP 中转站（hub，spec 091）
     McpHub(McpHubArgs),
+    /// 管理 Skill 中转站（hub，spec 095）
+    SkillHub(SkillHubArgs),
     #[cfg(debug_assertions)]
     #[command(hide = true)]
     MockRun(MockRunArgs),
@@ -249,6 +252,8 @@ enum McpHubCommand {
     Sync(McpHubSyncArgs),
     /// 收集各 Agent 已注册的原生 MCP 条目导入 hub（只写 ~/.loom，不反写 Agent）
     Collect(McpHubJsonArgs),
+    /// 对中转站条目执行握手测活（展开 $LOOM 引用后发起 initialize）
+    Probe(McpHubProbeArgs),
 }
 
 #[derive(Debug, Args)]
@@ -297,6 +302,66 @@ struct McpHubSyncArgs {
     force: bool,
     #[arg(long, help = "仅同步指定 Agent")]
     agent: Option<String>,
+    #[arg(long, help = "仅同步指定中转站条目")]
+    server: Option<String>,
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct McpHubProbeArgs {
+    /// hub 条目名称
+    name: String,
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct SkillHubArgs {
+    #[command(subcommand)]
+    command: Option<SkillHubCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+enum SkillHubCommand {
+    /// 列出 Skill 中转站条目与各 Agent 同步状态
+    List(McpHubJsonArgs),
+    /// 新增或更新 Skill 中转站条目
+    Add(SkillHubAddArgs),
+    /// 从 Skill 中转站移除条目（Agent 侧回收在下一次 sync 执行）
+    Rm(McpHubRmArgs),
+    /// 逐 Skill × Agent 展示三方差异
+    Diff(McpHubJsonArgs),
+    /// 将 Skill 中转站条目扇出同步到目标 Agent
+    Sync(SkillHubSyncArgs),
+    /// 收集各 Agent 已启用的原生 Skill 导入中转站（只写 ~/.loom，不反写 Agent）
+    Collect(McpHubJsonArgs),
+}
+
+#[derive(Debug, Args)]
+struct SkillHubAddArgs {
+    /// Skill 名称（目录名）
+    name: String,
+    #[arg(long, help = "Skill 描述（写入 SKILL.md frontmatter）")]
+    description: Option<String>,
+    #[arg(long, help = "Skill 正文 Markdown（写入 SKILL.md 正文）")]
+    body: Option<String>,
+    #[arg(long, help = "从已有 Skill 目录完整复制导入（含 references/scripts 等）")]
+    from: Option<PathBuf>,
+    #[arg(long, action = clap::ArgAction::Append, value_name = "AGENT", help = "目标 Agent（可多次或逗号分隔；all 表示全部，缺省 all）")]
+    target: Vec<String>,
+    #[arg(long, help = "创建为停用状态（不参与投递）")]
+    disabled: bool,
+}
+
+#[derive(Debug, Args)]
+struct SkillHubSyncArgs {
+    #[arg(long, help = "强制覆盖 Agent 侧漂移/冲突目录")]
+    force: bool,
+    #[arg(long, help = "仅同步指定 Agent")]
+    agent: Option<String>,
+    #[arg(long, help = "仅同步指定 Skill 名称")]
+    skill: Option<String>,
     #[arg(long, help = "输出 JSON 格式")]
     json: bool,
 }
@@ -815,8 +880,9 @@ fn cmd_mcp_hub(args: &McpHubArgs) -> Result<(), CliError> {
         Some(McpHubCommand::Diff(a)) => mcp_hub_diff(a),
         Some(McpHubCommand::Sync(a)) => mcp_hub_sync(a),
         Some(McpHubCommand::Collect(a)) => mcp_hub_collect(a),
+        Some(McpHubCommand::Probe(a)) => mcp_hub_probe(a),
         None => Err(CliError::InvalidInput(
-            "usage: loom mcp-hub <list|add|rm|diff|sync|collect>".into(),
+            "usage: loom mcp-hub <list|add|rm|diff|sync|collect|probe>".into(),
         )),
     }
 }
@@ -953,7 +1019,8 @@ fn mcp_hub_diff(args: &McpHubJsonArgs) -> Result<(), CliError> {
 }
 
 fn mcp_hub_sync(args: &McpHubSyncArgs) -> Result<(), CliError> {
-    let report = mcp_hub::hub_sync(args.agent.as_deref(), args.force).map_err(CliError::ToolExecFailed)?;
+    let report = mcp_hub::hub_sync_filtered(args.agent.as_deref(), args.server.as_deref(), args.force)
+        .map_err(CliError::ToolExecFailed)?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report).unwrap());
     } else {
@@ -995,6 +1062,180 @@ fn mcp_hub_collect(args: &McpHubJsonArgs) -> Result<(), CliError> {
     Ok(())
 }
 
+fn mcp_hub_probe(args: &McpHubProbeArgs) -> Result<(), CliError> {
+    let res = mcp_hub::hub_probe_server(&args.name).map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&res).unwrap());
+    } else {
+        let extra = if !res.detail.is_empty() {
+            format!(" — {}", res.detail)
+        } else if !res.code.is_empty() {
+            format!(" — {}", res.code)
+        } else {
+            String::new()
+        };
+        println!("{}: {} ({}ms){}", res.name, res.state, res.latency_ms, extra);
+    }
+    if res.state != "alive" {
+        process::exit(1);
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// skill-hub: Skill 中转站（spec 095-087h）
+// ---------------------------------------------------------------------------
+
+fn cmd_skill_hub(args: &SkillHubArgs) -> Result<(), CliError> {
+    match args.command.as_ref() {
+        Some(SkillHubCommand::List(a)) => skill_hub_list(a),
+        Some(SkillHubCommand::Add(a)) => skill_hub_add(a),
+        Some(SkillHubCommand::Rm(a)) => skill_hub_rm(a),
+        Some(SkillHubCommand::Diff(a)) => skill_hub_diff(a),
+        Some(SkillHubCommand::Sync(a)) => skill_hub_sync(a),
+        Some(SkillHubCommand::Collect(a)) => skill_hub_collect(a),
+        None => Err(CliError::InvalidInput(
+            "usage: loom skill-hub <list|add|rm|diff|sync|collect>".into(),
+        )),
+    }
+}
+
+fn parse_targets_flag(raw: &[String]) -> Vec<String> {
+    let targets: Vec<String> = raw
+        .iter()
+        .flat_map(|t| t.split(','))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if targets.is_empty() {
+        vec!["all".to_string()]
+    } else {
+        targets
+    }
+}
+
+fn skill_hub_list(args: &McpHubJsonArgs) -> Result<(), CliError> {
+    let overview = skill_hub::skill_hub_overview().map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&overview).unwrap());
+        return Ok(());
+    }
+    println!("Skill hub dir: {}", overview.skills_dir);
+    if overview.skills.is_empty() {
+        println!("(empty)");
+        return Ok(());
+    }
+    println!("{:<22} {:<8} {:<24} {:<8} Sync", "Name", "Files", "Targets", "Enabled");
+    println!("{}", "-".repeat(96));
+    for s in &overview.skills {
+        let sync = s
+            .states
+            .iter()
+            .map(|st| format!("{}:{}", st.agent, st.state))
+            .collect::<Vec<_>>()
+            .join(" ");
+        println!(
+            "{:<22} {:<8} {:<24} {:<8} {}",
+            s.name,
+            if s.dir_path.is_empty() { "-".to_string() } else { s.file_count.to_string() },
+            s.targets.join(","),
+            if s.enabled { "yes" } else { "no" },
+            sync
+        );
+    }
+    Ok(())
+}
+
+fn skill_hub_add(args: &SkillHubAddArgs) -> Result<(), CliError> {
+    let targets = parse_targets_flag(&args.target);
+    let md_path = skill_hub::skill_hub_upsert(
+        &args.name,
+        args.description.as_deref(),
+        args.body.as_deref(),
+        args.from.as_deref(),
+        targets,
+        !args.disabled,
+    )
+    .map_err(CliError::ToolExecFailed)?;
+    println!("Skill '{}' saved at {} (run `loom skill-hub sync` to fan out)", args.name.trim(), md_path);
+    Ok(())
+}
+
+fn skill_hub_rm(args: &McpHubRmArgs) -> Result<(), CliError> {
+    let removed = skill_hub::skill_hub_delete(&args.name).map_err(CliError::ToolExecFailed)?;
+    if !removed {
+        return Err(CliError::InvalidInput(format!("skill hub entry not found: {}", args.name)));
+    }
+    println!("Skill '{}' removed (run `loom skill-hub sync` to reclaim agent-side copies)", args.name.trim());
+    Ok(())
+}
+
+fn skill_hub_diff(args: &McpHubJsonArgs) -> Result<(), CliError> {
+    let diff = skill_hub::skill_hub_diff().map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&diff).unwrap());
+        return Ok(());
+    }
+    let mut lines = 0usize;
+    for entry in &diff {
+        for st in &entry.states {
+            if st.state == "synced" {
+                continue;
+            }
+            let detail = if st.detail.is_empty() { String::new() } else { format!(" — {}", st.detail) };
+            println!("{} → {}: {}{}", entry.name, st.agent, st.state, detail);
+            lines += 1;
+        }
+    }
+    if lines == 0 {
+        println!("All skill hub entries are in sync.");
+    }
+    Ok(())
+}
+
+fn skill_hub_sync(args: &SkillHubSyncArgs) -> Result<(), CliError> {
+    let report = skill_hub::skill_hub_sync_filtered(args.agent.as_deref(), args.skill.as_deref(), args.force)
+        .map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    } else {
+        for a in &report.actions {
+            let detail = if a.detail.is_empty() { String::new() } else { format!(" — {}", a.detail) };
+            println!("{} → {}: {}{}", a.server, a.agent, a.action, detail);
+        }
+        println!(
+            "Sync done: {} written, {} removed, {} skipped, {} failed",
+            report.written, report.removed, report.skipped, report.failed
+        );
+    }
+    if report.failed > 0 {
+        process::exit(3);
+    }
+    if report.skipped > 0 {
+        process::exit(2);
+    }
+    Ok(())
+}
+
+fn skill_hub_collect(args: &McpHubJsonArgs) -> Result<(), CliError> {
+    let report = skill_hub::skill_hub_collect().map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+        return Ok(());
+    }
+    for name in &report.names {
+        println!("imported: {}", name);
+    }
+    println!(
+        "Collect done: {} imported, {} already in hub, {} disabled, {} name-conflict, {} unrecognized",
+        report.imported, report.skipped_existing, report.skipped_disabled, report.conflicts, report.failed
+    );
+    if report.imported > 0 {
+        println!("Run `loom skill-hub sync` to align agent-side skills with the hub.");
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -1011,6 +1252,7 @@ fn main() {
                 Some(AppCommand::Env(a)) => cmd_env(&a),
                 Some(AppCommand::Template(a)) => cmd_template(&a),
                 Some(AppCommand::McpHub(a)) => cmd_mcp_hub(&a),
+                Some(AppCommand::SkillHub(a)) => cmd_skill_hub(&a),
                 #[cfg(debug_assertions)]
                 Some(AppCommand::MockRun(a)) => cmd_mock_run(&a).map(|_| ()),
                 None => {
@@ -1032,7 +1274,7 @@ fn main() {
                 process::exit(0);
             }
             // 如果第一个参数是已知子命令（但参数解析失败，例如缺少必填参数），直接打印错误信息
-            let known_subcommands = ["list", "search", "tool", "project", "env", "template", "mcp-hub"];
+            let known_subcommands = ["list", "search", "tool", "project", "env", "template", "mcp-hub", "skill-hub"];
             if known_subcommands.contains(&args[1].as_str()) {
                 eprintln!("{}", e.render());
                 process::exit(1);
