@@ -9,6 +9,7 @@ import { GitStatusBar } from '../components/GitStatusBar';
 import { useToast } from '../ToastContext';
 import { useI18n } from '../I18nContext';
 import { TemplateModal } from './TemplatesPage';
+import { AgentManagementPage } from './AgentManagementPage';
 
 const TEMPLATE_PRESET_COLORS = [
   '#3b82f6', // 蓝
@@ -420,6 +421,27 @@ const handleAddTerminal = useCallback((targetSlotIndex?: number) => {
   handleAddRawTerminal(false, undefined, targetSlotIndex);
 }, [showGrid, layoutMode, gridCount, terminalSlots, terminals, handleAddRawTerminal, setPendingGridMode]);
 
+const handleAddModelConfig = useCallback(() => {
+  const existingTab = tabs.find(t => t.type === 'model-config');
+  if (existingTab) {
+    if (showGrid && layoutMode) setPendingGridMode(layoutMode);
+    setLayoutMode(null);
+    setActiveTabId(existingTab.id);
+    return;
+  }
+  const tabId = crypto.randomUUID();
+  const newTab = {
+    id: tabId,
+    title: t('proj.tab.modelConfig'),
+    type: 'model-config' as const,
+    cwd: project.root_path
+  };
+  if (showGrid && layoutMode) setPendingGridMode(layoutMode);
+  setLayoutMode(null);
+  addTab(newTab);
+  setActiveTabId(tabId);
+}, [tabs, showGrid, layoutMode, setPendingGridMode, setLayoutMode, addTab, setActiveTabId, project.root_path, t]);
+
 const handleAddAgentsSkills = useCallback(() => {
   const existingTab = tabs.find(t => t.type === 'agents-skills');
   if (existingTab) {
@@ -587,6 +609,10 @@ const closeActiveByShortcut = useCallback(() => {
 				handleAddTerminal(detail?.targetSlotIndex);
 				return;
 			}
+			if (e.type === "loom-open-model-config") {
+				handleAddModelConfig();
+				return;
+			}
 			if (detail && typeof detail === 'object' && !Array.isArray(detail) && detail.cmd) {
 				handleAddRawTerminal(false, detail.cmd, detail.targetSlotIndex);
 				return;
@@ -618,13 +644,15 @@ const closeActiveByShortcut = useCallback(() => {
 		window.addEventListener("loom-run-template", handler);
 		window.addEventListener("loom-open-terminal-cmd", handler);
 		window.addEventListener("loom-new-blank-terminal", handler);
+		window.addEventListener("loom-open-model-config", handler);
 		return () => {
 			window.removeEventListener("loom-shortcut", handler);
 			window.removeEventListener("loom-run-template", handler);
 			window.removeEventListener("loom-open-terminal-cmd", handler);
 			window.removeEventListener("loom-new-blank-terminal", handler);
+			window.removeEventListener("loom-open-model-config", handler);
 		};
-	}, [tabs, activeTabId, setActiveTabId, setLayoutMode, removeTabById, data, isVisible, showGrid, layoutMode, project.id, closeActiveByShortcut, handleAddRawTerminal, handleAddTerminal]);
+	}, [tabs, activeTabId, setActiveTabId, setLayoutMode, removeTabById, data, isVisible, showGrid, layoutMode, project.id, closeActiveByShortcut, handleAddRawTerminal, handleAddTerminal, handleAddModelConfig]);
 
 	return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
@@ -859,6 +887,21 @@ const closeActiveByShortcut = useCallback(() => {
                      {t('proj.launcher.blankTerminal')}
                    </span>
                  </button>
+                  <button type="button"
+                    onClick={handleAddModelConfig}
+                    className="btn btn-ghost"
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 14px',
+                      borderRadius: 'var(--radius-sm, 6px)', border: '1px dashed var(--border-mid, #3f3f46)',
+                      backgroundColor: 'var(--bg-elevated, rgba(255,255,255,0.04))',
+                      cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600, width: '100%',
+                      minWidth: 0, overflow: 'hidden', textAlign: 'left', justifyContent: 'flex-start',
+                      transition: 'background-color 0.2s, border-color 0.2s',
+                    }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexGrow: 1 }}>
+                      {t('proj.launcher.modelConfig')}
+                    </span>
+                  </button>
                   <button type="button"
                     onClick={handleAddAgentsSkills}
                     className="btn btn-ghost"
@@ -1175,6 +1218,22 @@ const closeActiveByShortcut = useCallback(() => {
               )}
             </div>
           </div>
+
+        {(() => {
+          const modelConfigTab = tabs.find(t => t.type === 'model-config');
+          if (!modelConfigTab) return null;
+          const isModelConfigActive = activeTabId === modelConfigTab.id && !showGrid;
+          return (
+            <div style={{ flexGrow: 1, minHeight: 0, display: isModelConfigActive ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden' }}>
+              <AgentManagementPage
+                embedded
+                active={isVisible && isModelConfigActive}
+                theme={theme}
+                onOpenTerminal={(cmd) => handleAddRawTerminal(false, cmd)}
+              />
+            </div>
+          );
+        })()}
 
         {tabs.find(t => t.id === activeTabId)?.type === 'agents-skills' && !showGrid && (
           <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'row', gap: '24px', padding: '12px 24px', overflow: 'hidden' }}>

@@ -86,7 +86,7 @@ describe("TopPanel", () => {
     expect(onRegister).toHaveBeenCalledTimes(1);
   });
 
-  it("navigates to settings and agents when clicked", () => {
+  it("navigates to settings when clicked and does not render modelConfig", () => {
     const onNav = vi.fn();
 
     render(
@@ -101,8 +101,7 @@ describe("TopPanel", () => {
       </TestWrapper>
     );
 
-    fireEvent.click(screen.getByText(translate("zh", "nav.modelConfig")));
-    expect(onNav).toHaveBeenCalledWith("agents");
+    expect(screen.queryByText(translate("zh", "nav.modelConfig"))).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTitle(translate("zh", "nav.settings")));
     expect(onNav).toHaveBeenCalledWith("settings");

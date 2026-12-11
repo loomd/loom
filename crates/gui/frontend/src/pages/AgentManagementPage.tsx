@@ -18,6 +18,10 @@ interface AgentManagementPageProps {
   isSidebarCollapsed?: boolean;
   /** 点击左上角按钮切换左侧固定面板的折叠 / 展开 */
   onToggleSidebar?: () => void;
+  /** 嵌入项目工作区 Tab 时为 true，隐藏自带顶栏与窗口控制按钮 */
+  embedded?: boolean;
+  /** 独立页模式下提供返回回调（例如从无项目空状态进入时返回） */
+  onBack?: () => void;
 }
 
 interface LatestVersionState {
@@ -68,7 +72,7 @@ const AGENT_SAVE_CONFIG_FILENAMES: Record<'mcode' | 'zcode' | 'agy' | 'opencode'
   opencode: 'opencode.json',
 };
 
-export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpenTerminal, active, theme, isSidebarCollapsed, onToggleSidebar }) => {
+export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpenTerminal, active, theme, isSidebarCollapsed, onToggleSidebar, embedded = false, onBack }) => {
   const toast = useToast();
   const { t } = useI18n();
 
@@ -542,60 +546,90 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({ onOpen
   };
 
   return (
-    <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      {/* 顶部窗口拖拽栏，左上角为侧边栏折叠开关与页面标题，右侧放置窗口控制按钮 */}
-      <div
-        data-tauri-drag-region
-        style={{
-          display: 'flex',
-          alignItems: 'stretch',
-          justifyContent: 'space-between',
-          height: '38px',
-          flexShrink: 0,
-        }}
-      >
+    <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+      {/* 顶部窗口拖拽栏，左上角为侧边栏折叠开关、可选返回按钮与页面标题，右侧放置窗口控制按钮 */}
+      {!embedded && (
         <div
           data-tauri-drag-region
-          style={{ display: 'flex', gap: '6px', alignItems: 'center', alignSelf: 'stretch', paddingLeft: '4px', minWidth: 0 }}
+          style={{
+            display: 'flex',
+            alignItems: 'stretch',
+            justifyContent: 'space-between',
+            height: '38px',
+            flexShrink: 0,
+          }}
         >
-          {onToggleSidebar && (
-            <button onClick={onToggleSidebar} className="sidebar-toggle-mini-btn"
-              title={isSidebarCollapsed ? t('proj.sidebar.expand') : t('proj.sidebar.collapse')}
-              style={{ marginLeft: '0px', marginRight: '0px' }}>
-              {isSidebarCollapsed ? "▶" : "◀"}
-            </button>
-          )}
-          <h1
+          <div
             data-tauri-drag-region
-            onMouseDown={(e) => {
-              if (e.button === 0) {
-                getCurrentWindow().startDragging();
-              }
-            }}
-            style={{
-              margin: 0,
-              paddingLeft: onToggleSidebar ? '2px' : '16px',
-              fontSize: '13px',
-              fontWeight: 600,
-              lineHeight: 1,
-              color: 'var(--text-primary)',
-              userSelect: 'none',
-              cursor: 'default',
-              whiteSpace: 'nowrap',
-            }}
-          >{t('agents.title')}</h1>
+            style={{ display: 'flex', gap: '6px', alignItems: 'center', alignSelf: 'stretch', paddingLeft: '4px', minWidth: 0 }}
+          >
+            {onToggleSidebar && (
+              <button onClick={onToggleSidebar} className="sidebar-toggle-mini-btn"
+                title={isSidebarCollapsed ? t('proj.sidebar.expand') : t('proj.sidebar.collapse')}
+                style={{ marginLeft: '0px', marginRight: '0px' }}>
+                {isSidebarCollapsed ? "▶" : "◀"}
+              </button>
+            )}
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                title={t('agents.btn.back')}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '3px 8px',
+                  marginLeft: onToggleSidebar ? '2px' : '10px',
+                  borderRadius: 'var(--radius-sm, 4px)',
+                  border: '1px solid var(--border-subtle)',
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-secondary)',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  fontWeight: 500,
+                  lineHeight: 1.2,
+                  flexShrink: 0,
+                }}
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="15 18 9 12 15 6" />
+                </svg>
+                <span>{t('agents.btn.back')}</span>
+              </button>
+            )}
+            <h1
+              data-tauri-drag-region
+              onMouseDown={(e) => {
+                if (e.button === 0) {
+                  getCurrentWindow().startDragging();
+                }
+              }}
+              style={{
+                margin: 0,
+                paddingLeft: (onToggleSidebar || onBack) ? '2px' : '16px',
+                fontSize: '13px',
+                fontWeight: 600,
+                lineHeight: 1,
+                color: 'var(--text-primary)',
+                userSelect: 'none',
+                cursor: 'default',
+                whiteSpace: 'nowrap',
+              }}
+            >{t('agents.title')}</h1>
+          </div>
+          <div style={{ display: 'flex', gap: '2px', alignItems: 'stretch', alignSelf: 'stretch' }}>
+            <WindowControlButtons />
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: '2px', alignItems: 'stretch', alignSelf: 'stretch' }}>
-          <WindowControlButtons />
-        </div>
-      </div>
+      )}
 
       {/* 滚动内容区 */}
       <div className="guide-scroll-container">
-        <div data-tauri-drag-region style={{ maxWidth: '1200px', margin: '0 auto', color: 'var(--text-primary)', minWidth: 0 }}>
-          <div data-tauri-drag-region style={{ marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div data-tauri-drag-region style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-              <p data-tauri-drag-region style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '13px', minWidth: 0, flex: '1 1 260px' }}>
+        <div data-tauri-drag-region={embedded ? undefined : ''} style={{ maxWidth: '1200px', margin: '0 auto', color: 'var(--text-primary)', minWidth: 0 }}>
+          <div data-tauri-drag-region={embedded ? undefined : ''} style={{ marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div data-tauri-drag-region={embedded ? undefined : ''} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+              <p data-tauri-drag-region={embedded ? undefined : ''} style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '13px', minWidth: 0, flex: '1 1 260px' }}>
                 {t('agents.subtitle')}
               </p>
               <button

@@ -6,7 +6,7 @@ import { useOptionalI18n } from '../I18nContext';
 export interface ConsoleTab {
   id: string;
   title: string;
-  type: 'overview' | 'terminal' | 'editor' | 'agents-skills';
+  type: 'overview' | 'terminal' | 'editor' | 'agents-skills' | 'model-config';
   cwd: string;
   command?: string;
   isOpencode?: boolean;

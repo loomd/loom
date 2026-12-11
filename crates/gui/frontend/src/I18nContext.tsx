@@ -460,7 +460,9 @@ const zhDict: Dictionary = {
 	"proj.newTerminal": "新终端",
 	"proj.btn.spawn": "派生",
 	"proj.tab.skills": "技能管理",
+	"proj.tab.modelConfig": "模型配置",
 	"proj.launcher.blankTerminal": "空白终端",
+	"proj.launcher.modelConfig": "模型配置",
 	"proj.launcher.skills": "技能管理",
 	"proj.agent.card.status": "状态",
 	"proj.agent.card.pid": "PID",
@@ -753,7 +755,8 @@ const zhDict: Dictionary = {
 
 	// Model Config (AgentManagementPage)
 	"agents.title": "模型配置",
-	"agents.subtitle": "安装并配置 Agent（MiniMax Code / ZCode / Antigravity CLI / OpenCode）自动注入模型",
+	"agents.btn.back": "返回",
+	"agents.subtitle": "安装并配置 Agent（MiniMax Code / ZCode / Antigravity CLI / OpenCode）自动注入模型（全局生效）",
 	"agents.reDetect": "重新检测",
 	"agents.detecting": "检测中...",
 	"agents.readyBanner": "当前已支持 Agent 直接配置 Loom，欢迎使用",
@@ -1521,7 +1524,9 @@ const enDict: Dictionary = {
 	"proj.newTerminal": "New Terminal",
 	"proj.btn.spawn": "Spawn",
 	"proj.tab.skills": "Skill Management",
+	"proj.tab.modelConfig": "Model Config",
 	"proj.launcher.blankTerminal": "Blank Terminal",
+	"proj.launcher.modelConfig": "Model Config",
 	"proj.launcher.skills": "Skill Management",
 	"proj.agent.card.status": "Status",
 	"proj.agent.card.pid": "PID",
@@ -1815,7 +1820,8 @@ const enDict: Dictionary = {
 
 	// Model Config (AgentManagementPage)
 	"agents.title": "Model Config",
-	"agents.subtitle": "Install & configure Agents (MiniMax Code / ZCode / Antigravity CLI / OpenCode) with automatic model injection",
+	"agents.btn.back": "Back",
+	"agents.subtitle": "Install & configure Agents (MiniMax Code / ZCode / Antigravity CLI / OpenCode) with automatic model injection (applies globally)",
 	"agents.reDetect": "Re-detect",
 	"agents.detecting": "Detecting...",
 	"agents.readyBanner": "Agents can now configure Loom directly. Welcome!",

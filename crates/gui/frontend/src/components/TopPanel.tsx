@@ -184,31 +184,6 @@ export function TopPanel({
         {onNavigate && (
           <div style={{ display: "flex", alignItems: "center", gap: "4px", paddingRight: "4px" }}>
             <div
-              onClick={() => onNavigate("agents")}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                padding: "3px 8px",
-                height: "24px",
-                cursor: "pointer",
-                borderRadius: "5px",
-                fontSize: "12px",
-                background: page === "agents" ? "var(--accent-purple)" : "transparent",
-                color: page === "agents" ? "#ffffff" : "var(--text-secondary)",
-                transition: "background-color 0.15s ease",
-              }}
-              title={t("nav.modelConfig")}
-              onMouseEnter={(e) => {
-                if (page !== "agents") e.currentTarget.style.background = "var(--bg-elevated)";
-              }}
-              onMouseLeave={(e) => {
-                if (page !== "agents") e.currentTarget.style.background = "transparent";
-              }}
-            >
-              {t("nav.modelConfig")}
-            </div>
-            <div
               onClick={() => onNavigate("settings")}
               style={{
                 display: "inline-flex",

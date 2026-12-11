@@ -56,8 +56,6 @@ interface Props {
 	onShellBorderWidthChange?: (width: string) => void;
 	hermesEnabled?: boolean;
 	onHermesEnabledChange?: (enabled: boolean) => void;
-	agentsGuideEnabled?: boolean;
-	onAgentsGuideEnabledChange?: (enabled: boolean) => void;
 }
 
 const PRESETS = [
@@ -260,8 +258,6 @@ export default function GeneralSettingsTab({
 	onShellBorderWidthChange,
 	hermesEnabled = false,
 	onHermesEnabledChange,
-	agentsGuideEnabled = true,
-	onAgentsGuideEnabledChange,
 }: Props) {
 	const { t, language, setLanguage } = useI18n();
 	const toast = useToast();
@@ -2089,68 +2085,6 @@ export default function GeneralSettingsTab({
 									position: "absolute",
 									top: "2px",
 									left: hermesEnabled ? "26px" : "2px",
-									width: "18px",
-									height: "18px",
-									borderRadius: "50%",
-									background: "#fff",
-									transition: "all 200ms ease",
-									boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
-								}}
-							/>
-						</button>
-					</div>
-
-					{/* Agent Guide Toggle */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-						}}
-					>
-						<div>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 500,
-									color: "var(--text-primary)",
-								}}
-							>
-								{t("nav.modelConfig")}
-							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginTop: "4px",
-								}}
-							>
-								{t("nav.modelConfig.desc")}
-							</div>
-						</div>
-						<button
-							onClick={() => onAgentsGuideEnabledChange?.(!agentsGuideEnabled)}
-							style={{
-								background: agentsGuideEnabled
-									? "var(--accent-purple)"
-									: "var(--bg-elevated)",
-								border: agentsGuideEnabled
-									? "1px solid var(--accent-purple)"
-									: "1px solid var(--border-mid)",
-								borderRadius: "20px",
-								width: "48px",
-								height: "24px",
-								position: "relative",
-								cursor: "pointer",
-								transition: "all 200ms ease",
-								padding: 0,
-							}}
-						>
-							<span
-								style={{
-									position: "absolute",
-									top: "2px",
-									left: agentsGuideEnabled ? "26px" : "2px",
 									width: "18px",
 									height: "18px",
 									borderRadius: "50%",

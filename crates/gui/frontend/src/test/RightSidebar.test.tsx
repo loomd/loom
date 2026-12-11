@@ -113,14 +113,13 @@ describe("RightSidebar", () => {
     expect(settingsItems.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("respects hermesEnabled and agentsEnabled switches", async () => {
+  it("respects hermesEnabled switch and does not render modelConfig entry", async () => {
     await renderSidebar({
       onHermesClick: vi.fn(),
-      onAgentsClick: vi.fn(),
       hermesEnabled: false,
-      agentsEnabled: false,
     });
     expect(screen.queryByText("Hermes")).not.toBeInTheDocument();
+    expect(screen.queryByText("模型配置")).not.toBeInTheDocument();
     expect(screen.queryByText("配置引导")).not.toBeInTheDocument();
   });
 

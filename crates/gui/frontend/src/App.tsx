@@ -45,13 +45,16 @@ import { listen } from "@tauri-apps/api/event";
 import type { Template, AgentNotificationPayload, Page } from "./types";
 import { projectPathKey } from "./utils";
 
-function EmptyState({ onAdd, t }: { onAdd: () => void; t: (key: string) => string }) {
+function EmptyState({ onAdd, onOpenModelConfig, t }: { onAdd: () => void; onOpenModelConfig: () => void; t: (key: string) => string }) {
 	return (
 		<div className="empty-state-card" style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px", padding: "60px", backgroundColor: "var(--bg-card)", borderRadius: "var(--radius-md)", border: "1px dashed var(--border-subtle)", textAlign: "center", margin: "40px auto", maxWidth: "600px" }}>
 			<div style={{ fontSize: "3rem" }}>📁</div>
 			<h2>{t("proj.empty.noProjects")}</h2>
 			<p style={{ maxWidth: "400px", color: "var(--text-tertiary)", fontSize: "0.9rem" }}>{t("proj.empty.desc")}</p>
-			<button className="btn-primary" data-tour-target="new-project-btn" onClick={onAdd}>{t("proj.btn.new")}</button>
+			<div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "12px", flexWrap: "wrap" }}>
+				<button className="btn btn-primary" data-tour-target="new-project-btn" onClick={onAdd}>{t("proj.btn.new")}</button>
+				<button className="btn btn-ghost" onClick={onOpenModelConfig}>{t("nav.modelConfig")}</button>
+			</div>
 		</div>
 	);
 }
@@ -219,10 +222,6 @@ function App() {
 		const saved = safeGetItem("loom_hermes_enabled");
 		return saved === "true";
 	});
-	const [agentsGuideEnabled, setAgentsGuideEnabled] = useState<boolean>(() => {
-		const saved = safeGetItem("loom_agents_guide_enabled");
-		return saved !== null ? saved === "true" : true;
-	});
 	const [rightPanelEnabled, setRightPanelEnabled] = useState<boolean>(() => {
 		const saved = safeGetItem("loom_right_panel_enabled");
 		if (saved !== null) return saved === "true";
@@ -304,9 +303,6 @@ function App() {
 	useEffect(() => {
 		safeSetItem("loom_hermes_enabled", hermesEnabled.toString());
 	}, [hermesEnabled]);
-	useEffect(() => {
-		safeSetItem("loom_agents_guide_enabled", agentsGuideEnabled.toString());
-	}, [agentsGuideEnabled]);
 	useEffect(() => {
 		safeSetItem("loom_right_panel_enabled", rightPanelEnabled.toString());
 		apiSetRightPanelEnabled(rightPanelEnabled).catch(() => {});
@@ -485,13 +481,6 @@ function App() {
 			setPage("workspace");
 		}
 	}, [page, setHermesEnabled, setPage]);
-
-	const handleAgentsGuideEnabledChange = useCallback((enabled: boolean) => {
-		setAgentsGuideEnabled(enabled);
-		if (!enabled && page === "agents") {
-			setPage("workspace");
-		}
-	}, [page, setAgentsGuideEnabled, setPage]);
 
 	const handleFloatingSidebarEnabledChange = useCallback((enabled: boolean) => {
 		if (!enabled && !sidebarCollapseEnabled) {
@@ -715,11 +704,9 @@ function App() {
 						compositeStates={compositeStates}
 						onProjectSelect={navigateToPage}
 						onSettingsClick={() => setPage("settings")}
-						onAgentsClick={() => setPage("agents")}
 						onConsoleClick={() => setPage("console")}
 						onHermesClick={() => setPage("hermes")}
 						hermesEnabled={hermesEnabled}
-						agentsEnabled={agentsGuideEnabled}
 						onAddClick={() => p.setShowModal(true)}
 						onDragStart={p.handleDragStart} onDragOver={p.handleDragOver}
 						onDragLeave={p.handleDragLeave} onDrop={p.handleDrop} onDragEnd={p.handleDragEnd}
@@ -730,7 +717,7 @@ function App() {
 				mainContent={
 					<>
 						<div style={{ display: page === "workspace" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
-							{p.projects.length === 0 ? <EmptyState onAdd={() => p.setShowModal(true)} t={t} /> : (
+							{p.projects.length === 0 ? <EmptyState onAdd={() => p.setShowModal(true)} onOpenModelConfig={() => setPage("agents")} t={t} /> : (
 								p.projects.map((proj) => (
 									<div key={proj.id} style={{ display: proj.id === p.selectedProjectId ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
 										<ProjectWorkspace isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} project={proj} isVisible={page === "workspace" && proj.id === p.selectedProjectId} onUnregisterProject={p.handleUnregisterProject} theme={theme.theme} fontSize={theme.terminalFontSize} fontFamily={theme.effectiveTerminalFontFamily} bottomPanelEmbedded={false} bottomPanelHeight={0} shellBorderEnabled={shellBorderEnabled} shellBorderColor={shellBorderColor} shellBorderWidth={shellBorderWidth} />
@@ -785,12 +772,10 @@ function App() {
 								onShellBorderWidthChange={handleShellBorderWidthChange}
 								hermesEnabled={hermesEnabled}
 								onHermesEnabledChange={handleHermesEnabledChange}
-								agentsGuideEnabled={agentsGuideEnabled}
-								onAgentsGuideEnabledChange={handleAgentsGuideEnabledChange}
 							/>
 						</div>
 						<div style={{ display: page === "agents" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
-							<AgentManagementPage active={page === "agents"} theme={theme.theme} isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} onOpenTerminal={(cmd) => {
+							<AgentManagementPage active={page === "agents"} theme={theme.theme} isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} onBack={p.projects.length === 0 ? () => setPage("workspace") : undefined} onOpenTerminal={(cmd) => {
 								if (p.selectedProjectId) {
 									setPage("workspace");
 									setTimeout(() => {
@@ -821,11 +806,9 @@ function App() {
 							compositeStates={compositeStates}
 							onProjectSelect={navigateToPage}
 							onSettingsClick={() => setPage("settings")}
-							onAgentsClick={() => setPage("agents")}
 							onConsoleClick={() => setPage("console")}
 							onHermesClick={() => setPage("hermes")}
 							hermesEnabled={hermesEnabled}
-							agentsEnabled={agentsGuideEnabled}
 							onAddClick={() => p.setShowModal(true)}
 							onDragStart={p.handleDragStart}
 							onDragOver={p.handleDragOver}
@@ -868,7 +851,27 @@ function App() {
 				<WhatsNewDialog entries={whatsNewState.entries} t={t} onClose={dismissWhatsNew} />
 			)}
 			{p.showModal && (
-				<NewProjectModal t={t} newProjName={p.newProjName} newProjPath={p.newProjPath} creating={p.creating} onNameChange={p.setNewProjName} onPathChange={p.setNewProjPath} onBrowse={p.handleBrowseFolder} onRegister={() => p.handleRegisterProject(setPage)} onCancel={() => p.setShowModal(false)} onGoAgents={() => setPage("agents")} />
+				<NewProjectModal
+					t={t}
+					newProjName={p.newProjName}
+					newProjPath={p.newProjPath}
+					creating={p.creating}
+					onNameChange={p.setNewProjName}
+					onPathChange={p.setNewProjPath}
+					onBrowse={p.handleBrowseFolder}
+					onRegister={() => p.handleRegisterProject(setPage)}
+					onCancel={() => p.setShowModal(false)}
+					onGoAgents={() => {
+						if (p.projects.length > 0 && p.selectedProjectId) {
+							setPage("workspace");
+							setTimeout(() => {
+								window.dispatchEvent(new Event("loom-open-model-config"));
+							}, 0);
+						} else {
+							setPage("agents");
+						}
+					}}
+				/>
 			)}
 			
 			{showSpawnPanel && (
