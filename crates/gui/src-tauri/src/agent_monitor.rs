@@ -536,9 +536,11 @@ pub fn is_zcode_session_id(session_id: &str) -> bool {
     session_id.starts_with(ZCODE_SESSION_PREFIX)
 }
 
-/// zcode 回合超过该时长仍没有任何新事件即视为不再进行
-/// （进程被强杀时不会写结束事件，需要兜底清理）。
-const ZCODE_TURN_STALE_MS: i64 = 2 * 60 * 60 * 1000;
+/// zcode 会话超过该时长没有写出**任何**日志行（含非回合事件）即视为宿主进程已消亡：
+/// 进程被强杀时不会写 `turn.completed`，需要兜底清理幽灵回合。实机统计显示存活
+/// 进程即使阻塞在长工具调用上，会话内部静默也不超过约 5 分钟（工具执行期间仍有
+/// 其它事件落日志），因此 30 分钟阈值不会误伤真实在飞回合。
+const ZCODE_TURN_STALE_MS: i64 = 30 * 60 * 1000;
 
 /// 读取 zcode 运行时日志目录（`~/.zcode/cli/log`）。
 fn get_zcode_log_dir() -> Option<PathBuf> {
@@ -590,6 +592,27 @@ fn parse_iso8601_utc_ms(ts: &str) -> Option<i64> {
     Some((days * 86400 + hour * 3600 + minute * 60 + second) * 1000 + millis)
 }
 
+/// 从日志行里轻量提取 `"timestamp":"..."` 字段（不做整行 JSON 解析）。
+/// 仅用于观察名单会话的非回合事件时间戳采集，这部分行数量大且无须结构化。
+fn extract_log_timestamp_ms(line: &str) -> Option<i64> {
+    const KEY: &str = "\"timestamp\":\"";
+    let idx = line.find(KEY)?;
+    let rest = &line[idx + KEY.len()..];
+    let end = rest.find('"')?;
+    parse_iso8601_utc_ms(&rest[..end])
+}
+
+/// 回合对宿主 PTY 的新鲜度闸门：回合最后一次事件时间早于本 PTY 的创建时间，
+/// 说明它是别的（很可能已被强杀的）进程留下的残影，不应以本终端视角点亮绿灯。
+/// 否则新开的终端会因为认领到幽灵回合而「还没对话就绿灯」，旧卡片则绿灯凝固。
+/// `spawn_time` 为 None（无 PTY 上下文的工作区级轮询）时保持旧行为不设闸。
+fn zcode_turn_alive_for_pty(last_event_at: i64, spawn_time: Option<i64>) -> bool {
+    match spawn_time {
+        Some(spawn) => last_event_at >= spawn,
+        None => true,
+    }
+}
+
 /// zcode 回合生命周期事件分类。
 #[derive(Clone, Copy, PartialEq)]
 enum ZcodeTurnEvent {
@@ -619,13 +642,17 @@ fn classify_zcode_turn_event(event: &str) -> Option<ZcodeTurnEvent> {
 /// 这里跨轮询保留在飞回合，直到日志里出现对应的 `turn.completed` / `turn.failed`。
 static ZCODE_TURN_ACTIVITY: OnceLock<Mutex<HashMap<String, (i64, i64)>>> = OnceLock::new();
 
-/// 扫描 zcode 运行时日志，返回「已开始但未结束」的回合：`session_id -> 回合起始时间戳(ms)`。
+/// 扫描 zcode 运行时日志，返回「已开始但未结束」的回合：
+/// `session_id -> (回合起始时间戳ms, 最近一次活动ms)`。
 ///
 /// zcode 的 `turn_usage` / `model_usage` / `tool_usage` 都是回合结束后才落库，
 /// 回合进行中数据库没有任何 running 记录；真正能实时反映工作状态的是运行时日志里
 /// 成对出现的 `turn.started` 与 `turn.completed` / `turn.failed` 事件。
+/// 对已在观察名单里的会话，还会采集其**任意**日志事件（model/tool/phase 之外的行）
+/// 来推进活动时间戳：被强杀的进程此后不再写任何行，静默超过阈值即可即时判死，
+/// 无需等漫长的兜底时限。
 /// 日志不可用时返回 None，由调用方退化为按会话更新时间判断。
-fn zcode_busy_turns() -> Option<HashMap<String, i64>> {
+fn zcode_busy_turns() -> Option<HashMap<String, (i64, i64)>> {
     let log_dir = get_zcode_log_dir()?;
 
     let mut files: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
@@ -658,6 +685,15 @@ fn zcode_busy_turns() -> Option<HashMap<String, i64>> {
     }
     files.sort_by_key(|f| f.0);
 
+    // 跨轮询持久表在扫描前先取锁：其键集合作为「观察名单」，
+    // 名单内会话的任意日志事件都用于推进活动时间戳（幽灵即时判死的输入）。
+    let mut activity = ZCODE_TURN_ACTIVITY
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let watch_ids: Vec<String> = activity.keys().cloned().collect();
+    let mut last_any: HashMap<String, i64> = HashMap::new();
+
     // 每个会话在尾部窗口内最后一次出现的回合生命周期事件
     let mut last_event: HashMap<String, (ZcodeTurnEvent, i64)> = HashMap::new();
 
@@ -680,6 +716,20 @@ fn zcode_busy_turns() -> Option<HashMap<String, i64>> {
         };
 
         for line in tail.lines() {
+            // 观察名单会话的非回合事件也要记账（廉价子串预筛，仅名单非空时）
+            if !watch_ids.is_empty() && line.contains("sess_") {
+                for wid in &watch_ids {
+                    if line.contains(wid.as_str()) {
+                        if let Some(ts) = extract_log_timestamp_ms(line) {
+                            let e = last_any.entry(wid.clone()).or_insert(ts);
+                            if ts > *e {
+                                *e = ts;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
             // 先做廉价的字符串预筛，避免对绝大多数行做 JSON 解析
             if !line.contains("turn.") {
                 continue;
@@ -711,10 +761,6 @@ fn zcode_busy_turns() -> Option<HashMap<String, i64>> {
 
     // 跨轮询合并：回合开始的记为在飞，回合结束的清除，
     // 进行中（阶段事件）的刷新最近活动时间。
-    let mut activity = ZCODE_TURN_ACTIVITY
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
     for (session_id, (kind, ts)) in last_event {
         match kind {
             ZcodeTurnEvent::Completed => {
@@ -732,18 +778,22 @@ fn zcode_busy_turns() -> Option<HashMap<String, i64>> {
         }
     }
 
-    // 兜底清理：进程被强杀时不会写结束事件
+    // 任意日志事件推进活动时间：只要会话仍在写日志，宿主进程就活着，
+    // 长时间没有阶段事件的回合（如卡在超大工具输出）不算幽灵、也不该被兜底误清。
+    for (sid, entry) in activity.iter_mut() {
+        if let Some(any_ts) = last_any.get(sid) {
+            if *any_ts > entry.1 {
+                entry.1 = *any_ts;
+            }
+        }
+    }
+
+    // 兜底清理：进程被强杀时不会写结束事件，此后该会话日志完全静默；
+    // 静默超过阈值即视为宿主已死，立刻摘除条目。
     let now = now_ms();
     activity.retain(|_, (_, last_at)| now - *last_at <= ZCODE_TURN_STALE_MS);
 
-    let mut busy: HashMap<String, i64> = HashMap::new();
-    for (session_id, (started_at, _)) in activity.iter() {
-        let entry = busy.entry(session_id.clone()).or_insert(*started_at);
-        if *entry < *started_at {
-            *entry = *started_at;
-        }
-    }
-    Some(busy)
+    Some(activity.clone())
 }
 
 /// 从 opencode、mcode 或 agy 本地数据库查询指定 session 的真实标题
@@ -943,10 +993,26 @@ pub fn cleanup_pty(pty_session_id: &str) {
     }
     if let Some(cache) = SESSION_CACHE.get() {
         if let Some((sess_id, _)) = cache.lock().unwrap().remove(pty_session_id) {
+            let mut owned_by_this_pty = true;
             if let Some(owners) = SESSION_OWNER.get() {
                 let mut owners_guard = owners.lock().unwrap();
-                if owners_guard.get(&sess_id).map(|s| s.as_str()) == Some(pty_session_id) {
-                    owners_guard.remove(&sess_id);
+                match owners_guard.get(&sess_id).map(|s| s.as_str()) {
+                    Some(id) if id == pty_session_id => {
+                        owners_guard.remove(&sess_id);
+                    }
+                    Some(_) => owned_by_this_pty = false,
+                    None => {}
+                }
+            }
+            // PTY 关闭即其子进程消亡（Job Object / ConPTY 回收），但强杀不会写
+            // turn.completed —— 本 PTY 持有的会话在飞回合立刻摘除，避免镜像卡片
+            // 绿灯凝固到兜底时限才自愈。
+            if owned_by_this_pty && is_zcode_session_id(&sess_id) {
+                if let Some(activity) = ZCODE_TURN_ACTIVITY.get() {
+                    activity
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&sess_id);
                 }
             }
             clear_last_known_state(&sess_id);
@@ -1488,7 +1554,7 @@ impl AgentMonitor {
             }
             Some((sid, SessionSource::Zcode)) => {
                 if let Some(conn) = zcode_conn {
-                    self.poll_zcode_session(conn, &sid)
+                    self.poll_zcode_session(conn, &sid, None)
                 } else {
                     Some(waiting())
                 }
@@ -1551,10 +1617,13 @@ impl AgentMonitor {
         let is_mcode = agent_type.is_none_or(|t| t.eq_ignore_ascii_case("mcode"));
         let is_zcode = agent_type.is_none_or(|t| t.eq_ignore_ascii_case("zcode"));
 
+        // PTY 创建时间提前读取：zcode 的在飞回合要按它做新鲜度闸门（见 poll_zcode_session）
+        let pty_spawn_time = spawns.lock().unwrap().get(pty_session_id).copied();
+
         let poll_by_sid = |sid: &str| -> Option<AgentStateInfo> {
             if is_zcode_session_id(sid) {
                 if let Some(conn) = zcode_conn {
-                    return self.poll_zcode_session(conn, sid);
+                    return self.poll_zcode_session(conn, sid, pty_spawn_time);
                 }
             }
             if is_uuid_format(sid) || (opencode_conn.is_none() && mcode_conn.is_none()) {
@@ -1577,7 +1646,7 @@ impl AgentMonitor {
                 return self.poll_agy_session(conn, sid);
             }
             if let Some(conn) = zcode_conn {
-                return self.poll_zcode_session(conn, sid);
+                return self.poll_zcode_session(conn, sid, pty_spawn_time);
             }
             Some(waiting())
         };
@@ -1747,8 +1816,7 @@ impl AgentMonitor {
             });
         }
 
-        let spawn_time_opt = spawns.lock().unwrap().get(pty_session_id).copied();
-        let spawn_time = spawn_time_opt.unwrap_or(0);
+        let spawn_time = pty_spawn_time.unwrap_or(0);
 
         // 3. Find the best candidate that can legitimately be claimed by this PTY
         let mut chosen_session: Option<(String, i64, SessionSource, AgentStateInfo)> = None;
@@ -1883,7 +1951,15 @@ impl AgentMonitor {
     /// - `part` 中存在待回答的 `AskUserQuestion` → 等待用户交互
     /// - 最近一次回合为 `error` → 异常
     /// - 其余 → 待命
-    fn poll_zcode_session(&self, conn: &Connection, session_id: &str) -> Option<AgentStateInfo> {
+    ///
+    /// `pty_spawn_time` 为宿主终端的创建时间：早于它、且此后没有任何回合事件的
+    /// 在飞记录属于别的（很可能已被强杀的）进程的残影，本终端视角不视为运行中。
+    fn poll_zcode_session(
+        &self,
+        conn: &Connection,
+        session_id: &str,
+        pty_spawn_time: Option<i64>,
+    ) -> Option<AgentStateInfo> {
         let mut session_title: Option<String> = None;
         let mut time_updated: i64 = 0;
 
@@ -1942,7 +2018,10 @@ impl AgentMonitor {
         // 已开始但未结束的回合为准；日志不可用时退化为「会话最近仍在更新」。
         let now = now_ms();
         let busy = match zcode_busy_turns() {
-            Some(busy_turns) => busy_turns.contains_key(session_id),
+            Some(turns) => turns
+                .get(session_id)
+                .map(|&(_started_at, last_at)| zcode_turn_alive_for_pty(last_at, pty_spawn_time))
+                .unwrap_or(false),
             None => time_updated > 0 && (now - time_updated) <= 10_000,
         };
 
@@ -2704,14 +2783,14 @@ mod tests {
 
         // 1. 日志里只有 turn.started（没有结束事件）→ 回合进行中
         write_log(format!("{}\n", started_event));
-        let state = monitor.poll_zcode_session(&conn, session_id).unwrap();
+        let state = monitor.poll_zcode_session(&conn, session_id, None).unwrap();
         assert_eq!(state.state, AgentState::Running);
         assert_eq!(state.session_id, session_id);
         assert_eq!(state.session_title.as_deref(), Some("zcode 任务"));
 
         // 2. 回合已结束 → 待命
         write_log(format!("{}\n{}\n", started_event, completed_event));
-        let state = monitor.poll_zcode_session(&conn, session_id).unwrap();
+        let state = monitor.poll_zcode_session(&conn, session_id, None).unwrap();
         assert_eq!(state.state, AgentState::Waiting);
 
         // 3. 存在待引导的输入 → 需要确认
@@ -2720,7 +2799,7 @@ mod tests {
              VALUES ('in_1', ?1, 'text', 'guide', '{}', 'admitted', 600)",
             rusqlite::params![session_id],
         ).unwrap();
-        let state = monitor.poll_zcode_session(&conn, session_id).unwrap();
+        let state = monitor.poll_zcode_session(&conn, session_id, None).unwrap();
         assert_eq!(state.state, AgentState::Question);
         conn.execute("DELETE FROM session_input WHERE id = 'in_1'", []).unwrap();
 
@@ -2733,7 +2812,7 @@ mod tests {
             rusqlite::params![session_id],
         ).unwrap();
         write_log(format!("{}\n", started_event));
-        let state = monitor.poll_zcode_session(&conn, session_id).unwrap();
+        let state = monitor.poll_zcode_session(&conn, session_id, None).unwrap();
         assert_eq!(state.state, AgentState::Question);
 
         // 3.2 问卷被回答后（状态变为 completed）→ 回到运行中
@@ -2742,7 +2821,7 @@ mod tests {
              WHERE id = 'p_q'",
             [],
         ).unwrap();
-        let state = monitor.poll_zcode_session(&conn, session_id).unwrap();
+        let state = monitor.poll_zcode_session(&conn, session_id, None).unwrap();
         assert_eq!(state.state, AgentState::Running);
         conn.execute("DELETE FROM part WHERE id = 'p_q'", []).unwrap();
 
@@ -2752,7 +2831,7 @@ mod tests {
             "INSERT INTO turn_usage (session_id, turn_id, status, started_at) VALUES (?1, 't2', 'error', 400)",
             rusqlite::params![session_id],
         ).unwrap();
-        let state = monitor.poll_zcode_session(&conn, session_id).unwrap();
+        let state = monitor.poll_zcode_session(&conn, session_id, None).unwrap();
         assert_eq!(state.state, AgentState::Error);
 
         match previous {
@@ -2936,6 +3015,149 @@ mod tests {
             None => std::env::remove_var("ZCODE_DATA_BASE_DIR"),
         }
         let _ = std::fs::remove_dir_all(&tmp_dir);
+        clear_zcode_turn_activity();
+    }
+
+    /// PTY 新鲜度闸门：回合最后事件早于宿主 PTY 创建时间即视为残影；无 PTY 上下文不设闸。
+    #[test]
+    fn test_zcode_turn_alive_gate_for_pty() {
+        let now = now_ms();
+        assert!(zcode_turn_alive_for_pty(now, Some(now)));
+        assert!(zcode_turn_alive_for_pty(now, None));
+        assert!(!zcode_turn_alive_for_pty(now - 60_000, Some(now)));
+    }
+
+    /// 幽灵回合不得让「比它更晚创建的终端」亮绿灯（症状：新终端没对话就运行中）。
+    #[test]
+    fn test_zcode_ghost_turn_not_green_for_newer_pty() {
+        let _lock = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        clear_zcode_turn_activity();
+
+        let conn = setup_test_zcode_db();
+        let session_id = "sess_ghost_gate";
+        conn.execute(
+            "INSERT INTO session (id, directory, parent_id, title, time_created, time_updated, time_deleted) \
+             VALUES (?1, 'd:/test/ghost', '', '幽灵', 100, 100, NULL)",
+            rusqlite::params![session_id],
+        ).unwrap();
+
+        let monitor = AgentMonitor::new();
+        let (tmp_dir, _log_path) = setup_zcode_log_dir("ghost_gate");
+        let previous = std::env::var("ZCODE_DATA_BASE_DIR").ok();
+        std::env::set_var("ZCODE_DATA_BASE_DIR", &tmp_dir);
+
+        let now = now_ms();
+        // 种子：一条 10 分钟前冻结的在飞回合（未超静默阈值，闸门是唯一防线）
+        ZCODE_TURN_ACTIVITY
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session_id.to_string(), (now - 10 * 60 * 1000, now - 10 * 60 * 1000));
+
+        // 晚于回合冻结时间创建的 PTY → 判定为残影 → 待命
+        let state = monitor.poll_zcode_session(&conn, session_id, Some(now)).unwrap();
+        assert_eq!(state.state, AgentState::Waiting);
+        // 早于回合活动的 PTY → 视为本终端在飞 → 运行中
+        let state = monitor
+            .poll_zcode_session(&conn, session_id, Some(now - 30 * 60 * 1000))
+            .unwrap();
+        assert_eq!(state.state, AgentState::Running);
+        // 无 PTY 上下文（工作区级轮询）→ 保持旧行为
+        let state = monitor.poll_zcode_session(&conn, session_id, None).unwrap();
+        assert_eq!(state.state, AgentState::Running);
+
+        match previous {
+            Some(v) => std::env::set_var("ZCODE_DATA_BASE_DIR", v),
+            None => std::env::remove_var("ZCODE_DATA_BASE_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        clear_zcode_turn_activity();
+    }
+
+    /// 静默超阈值的会话即判死（不等 2h）；仍有任意日志事件的长回合必须保留。
+    #[test]
+    fn test_zcode_busy_turns_quiet_session_dropped() {
+        let _lock = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        clear_zcode_turn_activity();
+
+        let (tmp_dir, log_path) = setup_zcode_log_dir("quiet");
+        let now = now_ms();
+        let stale = now - 35 * 60 * 1000;
+        {
+            let mut activity = ZCODE_TURN_ACTIVITY
+                .get_or_init(|| Mutex::new(HashMap::new()))
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            activity.insert("sess_quiet_dead".to_string(), (stale, stale));
+            activity.insert("sess_quiet_live".to_string(), (stale, stale));
+        }
+        // sess_quiet_live 刚写过非回合事件（进程仍活着），sess_quiet_dead 彻底静默
+        let live_line = format!(
+            r#"{{"timestamp":"{}","event":"model.request.completed","sessionId":"sess_quiet_live"}}"#,
+            iso8601_utc_now()
+        );
+        std::fs::write(&log_path, format!("{}\n", live_line)).unwrap();
+
+        let previous = std::env::var("ZCODE_DATA_BASE_DIR").ok();
+        std::env::set_var("ZCODE_DATA_BASE_DIR", &tmp_dir);
+        let busy = zcode_busy_turns().expect("应能读取运行时日志");
+        match previous {
+            Some(v) => std::env::set_var("ZCODE_DATA_BASE_DIR", v),
+            None => std::env::remove_var("ZCODE_DATA_BASE_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        assert!(busy.contains_key("sess_quiet_live"), "仍在写日志的长回合不应被误清");
+        assert!(!busy.contains_key("sess_quiet_dead"), "完全静默的幽灵回合应及时摘除");
+        clear_zcode_turn_activity();
+    }
+
+    /// PTY 关闭时立刻摘除本 PTY 持有会话的在飞回合；他人持有的会话不得误清。
+    #[test]
+    fn test_cleanup_pty_drops_ghost_activity() {
+        let _lock = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        clear_zcode_turn_activity();
+
+        let now = now_ms();
+        let my_pty = "pty-cleanup-me";
+        let my_sess = "sess_cleanup_mine";
+        let other_sess = "sess_cleanup_other";
+
+        {
+            let cache = SESSION_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+            let owners = SESSION_OWNER.get_or_init(|| Mutex::new(HashMap::new()));
+            let activity = ZCODE_TURN_ACTIVITY.get_or_init(|| Mutex::new(HashMap::new()));
+            let mut cache_guard = cache.lock().unwrap();
+            cache_guard.insert(my_pty.to_string(), (my_sess.to_string(), now));
+            cache_guard.insert("pty-another".to_string(), (other_sess.to_string(), now));
+            drop(cache_guard);
+            owners
+                .lock()
+                .unwrap()
+                .insert(my_sess.to_string(), my_pty.to_string());
+            owners
+                .lock()
+                .unwrap()
+                .insert(other_sess.to_string(), "pty-another".to_string());
+            let mut act_guard = activity.lock().unwrap();
+            act_guard.insert(my_sess.to_string(), (now, now));
+            act_guard.insert(other_sess.to_string(), (now, now));
+        }
+
+        cleanup_pty(my_pty);
+
+        let activity = ZCODE_TURN_ACTIVITY.get().unwrap().lock().unwrap();
+        assert!(!activity.contains_key(my_sess), "本 PTY 会话的幽灵回合应被立刻摘除");
+        assert!(activity.contains_key(other_sess), "他人持有会话的记录不应被误清");
+        drop(activity);
+        assert!(!SESSION_OWNER.get().unwrap().lock().unwrap().contains_key(my_sess));
+
+        // 清场，避免影响其它用例
+        if let Some(c) = SESSION_CACHE.get() {
+            c.lock().unwrap().remove("pty-another");
+        }
+        if let Some(o) = SESSION_OWNER.get() {
+            o.lock().unwrap().remove(other_sess);
+        }
         clear_zcode_turn_activity();
     }
 
