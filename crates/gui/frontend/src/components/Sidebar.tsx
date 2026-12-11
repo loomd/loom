@@ -19,6 +19,7 @@ interface SidebarProps {
 	onSettingsClick: () => void;
 	onAgentsClick?: () => void;
 	onHermesClick?: () => void;
+	onConsoleClick?: () => void;
 	hermesEnabled?: boolean;
 	agentsEnabled?: boolean;
 	onAddClick: () => void;
@@ -44,6 +45,7 @@ export default function Sidebar({
 	onSettingsClick,
 	onAgentsClick,
 	onHermesClick,
+	onConsoleClick,
 	hermesEnabled = false,
 	agentsEnabled = true,
 	onAddClick,
@@ -331,6 +333,41 @@ export default function Sidebar({
 								}}
 							>
 								{t("nav.modelConfig")}
+							</span>
+						</button>
+					)}
+					{onConsoleClick && (
+						<button
+							className={`nav-item${page === "console" ? " active" : ""}`}
+							onClick={onConsoleClick}
+							style={{
+								width: "100%",
+								textAlign: "left",
+								border: "1px solid transparent",
+								cursor: "pointer",
+								display: "flex",
+								alignItems: "center",
+								gap: "8px",
+								padding: "8px 8px",
+								borderRadius: "var(--radius-sm)",
+								transition:
+									"opacity 0.2s ease, transform 0.2s ease, border-color 0.2s ease, background-color 0.2s ease",
+							}}
+						>
+							<span
+								style={{
+									overflow: "hidden",
+									textOverflow: "ellipsis",
+									whiteSpace: "nowrap",
+									flexGrow: 1,
+									fontWeight: 400,
+									display: "inline-flex",
+									alignItems: "center",
+									lineHeight: "1.2",
+									gap: "6px",
+								}}
+							>
+								{t("nav.mcpConsole")}
 							</span>
 						</button>
 					)}

@@ -19,6 +19,7 @@ interface RightSidebarProps {
   onSettingsClick?: () => void;
   onAgentsClick?: () => void;
   onHermesClick?: () => void;
+  onConsoleClick?: () => void;
   hermesEnabled?: boolean;
   agentsEnabled?: boolean;
   onRegisterProject?: () => void;
@@ -44,6 +45,7 @@ export default function RightSidebar({
   onNavigate,
   onSettingsClick,
   onAgentsClick,
+  onConsoleClick,
   onRegisterProject,
   onAddClick,
   onDragStart,
@@ -61,6 +63,7 @@ export default function RightSidebar({
 
   const handleSettings = onSettingsClick || (() => onNavigate?.("settings"));
   const handleAgents = onAgentsClick || (() => onNavigate?.("agents"));
+  const handleConsole = onConsoleClick || (() => onNavigate?.("console"));
   const handleHermes = onHermesClick || (() => onNavigate?.("hermes"));
   const handleAdd = onAddClick || onRegisterProject;
 
@@ -283,6 +286,42 @@ export default function RightSidebar({
               }}
             >
               {t("nav.modelConfig")}
+            </span>
+          </button>
+        )}
+
+        {handleConsole && (
+          <button
+            className={`nav-item${page === "console" ? " active" : ""}`}
+            onClick={handleConsole}
+            style={{
+              width: "100%",
+              textAlign: "left",
+              border: "1px solid transparent",
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              padding: "8px 8px",
+              borderRadius: "var(--radius-sm)",
+              transition:
+                "opacity 0.2s ease, transform 0.2s ease, border-color 0.2s ease, background-color 0.2s ease",
+            }}
+          >
+            <span
+              style={{
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+                flexGrow: 1,
+                fontWeight: 400,
+                display: "inline-flex",
+                alignItems: "center",
+                lineHeight: "1.2",
+                gap: "6px",
+              }}
+            >
+              {t("nav.mcpConsole")}
             </span>
           </button>
         )}

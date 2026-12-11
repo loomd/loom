@@ -671,3 +671,36 @@ export const pullGitProject = (
 ): Promise<GitPullResult> =>
 	invoke("pull_git_project", { projectPath });
 
+
+// ─── MCP / Skill 控制台 (spec 088/090) ──────────────────────────
+import type { AgentMcpStatus, AgentSkillStatus } from "./types";
+
+export const mcpOverview = (): Promise<AgentMcpStatus[]> =>
+	invoke("mcp_overview");
+
+export const mcpUpsertEntry = (
+	agent: string,
+	name: string,
+	entry: Record<string, unknown>,
+): Promise<string> =>
+	invoke("mcp_upsert_entry", { agent, name, entry });
+
+export const mcpDeleteEntry = (agent: string, name: string): Promise<string[]> =>
+	invoke("mcp_delete_entry", { agent, name });
+
+export const mcpSetEnabled = (
+	agent: string,
+	name: string,
+	enabled: boolean,
+): Promise<string> =>
+	invoke("mcp_set_enabled", { agent, name, enabled });
+
+export const skillsOverview = (): Promise<AgentSkillStatus[]> =>
+	invoke("skills_overview");
+
+export const skillSetEnabled = (
+	agent: string,
+	name: string,
+	enabled: boolean,
+): Promise<string> =>
+	invoke("skill_set_enabled", { agent, name, enabled });

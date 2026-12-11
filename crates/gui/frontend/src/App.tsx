@@ -40,6 +40,7 @@ import {
 } from "./api";
 import { AgentManagementPage } from "./pages/AgentManagementPage";
 import HermesPage from "./pages/HermesPage";
+import McpSkillConsolePage from "./pages/McpSkillConsolePage";
 import { listen } from "@tauri-apps/api/event";
 import type { Template, AgentNotificationPayload, Page } from "./types";
 import { projectPathKey } from "./utils";
@@ -715,6 +716,7 @@ function App() {
 						onProjectSelect={navigateToPage}
 						onSettingsClick={() => setPage("settings")}
 						onAgentsClick={() => setPage("agents")}
+						onConsoleClick={() => setPage("console")}
 						onHermesClick={() => setPage("hermes")}
 						hermesEnabled={hermesEnabled}
 						agentsEnabled={agentsGuideEnabled}
@@ -802,6 +804,9 @@ function App() {
 						<div style={{ display: page === "hermes" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
 							<HermesPage projects={p.projects} active={page === "hermes"} defaultProjectId={p.selectedProjectId} isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} />
 						</div>
+						<div style={{ display: page === "console" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
+							<McpSkillConsolePage active={page === "console"} projects={p.projects} theme={theme.theme} fontSize={theme.terminalFontSize} fontFamily={theme.effectiveTerminalFontFamily} />
+						</div>
 					</>
 				}
 				rightSidebar={
@@ -817,6 +822,7 @@ function App() {
 							onProjectSelect={navigateToPage}
 							onSettingsClick={() => setPage("settings")}
 							onAgentsClick={() => setPage("agents")}
+							onConsoleClick={() => setPage("console")}
 							onHermesClick={() => setPage("hermes")}
 							hermesEnabled={hermesEnabled}
 							agentsEnabled={agentsGuideEnabled}

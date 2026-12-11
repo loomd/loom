@@ -2583,6 +2583,70 @@ async fn configure_zcode_provider(
     handle.join().map_err(|_| loom_core::i18n::msg("agent.write_thread_panic"))?
 }
 
+// ---- MCP 管理（spec 088-087a）----
+
+#[tauri::command]
+async fn mcp_overview() -> Result<Vec<loom_core::mcp::AgentMcpStatus>, String> {
+    // 用户配置目录读取为阻塞 IO，放到阻塞线程池，避免阻塞 IPC。
+    tauri::async_runtime::spawn_blocking(loom_core::mcp::mcp_overview)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn mcp_upsert_entry(
+    agent: Option<String>,
+    name: Option<String>,
+    entry: Option<serde_json::Value>,
+) -> Result<String, String> {
+    let agent = agent.unwrap_or_default();
+    let name = name.unwrap_or_default();
+    let entry = entry.ok_or_else(|| loom_core::i18n::msg("mcp.entry_not_object"))?;
+    tauri::async_runtime::spawn_blocking(move || loom_core::mcp::upsert_mcp_entry(&agent, &name, entry))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn mcp_delete_entry(agent: Option<String>, name: Option<String>) -> Result<Vec<String>, String> {
+    let agent = agent.unwrap_or_default();
+    let name = name.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || loom_core::mcp::delete_mcp_entry(&agent, &name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn mcp_set_enabled(agent: Option<String>, name: Option<String>, enabled: bool) -> Result<String, String> {
+    let agent = agent.unwrap_or_default();
+    let name = name.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || loom_core::mcp::set_mcp_enabled(&agent, &name, enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// ---- Skill 可视化（spec 090-087c）----
+
+#[tauri::command]
+async fn skills_overview() -> Result<Vec<loom_core::skill_console::AgentSkillStatus>, String> {
+    tauri::async_runtime::spawn_blocking(loom_core::skill_console::skills_overview)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn skill_set_enabled(agent: Option<String>, name: Option<String>, enabled: bool) -> Result<String, String> {
+    let agent = agent.unwrap_or_default();
+    let name = name.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || loom_core::skill_console::set_skill_enabled(&agent, &name, enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Watch loom.json for external changes (e.g. the `loom` CLI adding/removing
 /// templates) and emit a `config-changed` event so the frontend can refresh
 /// the derive panel in real time. Uses OS-level file events (notify), no polling.
@@ -3106,6 +3170,12 @@ fn main() {
             get_loom_skill_version,
             get_agent_discovery_status,
             get_agent_config_path,
+            mcp_overview,
+            mcp_upsert_entry,
+            mcp_delete_entry,
+            mcp_set_enabled,
+            skills_overview,
+            skill_set_enabled,
             check_agent_latest_version,
             fetch_provider_models,
             configure_opencode_provider,

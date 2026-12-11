@@ -1,6 +1,6 @@
 // TypeScript types matching Rust core models exactly
 
-export type Page = "workspace" | "settings" | "agents" | "hermes";
+export type Page = "workspace" | "settings" | "agents" | "hermes" | "console";
 
 export interface CliTool {
   id: string;
@@ -254,6 +254,55 @@ export interface ProjectWindowInitData {
 export interface FileReadError {
   code: 'file_not_found' | 'is_directory' | 'io_error';
   message: string;
+}
+
+// ─── MCP / Skill 控制台（spec 088/090，对齐 loom-core::mcp / skill_console）───
+
+export type McpTransport = 'stdio' | 'http' | 'unknown';
+
+export interface McpSourceView {
+  path: string;
+  role: 'primary' | 'fallback' | 'legacy';
+  read_state: 'ok' | 'missing' | 'parse_error' | 'bad_shape';
+  active: boolean;
+  writable: boolean;
+  entry_count: number;
+}
+
+export interface McpEntryView {
+  name: string;
+  transport: McpTransport;
+  target: string;
+  enabled: boolean | null;
+  source_path: string;
+  raw: Record<string, unknown>;
+}
+
+export interface AgentMcpStatus {
+  agent: string;
+  capability: 'writable' | 'unsupported';
+  toggle_supported: boolean;
+  sources: McpSourceView[];
+  entries: McpEntryView[];
+  note_code: string | null;
+  note_detail: string | null;
+}
+
+export interface SkillView {
+  name: string;
+  dir_path: string;
+  skill_md_path: string | null;
+  state: 'enabled' | 'disabled' | 'missing_md';
+  description: string | null;
+  version: string | null;
+}
+
+export interface AgentSkillStatus {
+  agent: string;
+  root_path: string;
+  root_exists: boolean;
+  editable: boolean;
+  skills: SkillView[];
 }
 
 declare global {
