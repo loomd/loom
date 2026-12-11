@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 created: 2026-12-10
 priority: high
 tags:
@@ -7,8 +7,13 @@ tags:
 - mcp
 - skill
 created_at: 2026-12-10T15:42:37.579146100Z
-updated_at: 2026-12-10T15:42:37.579146100Z
+updated_at: 2026-12-11T03:26:22.116291300Z
+transitions:
+- status: in-progress
+  at: 2026-12-11T03:26:22.116291300Z
 ---
+
+
 
 # 跨 Agent 的 MCP 与 Skill 管理
 

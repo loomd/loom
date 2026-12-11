@@ -27,6 +27,10 @@ vi.mock("../pages/AgentManagementPage", () => ({
   AgentManagementPage: () => <div data-testid="agent-management-page" />,
 }));
 
+vi.mock("../pages/McpSkillConsolePage", () => ({
+  default: () => <div data-testid="mcp-skill-console-page" />,
+}));
+
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
