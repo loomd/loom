@@ -1031,6 +1031,13 @@ const zhDict: Dictionary = {
 	"console.skillHub.msg.saved": "已保存到 Skill 中转站（点击「同步」生效）",
 	"console.skillHub.msg.removed": "已从 Skill 中转站移除，下次同步回收各 Agent 目录",
 	"console.skillHub.collectTitle": "自动收集各可写 Agent 已启用的全局 Skill 入中转站（只写 ~/.loom，不改动 Agent 目录）",
+	"console.hub.bannerTitle.mcp": "MCP 中转站",
+	"console.hub.bannerTitle.skill": "Skill 中转站",
+	"console.hub.stat.managed": "托管 {count}",
+	"console.hub.stat.allSynced": "全部已同步",
+	"console.hub.stat.conflicts": "{count} 处异常",
+	"console.hub.stat.pending": "{count} 处待同步",
+	"console.hub.fanoutLabel": "扇出状态",
 };
 
 const enDict: Dictionary = {
@@ -2086,6 +2093,13 @@ const enDict: Dictionary = {
 	"console.skillHub.msg.saved": "Saved to skill hub (press Sync to take effect)",
 	"console.skillHub.msg.removed": "Removed from skill hub; agent copies reclaimed on next sync",
 	"console.skillHub.collectTitle": "Collect enabled skills from writable agents into the hub (writes only ~/.loom, never modifies agent directories)",
+	"console.hub.bannerTitle.mcp": "MCP Hub",
+	"console.hub.bannerTitle.skill": "Skill Hub",
+	"console.hub.stat.managed": "{count} managed",
+	"console.hub.stat.allSynced": "All synced",
+	"console.hub.stat.conflicts": "{count} issues",
+	"console.hub.stat.pending": "{count} pending",
+	"console.hub.fanoutLabel": "Fan-out",
 };
 
 // eslint-disable-next-line react-refresh/only-export-components

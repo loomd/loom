@@ -681,8 +681,19 @@ const closeActiveByShortcut = useCallback(() => {
               style={{
                 gap: '6px', padding: '4px 4px', cursor: 'pointer', marginRight: '2px',
               }}>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', lineHeight: 1.3, transform: 'translateY(-0.06em)', maxWidth: tab.id === 'overview' ? '80px' : '60px' }}>
-                {tab.id === 'overview' ? t('workspace.tab.overview') : tab.title}
+              <span style={{ display: 'inline-grid', gridTemplateAreas: '"content"', placeItems: 'center' }}>
+                <span
+                  style={{
+                    gridArea: 'content',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    textAlign: 'center',
+                    maxWidth: '80px',
+                  }}
+                >
+                  {tab.id === 'overview' ? t('workspace.tab.overview') : tab.title}
+                </span>
               </span>
             </div>
           ))}

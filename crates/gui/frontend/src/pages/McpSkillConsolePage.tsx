@@ -1,11 +1,11 @@
 /**
- * MCP / Skill 控制台（spec 089-087b / 090-087c）。
+ * MCP / Skill 控制台（spec 089-087b / 090-087c / 097-ethereal-ui）。
  *
  * 固定左右均分分栏：左侧默认展示运行模板列表，点击模板直接启动 CLI Agent
  * 测试台终端（顶部 tab 标题栏可关闭，关闭后回到模板列表；页面保活期间
- * 会话不中断）；右侧为 MCP / Skill 可视化管理面板，MCP 子 tab 默认中转站、
- * 其后各 Agent，视图切换始终由用户手动控制（不随模板联动）。顶部条带支持
- * 窗口拖拽。
+ * 会话不中断）；右侧为 MCP / Skill 可视化管理面板，MCP 与 Skill 子 tab
+ * 均默认选中「中转站」，视图切换始终由用户手动控制（不随模板联动）。
+ * 顶部条带支持窗口拖拽。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
@@ -80,7 +80,6 @@ interface EntryDraft {
   managedByHub?: boolean;
 }
 
-
 const rawString = (raw: Record<string, unknown> | undefined, key: string): string => {
   const v = raw?.[key];
   return typeof v === 'string' ? v : '';
@@ -121,6 +120,95 @@ const commandToText = (raw: Record<string, unknown> | undefined): string => {
   }
   return '';
 };
+
+function summarizeHubStates(items: { states: AgentSyncState[] }[]) {
+  let conflicts = 0;
+  let pending = 0;
+  for (const item of items) {
+    for (const st of item.states) {
+      if (st.state === 'conflict' || st.state === 'env_missing' || st.state === 'invalid') {
+        conflicts += 1;
+      } else if (st.state === 'pending' || st.state === 'pending_update' || st.state === 'pending_remove') {
+        pending += 1;
+      }
+    }
+  }
+  return { total: items.length, conflicts, pending };
+}
+
+function ConsoleModalShell({
+  title,
+  saving,
+  onClose,
+  onSubmit,
+  children,
+}: {
+  title: string;
+  saving: boolean;
+  onClose: () => void;
+  onSubmit: () => void;
+  children: React.ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      className="modal-overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal ext-console-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <div className="modal-title">{title}</div>
+          <button type="button" className="btn-icon" onClick={onClose} aria-label={t('console.modal.cancel')}>
+            <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M2 2 L10 10 M10 2 L2 10" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" fill="none" />
+            </svg>
+          </button>
+        </div>
+        <div className="modal-body">{children}</div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>
+            {t('console.modal.cancel')}
+          </button>
+          <button type="button" className="btn btn-primary" disabled={saving} onClick={onSubmit}>
+            {t('console.modal.save')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function HubTargetChips({
+  agents,
+  targets,
+  onToggle,
+}: {
+  agents: string[];
+  targets: string[];
+  onToggle: (agent: string) => void;
+}) {
+  const { t } = useI18n();
+  const options = ['all', ...agents.filter((a) => a !== 'all')];
+  return (
+    <div className="form-group">
+      <div className="form-label">{t('console.hub.targets')}</div>
+      <div className="ext-chip-wrap">
+        {options.map((agent) => (
+          <button
+            key={agent}
+            type="button"
+            className={`ext-target-chip ${targets.includes(agent) ? 'active' : ''}`}
+            onClick={() => onToggle(agent)}
+          >
+            {agent === 'all' ? t('console.hub.targets.all') : agent}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function McpEntryModal({
   draft,
@@ -206,139 +294,95 @@ function McpEntryModal({
     }
   };
 
-  const labelStyle: React.CSSProperties = { fontSize: 12, opacity: 0.75, marginBottom: 4 };
-  const inputStyle: React.CSSProperties = {
-    width: '100%',
-    boxSizing: 'border-box',
-    padding: '6px 8px',
-    borderRadius: 'var(--radius-sm)',
-    border: '1px solid var(--border-color, #3f3f46)',
-    background: 'var(--bg-secondary, transparent)',
-    color: 'inherit',
-    fontFamily: 'var(--font-mono, monospace)',
-    fontSize: 12,
-  };
   const isLocal = kind === 'local';
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(0,0,0,0.5)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 1000,
-      }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ConsoleModalShell
+      title={t(draft.mode === 'add' ? 'console.modal.addTitle' : 'console.modal.editTitle', { agent: draft.agent })}
+      saving={saving}
+      onClose={onClose}
+      onSubmit={submit}
     >
-      <div
-        style={{
-          width: 460,
-          maxWidth: '92vw',
-          maxHeight: '86vh',
-          overflowY: 'auto',
-          background: 'var(--bg-primary, #18181b)',
-          color: 'var(--text-primary, inherit)',
-          borderRadius: 'var(--radius-md, 10px)',
-          border: '1px solid var(--border-color, #3f3f46)',
-          padding: 16,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 12,
-        }}
-      >
-        <div style={{ fontWeight: 600, fontSize: 14 }}>
-          {t(draft.mode === 'add' ? 'console.modal.addTitle' : 'console.modal.editTitle', {
-            agent: draft.agent,
-          })}
-        </div>
-        {draft.managedByHub && (
-          <div style={{ fontSize: 11, padding: '6px 8px', borderRadius: 'var(--radius-sm)', background: 'rgba(234,179,0,0.14)', color: '#facc15' }}>
-            {t('console.hub.managedEditWarn')}
-          </div>
-        )}
-        <div>
-          <div style={labelStyle}>{t('console.modal.name')}</div>
-          <input style={inputStyle} value={name} disabled={draft.mode === 'edit'} onChange={(e) => setName(e.target.value)} />
-        </div>
-        <div>
-          <div style={labelStyle}>{t('console.modal.kind')}</div>
-          <div style={{ display: 'flex', gap: 8 }}>
+      {draft.managedByHub && (
+        <div className="ext-modal-warn">{t('console.hub.managedEditWarn')}</div>
+      )}
+      <div className="form-group">
+        <label className="form-label">{t('console.modal.name')}</label>
+        <input
+          className="input ext-mono-input"
+          value={name}
+          disabled={draft.mode === 'edit'}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </div>
+      <div className="form-group">
+        <div className="template-modal-section-header">
+          <span className="form-label">{t('console.modal.kind')}</span>
+          <div className="template-modal-segmented">
             {(['local', 'remote'] as const).map((k) => (
               <button
                 key={k}
                 type="button"
+                className={`template-modal-seg-btn ${kind === k ? 'active' : ''}`}
                 onClick={() => setKind(k)}
-                style={{
-                  ...inputStyle,
-                  width: 'auto',
-                  flex: 1,
-                  cursor: 'pointer',
-                  background: kind === k ? 'var(--accent-color, #3b82f6)' : 'var(--bg-secondary, transparent)',
-                  color: kind === k ? '#fff' : 'inherit',
-                }}
               >
                 {t(`console.modal.kind.${k}`)}
               </button>
             ))}
           </div>
         </div>
-        {isLocal ? (
-          <div>
-            <div style={labelStyle}>{t('console.modal.command')}</div>
-            <input style={inputStyle} value={commandText} placeholder="npx -y @some/mcp-server" onChange={(e) => setCommandText(e.target.value)} />
-            <div style={{ fontSize: 11, opacity: 0.55, marginTop: 4 }}>{t('console.modal.commandHint')}</div>
-          </div>
-        ) : (
-          <div>
-            <div style={labelStyle}>{t('console.modal.url')}</div>
-            <input style={inputStyle} value={url} placeholder="https://example.com/mcp" onChange={(e) => setUrl(e.target.value)} />
-          </div>
-        )}
-        {isLocal && (
-          <div>
-            <div style={labelStyle}>{t('console.modal.env')}</div>
-            <textarea style={{ ...inputStyle, minHeight: 72, resize: 'vertical' }} value={envText} onChange={(e) => setEnvText(e.target.value)} />
-          </div>
-        )}
-        {!isLocal && (
-          <div>
-            <div style={labelStyle}>{t('console.modal.headers')}</div>
-            <textarea style={{ ...inputStyle, minHeight: 60, resize: 'vertical' }} value={headersText} onChange={(e) => setHeadersText(e.target.value)} />
-          </div>
-        )}
-        {supportsEnabled && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            {t('console.modal.enabledLabel')}
-          </label>
-        )}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" className="nav-item" style={{ padding: '6px 14px', cursor: 'pointer' }} onClick={onClose}>
-            {t('console.modal.cancel')}
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            style={{
-              padding: '6px 14px',
-              cursor: saving ? 'wait' : 'pointer',
-              borderRadius: 'var(--radius-sm)',
-              border: 'none',
-              background: 'var(--accent-color, #3b82f6)',
-              color: '#fff',
-            }}
-            onClick={submit}
-          >
-            {t('console.modal.save')}
-          </button>
-        </div>
       </div>
-    </div>
+      {isLocal ? (
+        <div className="form-group">
+          <label className="form-label">{t('console.modal.command')}</label>
+          <input
+            className="input ext-mono-input"
+            value={commandText}
+            placeholder="npx -y @some/mcp-server"
+            onChange={(e) => setCommandText(e.target.value)}
+          />
+          <div className="ext-modal-hint">{t('console.modal.commandHint')}</div>
+        </div>
+      ) : (
+        <div className="form-group">
+          <label className="form-label">{t('console.modal.url')}</label>
+          <input
+            className="input ext-mono-input"
+            value={url}
+            placeholder="https://example.com/mcp"
+            onChange={(e) => setUrl(e.target.value)}
+          />
+        </div>
+      )}
+      {isLocal && (
+        <div className="form-group">
+          <label className="form-label">{t('console.modal.env')}</label>
+          <textarea
+            className="input ext-mono-input"
+            style={{ minHeight: 74, resize: 'vertical' }}
+            value={envText}
+            onChange={(e) => setEnvText(e.target.value)}
+          />
+        </div>
+      )}
+      {!isLocal && (
+        <div className="form-group">
+          <label className="form-label">{t('console.modal.headers')}</label>
+          <textarea
+            className="input ext-mono-input"
+            style={{ minHeight: 64, resize: 'vertical' }}
+            value={headersText}
+            onChange={(e) => setHeadersText(e.target.value)}
+          />
+        </div>
+      )}
+      {supportsEnabled && (
+        <label className="ext-toggle-row">
+          <span>{t('console.modal.enabledLabel')}</span>
+          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        </label>
+      )}
+    </ConsoleModalShell>
   );
 }
 
@@ -426,162 +470,112 @@ function HubEntryModal({
     }
   };
 
-  const labelStyle: React.CSSProperties = { fontSize: 12, opacity: 0.75, marginBottom: 4 };
-  const inputStyle: React.CSSProperties = {
-    width: '100%',
-    boxSizing: 'border-box',
-    padding: '6px 8px',
-    borderRadius: 'var(--radius-sm)',
-    border: '1px solid var(--border-color, #3f3f46)',
-    background: 'var(--bg-secondary, transparent)',
-    color: 'inherit',
-    fontFamily: 'var(--font-mono, monospace)',
-    fontSize: 12,
-  };
-  const chipStyle = (selected: boolean): React.CSSProperties => ({
-    padding: '4px 12px',
-    borderRadius: 999,
-    cursor: 'pointer',
-    border: '1px solid var(--border-color, #3f3f46)',
-    background: selected ? 'var(--accent-color, #3b82f6)' : 'transparent',
-    color: selected ? '#fff' : 'inherit',
-    fontSize: 12,
-  });
   const isLocal = kind === 'local';
-  const targetOptions = ['all', ...agents.filter((a) => a !== 'all')];
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(0,0,0,0.5)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 1000,
-      }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ConsoleModalShell
+      title={t(draft.mode === 'add' ? 'console.hub.modal.addTitle' : 'console.hub.modal.editTitle')}
+      saving={saving}
+      onClose={onClose}
+      onSubmit={submit}
     >
-      <div
-        style={{
-          width: 480,
-          maxWidth: '92vw',
-          maxHeight: '86vh',
-          overflowY: 'auto',
-          background: 'var(--bg-primary, #18181b)',
-          color: 'var(--text-primary, inherit)',
-          borderRadius: 'var(--radius-md, 10px)',
-          border: '1px solid var(--border-color, #3f3f46)',
-          padding: 16,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 12,
-        }}
-      >
-        <div style={{ fontWeight: 600, fontSize: 14 }}>{t(draft.mode === 'add' ? 'console.hub.modal.addTitle' : 'console.hub.modal.editTitle')}</div>
-        <div>
-          <div style={labelStyle}>{t('console.modal.name')}</div>
-          <input style={inputStyle} value={name} disabled={draft.mode === 'edit'} onChange={(e) => setName(e.target.value)} />
-        </div>
-        <div>
-          <div style={labelStyle}>{t('console.modal.kind')}</div>
-          <div style={{ display: 'flex', gap: 8 }}>
+      <div className="form-group">
+        <label className="form-label">{t('console.modal.name')}</label>
+        <input
+          className="input ext-mono-input"
+          value={name}
+          disabled={draft.mode === 'edit'}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </div>
+      <div className="form-group">
+        <div className="template-modal-section-header">
+          <span className="form-label">{t('console.modal.kind')}</span>
+          <div className="template-modal-segmented">
             {(['local', 'remote'] as const).map((k) => (
               <button
                 key={k}
                 type="button"
+                className={`template-modal-seg-btn ${kind === k ? 'active' : ''}`}
                 onClick={() => setKind(k)}
-                style={{
-                  ...inputStyle,
-                  width: 'auto',
-                  flex: 1,
-                  cursor: 'pointer',
-                  background: kind === k ? 'var(--accent-color, #3b82f6)' : 'var(--bg-secondary, transparent)',
-                  color: kind === k ? '#fff' : 'inherit',
-                }}
               >
                 {t(`console.modal.kind.${k}`)}
               </button>
             ))}
           </div>
         </div>
-        {isLocal ? (
-          <div>
-            <div style={labelStyle}>{t('console.modal.command')}</div>
-            <input style={inputStyle} value={commandText} placeholder="npx -y @some/mcp-server" onChange={(e) => setCommandText(e.target.value)} />
-            <div style={{ fontSize: 11, opacity: 0.55, marginTop: 4 }}>{t('console.modal.commandHint')}</div>
+      </div>
+      {isLocal ? (
+        <div className="form-group">
+          <label className="form-label">{t('console.modal.command')}</label>
+          <input
+            className="input ext-mono-input"
+            value={commandText}
+            placeholder="npx -y @some/mcp-server"
+            onChange={(e) => setCommandText(e.target.value)}
+          />
+          <div className="ext-modal-hint">{t('console.modal.commandHint')}</div>
+        </div>
+      ) : (
+        <>
+          <div className="form-group">
+            <label className="form-label">{t('console.modal.url')}</label>
+            <input
+              className="input ext-mono-input"
+              value={url}
+              placeholder="https://example.com/mcp"
+              onChange={(e) => setUrl(e.target.value)}
+            />
           </div>
-        ) : (
-          <>
-            <div>
-              <div style={labelStyle}>{t('console.modal.url')}</div>
-              <input style={inputStyle} value={url} placeholder="https://example.com/mcp" onChange={(e) => setUrl(e.target.value)} />
-            </div>
-            <div>
-              <div style={labelStyle}>{t('console.hub.remoteType')}</div>
-              <div style={{ display: 'flex', gap: 8 }}>
+          <div className="form-group">
+            <div className="template-modal-section-header">
+              <span className="form-label">{t('console.hub.remoteType')}</span>
+              <div className="template-modal-segmented">
                 {(['http', 'sse'] as const).map((k) => (
-                  <button key={k} type="button" onClick={() => setRemoteType(k)} style={chipStyle(remoteType === k)}>
+                  <button
+                    key={k}
+                    type="button"
+                    className={`template-modal-seg-btn ${remoteType === k ? 'active' : ''}`}
+                    onClick={() => setRemoteType(k)}
+                  >
                     {k}
                   </button>
                 ))}
               </div>
             </div>
-          </>
-        )}
-        {isLocal && (
-          <div>
-            <div style={labelStyle}>{t('console.modal.env')}</div>
-            <textarea style={{ ...inputStyle, minHeight: 72, resize: 'vertical' }} value={envText} onChange={(e) => setEnvText(e.target.value)} />
-            <div style={{ fontSize: 11, opacity: 0.6, marginTop: 4 }}>{t('console.hub.envHint')}</div>
           </div>
-        )}
-        {!isLocal && (
-          <div>
-            <div style={labelStyle}>{t('console.modal.headers')}</div>
-            <textarea style={{ ...inputStyle, minHeight: 60, resize: 'vertical' }} value={headersText} onChange={(e) => setHeadersText(e.target.value)} />
-            <div style={{ fontSize: 11, opacity: 0.6, marginTop: 4 }}>{t('console.hub.envHint')}</div>
-          </div>
-        )}
-        <div>
-          <div style={labelStyle}>{t('console.hub.targets')}</div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {targetOptions.map((agent) => (
-              <button key={agent} type="button" style={chipStyle(targets.includes(agent))} onClick={() => toggleTarget(agent)}>
-                {agent === 'all' ? t('console.hub.targets.all') : agent}
-              </button>
-            ))}
-          </div>
+        </>
+      )}
+      {isLocal && (
+        <div className="form-group">
+          <label className="form-label">{t('console.modal.env')}</label>
+          <textarea
+            className="input ext-mono-input"
+            style={{ minHeight: 74, resize: 'vertical' }}
+            value={envText}
+            onChange={(e) => setEnvText(e.target.value)}
+          />
+          <div className="ext-modal-hint">{t('console.hub.envHint')}</div>
         </div>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          {t('console.hub.enabledLabel')}
-        </label>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" className="nav-item" style={{ padding: '6px 14px', cursor: 'pointer' }} onClick={onClose}>
-            {t('console.modal.cancel')}
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            style={{
-              padding: '6px 14px',
-              cursor: saving ? 'wait' : 'pointer',
-              borderRadius: 'var(--radius-sm)',
-              border: 'none',
-              background: 'var(--accent-color, #3b82f6)',
-              color: '#fff',
-            }}
-            onClick={submit}
-          >
-            {t('console.modal.save')}
-          </button>
+      )}
+      {!isLocal && (
+        <div className="form-group">
+          <label className="form-label">{t('console.modal.headers')}</label>
+          <textarea
+            className="input ext-mono-input"
+            style={{ minHeight: 64, resize: 'vertical' }}
+            value={headersText}
+            onChange={(e) => setHeadersText(e.target.value)}
+          />
+          <div className="ext-modal-hint">{t('console.hub.envHint')}</div>
         </div>
-      </div>
-    </div>
+      )}
+      <HubTargetChips agents={agents} targets={targets} onToggle={toggleTarget} />
+      <label className="ext-toggle-row">
+        <span>{t('console.hub.enabledLabel')}</span>
+        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+      </label>
+    </ConsoleModalShell>
   );
 }
 
@@ -647,113 +641,162 @@ function HubSkillModal({
     }
   };
 
-  const labelStyle: React.CSSProperties = { fontSize: 12, opacity: 0.75, marginBottom: 4 };
-  const inputStyle: React.CSSProperties = {
-    width: '100%',
-    boxSizing: 'border-box',
-    padding: '6px 8px',
-    borderRadius: 'var(--radius-sm)',
-    border: '1px solid var(--border-color, #3f3f46)',
-    background: 'var(--bg-secondary, transparent)',
-    color: 'inherit',
-    fontFamily: 'var(--font-mono, monospace)',
-    fontSize: 12,
-  };
-  const chipStyle = (selected: boolean): React.CSSProperties => ({
-    padding: '4px 12px',
-    borderRadius: 999,
-    cursor: 'pointer',
-    border: '1px solid var(--border-color, #3f3f46)',
-    background: selected ? 'var(--accent-color, #3b82f6)' : 'transparent',
-    color: selected ? '#fff' : 'inherit',
-    fontSize: 12,
-  });
-  const targetOptions = ['all', ...agents.filter((a) => a !== 'all')];
+  return (
+    <ConsoleModalShell
+      title={t(draft.mode === 'add' ? 'console.skillHub.modal.addTitle' : 'console.skillHub.modal.editTitle')}
+      saving={saving}
+      onClose={onClose}
+      onSubmit={submit}
+    >
+      <div className="form-group">
+        <label className="form-label">{t('console.modal.name')}</label>
+        <input
+          className="input ext-mono-input"
+          value={name}
+          disabled={draft.mode === 'edit'}
+          placeholder="my-custom-skill"
+          onChange={(e) => setName(e.target.value)}
+        />
+      </div>
+      {draft.mode === 'add' && (
+        <>
+          <div className="form-group">
+            <label className="form-label">{t('console.skillHub.description')}</label>
+            <input
+              className="input"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label">{t('console.skillHub.body')}</label>
+            <textarea
+              className="input ext-mono-input"
+              style={{ minHeight: 96, resize: 'vertical' }}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+            />
+          </div>
+        </>
+      )}
+      <HubTargetChips agents={agents} targets={targets} onToggle={toggleTarget} />
+      <label className="ext-toggle-row">
+        <span>{t('console.hub.enabledLabel')}</span>
+        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+      </label>
+    </ConsoleModalShell>
+  );
+}
+
+function HubCommandBar({
+  kind,
+  items,
+  syncing,
+  collecting,
+  collectTitle,
+  refreshTitle,
+  onReload,
+  onCollect,
+  onSync,
+}: {
+  kind: 'mcp' | 'skill';
+  items: { states: AgentSyncState[] }[];
+  syncing: boolean;
+  collecting: boolean;
+  collectTitle: string;
+  refreshTitle?: string;
+  onReload: () => void;
+  onCollect: () => void;
+  onSync: () => void;
+}) {
+  const { t } = useI18n();
+  const stats = useMemo(() => summarizeHubStates(items), [items]);
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(0,0,0,0.5)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 1000,
-      }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        style={{
-          width: 480,
-          maxWidth: '92vw',
-          maxHeight: '86vh',
-          overflowY: 'auto',
-          background: 'var(--bg-primary, #18181b)',
-          color: 'var(--text-primary, inherit)',
-          borderRadius: 'var(--radius-md, 10px)',
-          border: '1px solid var(--border-color, #3f3f46)',
-          padding: 16,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 12,
-        }}
-      >
-        <div style={{ fontWeight: 600, fontSize: 14 }}>
-          {t(draft.mode === 'add' ? 'console.skillHub.modal.addTitle' : 'console.skillHub.modal.editTitle')}
+    <div className="ext-hub-banner">
+      <div className="ext-hub-summary">
+        <div className="ext-hub-title-group">
+          <span className="ext-hub-title">
+            {t(kind === 'mcp' ? 'console.hub.bannerTitle.mcp' : 'console.hub.bannerTitle.skill')}
+          </span>
+          <span className="ext-stat-pill">{t('console.hub.stat.managed', { count: String(stats.total) })}</span>
+          {stats.total > 0 && stats.conflicts === 0 && stats.pending === 0 && (
+            <span className="ext-stat-pill ok">{t('console.hub.stat.allSynced')}</span>
+          )}
+          {stats.conflicts > 0 && (
+            <span className="ext-stat-pill danger">
+              {t('console.hub.stat.conflicts', { count: String(stats.conflicts) })}
+            </span>
+          )}
+          {stats.pending > 0 && (
+            <span className="ext-stat-pill warn">
+              {t('console.hub.stat.pending', { count: String(stats.pending) })}
+            </span>
+          )}
         </div>
-        <div>
-          <div style={labelStyle}>{t('console.modal.name')}</div>
-          <input style={inputStyle} value={name} disabled={draft.mode === 'edit'} placeholder="my-custom-skill" onChange={(e) => setName(e.target.value)} />
-        </div>
-        {draft.mode === 'add' && (
-          <>
-            <div>
-              <div style={labelStyle}>{t('console.skillHub.description')}</div>
-              <input style={inputStyle} value={description} onChange={(e) => setDescription(e.target.value)} />
-            </div>
-            <div>
-              <div style={labelStyle}>{t('console.skillHub.body')}</div>
-              <textarea style={{ ...inputStyle, minHeight: 96, resize: 'vertical' }} value={body} onChange={(e) => setBody(e.target.value)} />
-            </div>
-          </>
+      </div>
+      <div className="ext-hub-actions">
+        <button
+          type="button"
+          className="ext-btn-tool"
+          disabled={syncing || collecting}
+          title={refreshTitle}
+          onClick={onReload}
+        >
+          {t('console.reload')}
+        </button>
+        <button
+          type="button"
+          className="ext-btn-tool"
+          disabled={collecting}
+          title={collectTitle}
+          onClick={onCollect}
+        >
+          {collecting ? t('console.hub.collecting') : t('console.hub.collect')}
+        </button>
+        <button
+          type="button"
+          className="ext-btn-sync"
+          disabled={syncing}
+          onClick={onSync}
+        >
+          {syncing ? t('console.hub.syncing') : t('console.hub.sync')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function FanoutStatusBar({ states }: { states: AgentSyncState[] }) {
+  const { t } = useI18n();
+  return (
+    <div className="ext-fanout-bar">
+      <span className="ext-fanout-label">{t('console.hub.fanoutLabel')}</span>
+      <div className="ext-fanout-pills">
+        {states.length === 0 ? (
+          <span className="ext-modal-hint">{t('console.hub.noTargets')}</span>
+        ) : (
+          states.map((st) => {
+            const toneClass =
+              st.state === 'synced'
+                ? 'ok'
+                : st.state === 'conflict' || st.state === 'env_missing' || st.state === 'invalid'
+                  ? 'danger'
+                  : st.state === 'clean'
+                    ? 'muted'
+                    : 'warn';
+            return (
+              <span
+                key={st.agent}
+                title={st.detail || undefined}
+                className={`ext-state-pill ${toneClass}`}
+              >
+                <span className="ext-state-dot" />
+                {st.agent}: {t(`console.hub.state.${st.state}`)}
+              </span>
+            );
+          })
         )}
-        <div>
-          <div style={labelStyle}>{t('console.hub.targets')}</div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {targetOptions.map((agent) => (
-              <button key={agent} type="button" style={chipStyle(targets.includes(agent))} onClick={() => toggleTarget(agent)}>
-                {agent === 'all' ? t('console.hub.targets.all') : agent}
-              </button>
-            ))}
-          </div>
-        </div>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          {t('console.hub.enabledLabel')}
-        </label>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" className="nav-item" style={{ padding: '6px 14px', cursor: 'pointer' }} onClick={onClose}>
-            {t('console.modal.cancel')}
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            style={{
-              padding: '6px 14px',
-              cursor: saving ? 'wait' : 'pointer',
-              borderRadius: 'var(--radius-sm)',
-              border: 'none',
-              background: 'var(--accent-color, #3b82f6)',
-              color: '#fff',
-            }}
-            onClick={submit}
-          >
-            {t('console.modal.save')}
-          </button>
-        </div>
       </div>
     </div>
   );
@@ -1171,19 +1214,6 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
     await handleSkillHubSync(true, null, view.name);
   };
 
-  const chipStyle = (selected: boolean): React.CSSProperties => ({
-    padding: '4px 12px',
-    borderRadius: 999,
-    cursor: 'pointer',
-    border: '1px solid var(--border-color, #3f3f46)',
-    background: selected ? 'var(--accent-color, #3b82f6)' : 'transparent',
-    color: selected ? '#fff' : 'inherit',
-    fontSize: 12,
-  });
-
-  // 二段确认按钮文案切换时保持占位宽度，防止行内重排把按钮从指针下挪走。
-  const armedChipStyle: React.CSSProperties = { minWidth: 88, textAlign: 'center', whiteSpace: 'nowrap' };
-
   // 确认态 3 秒自动解除；解除只靠超时或再次点击，不再用 onMouseLeave（误触来源）。
   useEffect(() => {
     if (!armedHub && !armedSkillHub && !armedDelete) return;
@@ -1195,53 +1225,44 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
     return () => clearTimeout(timer);
   }, [armedHub, armedSkillHub, armedDelete]);
 
-  const cardStyle: React.CSSProperties = {
-    border: '1px solid var(--border-color, #3f3f46)',
-    borderRadius: 'var(--radius-md, 10px)',
-    padding: '10px 12px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 6,
-  };
-
-  const badgeStyle = (tone: 'ok' | 'warn' | 'muted'): React.CSSProperties => ({
-    fontSize: 11,
-    padding: '1px 8px',
-    borderRadius: 999,
-    background:
-      tone === 'ok' ? 'rgba(34,197,94,0.15)' : tone === 'warn' ? 'rgba(234,179,0,0.15)' : 'rgba(113,113,122,0.18)',
-    color: tone === 'ok' ? '#4ade80' : tone === 'warn' ? '#facc15' : '#a1a1aa',
-  });
-
   const renderNote = (row: AgentMcpStatus) => {
     if (!row.note_code) return null;
     const detail = row.note_detail ?? '';
     const message = t(row.note_code, { detail });
-    if (row.note_code === 'mcp.agent_unsupported') return <div style={{ fontSize: 12, opacity: 0.8 }}>{message}</div>;
-    return <div style={{ ...cardStyle, borderStyle: 'dashed' }}><span style={badgeStyle('warn')}>{t('console.note')}</span><span style={{ fontSize: 12 }}>{message}</span></div>;
-  };
-
-  const renderSyncBadge = (st: AgentSyncState) => {
-    const danger = st.state === 'conflict' || st.state === 'env_missing' || st.state === 'invalid';
-    const tone: 'ok' | 'warn' | 'muted' = st.state === 'synced' ? 'ok' : st.state === 'clean' ? 'muted' : 'warn';
+    if (row.note_code === 'mcp.agent_unsupported') {
+      return <div className="ext-empty-card">{message}</div>;
+    }
     return (
-      <span
-        key={st.agent}
-        title={st.detail || undefined}
-        style={{ ...badgeStyle(tone), ...(danger ? { background: 'rgba(248,113,113,0.15)', color: '#f87171' } : null) }}
-      >
-        {st.agent}:{t(`console.hub.state.${st.state}`)}
-      </span>
+      <div className="ext-note-banner">
+        <span className="ext-badge warn">{t('console.note')}</span>
+        <span>{message}</span>
+      </div>
     );
   };
 
+  const canAddMcp =
+    tab === 'mcp' && (mcpAgent === 'hub' || selectedMcpRow?.capability === 'writable');
+  const canAddSkill = tab === 'skill' && skillAgent === 'hub';
+
+  const handlePrimaryAdd = () => {
+    if (tab === 'mcp') {
+      if (mcpAgent === 'hub') {
+        setHubDraft({ mode: 'add' });
+      } else if (selectedMcpRow?.capability === 'writable') {
+        setDraft({ mode: 'add', agent: mcpAgent });
+      }
+    } else if (skillAgent === 'hub') {
+      setSkillHubDraft({ mode: 'add' });
+    }
+  };
+
   return (
-    <div style={{ display: 'flex', height: '100%', minHeight: 0, overflow: 'hidden', gap: 2, padding: 0 }}>
+    <div className="ext-console-shell">
       {/* 左：运行模板列表 / Agent 测试台终端（50%）。列表态保留外 padding，终端态贴边 */}
-      <section style={{ flex: '1 1 50%', display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, padding: session ? 0 : 14 }}>
+      <section className={`ext-pane-left ${session ? 'is-terminal' : ''}`}>
         {session ? (
           <>
-            <div data-tauri-drag-region style={{ display: 'flex', alignItems: 'center', gap: 6, minHeight: 32, paddingTop: 4, paddingLeft: 10 }}>
+            <div data-tauri-drag-region className="ext-terminal-head">
               <div data-tauri-drag-region className="console-session-pill">
                 <span data-tauri-drag-region className="csp-title">
                   {session.title}
@@ -1259,7 +1280,7 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
                 </button>
               </div>
             </div>
-            <div style={{ flex: 1, minHeight: 0, borderRadius: 4, overflow: 'hidden', background: '#1E1F22' }}>
+            <div className="ext-terminal-body">
               <TerminalTab
                 key={session.id}
                 sessionId={session.id}
@@ -1277,13 +1298,18 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
           </>
         ) : (
           <>
-            <div data-tauri-drag-region style={{ display: 'flex', flexDirection: 'column', gap: 2, justifyContent: 'center', minHeight: 32 }}>
-              <span data-tauri-drag-region style={{ fontSize: 13, fontWeight: 600 }}>{t('console.template.listTitle')}</span>
-              <span data-tauri-drag-region style={{ fontSize: 11, opacity: 0.6 }}>{t('console.template.listSubTitle')}</span>
+            <div data-tauri-drag-region className="ext-tpl-header">
+              <div data-tauri-drag-region className="ext-tpl-header-text">
+                <span data-tauri-drag-region className="ext-tpl-title">{t('console.template.listTitle')}</span>
+                <span data-tauri-drag-region className="ext-tpl-subtitle">{t('console.template.listSubTitle')}</span>
+              </div>
+              {agentTemplates.length > 0 && (
+                <span className="ext-count-pill">{agentTemplates.length}</span>
+              )}
             </div>
-            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="ext-tpl-list">
               {agentTemplates.length === 0 ? (
-                <div style={{ ...cardStyle, border: 'none', borderRadius: 4, opacity: 0.75, fontSize: 12 }}>{t('console.template.empty')}</div>
+                <div className="ext-empty-card">{t('console.template.empty')}</div>
               ) : (
                 agentTemplates.map((tpl) => {
                   const tool = tools.find((item) => item.id === tpl.cli_id);
@@ -1291,20 +1317,16 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
                     <button
                       key={tpl.id}
                       type="button"
+                      className="ext-tpl-card"
                       onClick={() => launch(tpl)}
-                      style={{
-                        ...cardStyle,
-                        border: 'none',
-                        borderRadius: 4,
-                        cursor: 'pointer',
-                        color: 'inherit',
-                        fontFamily: 'inherit',
-                        textAlign: 'left',
-                        background: 'var(--bg-secondary, rgba(127,127,127,0.06))',
-                      }}
                     >
-                      <span style={{ fontWeight: 600, fontSize: 13 }}>{tpl.name}</span>
-                      {tool && <span style={{ fontSize: 11, opacity: 0.6 }}>{tool.name}</span>}
+                      <span className="ext-tpl-top">
+                        <span className="ext-tpl-name">{tpl.name}</span>
+                        {tool && <span className="ext-tpl-tool">{tool.name}</span>}
+                      </span>
+                      {tpl.args.length > 0 && (
+                        <span className="ext-tpl-args">{tpl.args.join(' ')}</span>
+                      )}
                     </button>
                   );
                 })
@@ -1315,453 +1337,543 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
       </section>
 
       {/* 右：MCP / Skill 管理面板（50%） */}
-      <section style={{ flex: '1 1 50%', display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, overflowY: 'auto', paddingTop: 14, paddingRight: 14 }}>
-        <div data-tauri-drag-region style={{ display: 'flex', gap: 6, alignItems: 'center', minHeight: 32 }}>
-          <button type="button" style={chipStyle(tab === 'mcp')} onClick={() => setTab('mcp')}>{t('console.tab.mcp')}</button>
-          <button type="button" style={chipStyle(tab === 'skill')} onClick={() => setTab('skill')}>{t('console.tab.skill')}</button>
+      <section className="ext-pane-right">
+        <div data-tauri-drag-region className="ext-topbar">
+          <div className="ext-seg-pill">
+            <button
+              type="button"
+              className={`ext-seg-btn ${tab === 'mcp' ? 'active' : ''}`}
+              onClick={() => setTab('mcp')}
+            >
+              {t('console.tab.mcp')}
+            </button>
+            <button
+              type="button"
+              className={`ext-seg-btn ${tab === 'skill' ? 'active' : ''}`}
+              onClick={() => setTab('skill')}
+            >
+              {t('console.tab.skill')}
+            </button>
+          </div>
+          <div data-tauri-drag-region className="ext-topbar-spacer" />
+          {(canAddMcp || canAddSkill) && (
+            <button type="button" className="ext-btn-primary" onClick={handlePrimaryAdd}>
+              {canAddMcp ? t('console.addEntry') : t('console.skillHub.addSkill')}
+            </button>
+          )}
         </div>
 
-        {tab === 'mcp' && (
-          <>
-            {/* MCP 子 tab：默认「中转站」，其后依次是各 Agent；切 tab 切换下方显示。 */}
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-              <button type="button" style={chipStyle(mcpAgent === 'hub')} onClick={() => setMcpAgent('hub')}>
-                {t('console.tab.hub')}
-              </button>
-              {(mcp ?? []).map((row) => (
-                <button key={row.agent} type="button" style={chipStyle(mcpAgent === row.agent)} onClick={() => setMcpAgent(row.agent)}>
-                  {row.agent}
-                  {row.capability === 'writable' && row.entries.length > 0 ? ` · ${row.entries.length}` : ''}
+        <div className="ext-pane-scroll">
+          {tab === 'mcp' && (
+            <>
+              {/* MCP 子 tab：默认「中转站」，其后依次是各 Agent */}
+              <div className="ext-scope-rail">
+                <button
+                  type="button"
+                  className={`ext-scope-chip is-hub ${mcpAgent === 'hub' ? 'active' : ''}`}
+                  onClick={() => setMcpAgent('hub')}
+                >
+                  {t('console.tab.hub')}
+                  {hub && hub.servers.length > 0 && (
+                    <span className="ext-scope-count">{hub.servers.length}</span>
+                  )}
                 </button>
-              ))}
-              {!mcp && <span style={{ fontSize: 12, opacity: 0.6 }}>{t('console.loading')}</span>}
-            </div>
-            {mcpAgent === 'hub' && hub && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                {(mcp ?? []).map((row) => (
                   <button
+                    key={row.agent}
                     type="button"
-                    style={{ ...chipStyle(false), opacity: hubSyncing || hubCollecting ? 0.5 : 1 }}
-                    disabled={hubSyncing || hubCollecting}
-                    title={t('console.hub.refreshTitle')}
-                    onClick={() => { loadHub(); loadMcp(); }}
+                    className={`ext-scope-chip ${mcpAgent === row.agent ? 'active' : ''}`}
+                    onClick={() => setMcpAgent(row.agent)}
                   >
-                    {t('console.reload')}
+                    {row.agent}
+                    {row.capability === 'writable' && row.entries.length > 0 && (
+                      <span className="ext-scope-count">{row.entries.length}</span>
+                    )}
                   </button>
-                  <button type="button" style={{ ...chipStyle(false), opacity: hubCollecting ? 0.5 : 1 }} disabled={hubCollecting} title={t('console.hub.collectTitle')} onClick={handleHubCollect}>
-                    {hubCollecting ? t('console.hub.collecting') : t('console.hub.collect')}
-                  </button>
-                  <button type="button" style={{ ...chipStyle(false), opacity: hubSyncing ? 0.5 : 1 }} disabled={hubSyncing} onClick={() => handleHubSync(false, null)}>
-                    {hubSyncing ? t('console.hub.syncing') : t('console.hub.sync')}
-                  </button>
-                  <button type="button" style={chipStyle(true)} onClick={() => setHubDraft({ mode: 'add' })}>
-                    {t('console.addEntry')}
-                  </button>
-                </div>
-                {hub.servers.length === 0 && (
-                  <div style={{ ...cardStyle, opacity: 0.75, fontSize: 12 }}>{t('console.hub.empty')}</div>
-                )}
-                {hub.servers.map((s) => {
-                  const hasConflict = s.states.some((st) => st.state === 'conflict');
-                  const isOrphan = s.transport === '';
-                  const probeKey = `hub:${s.name}`;
-                  const probeResult = probeResults[probeKey];
-                  const isProbing = probing === probeKey;
-                  return (
-                    <div key={s.name} style={cardStyle}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span style={{ fontWeight: 600, fontSize: 13 }}>{s.name}</span>
-                        {isOrphan ? (
-                          <span style={badgeStyle('warn')}>{t('console.hub.deletedBadge')}</span>
-                        ) : (
-                          <>
-                            <span style={badgeStyle('muted')}>{s.transport}</span>
-                            <span style={badgeStyle(s.enabled ? 'ok' : 'warn')}>
-                              {s.enabled ? t('console.enabled') : t('console.disabled')}
-                            </span>
-                          </>
-                        )}
-                        <span style={badgeStyle('muted')}>
-                          {t('console.hub.targets')}: {s.targets.join(', ')}
-                        </span>
-                        {s.env_keys.length > 0 && (
-                          <span style={badgeStyle('muted')} title={s.env_keys.join(', ')}>env · {s.env_keys.length}</span>
-                        )}
-                        {s.header_keys.length > 0 && (
-                          <span style={badgeStyle('muted')} title={s.header_keys.join(', ')}>headers · {s.header_keys.length}</span>
-                        )}
-                        {probeResult && (
-                          <span
-                            style={badgeStyle(probeResult.state === 'alive' ? 'ok' : 'warn')}
-                            title={`${probeResult.detail || probeResult.code || '-'} · ${probeResult.latency_ms}ms`}
-                          >
-                            {t(`console.probe.${probeResult.state}`)}
-                          </span>
-                        )}
-                        <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-                          {hasConflict && (
-                            <button
-                              type="button"
-                              style={{ ...chipStyle(false), ...armedChipStyle, ...(armedHub === `force:${s.name}` ? { color: '#f87171', borderColor: '#f87171' } : null) }}
-                              onClick={() => handleHubForce(s)}
-                            >
-                              {armedHub === `force:${s.name}` ? t('console.hub.forceConfirm') : t('console.hub.force')}
-                            </button>
-                          )}
-                          {!isOrphan && (
-                            <button
-                              type="button"
-                              style={{ ...chipStyle(false), opacity: probing && !isProbing ? 0.5 : 1 }}
-                              disabled={Boolean(probing)}
-                              onClick={() => handleHubProbe(s)}
-                            >
-                              {isProbing ? t('console.probe.testing') : t('console.probe')}
-                            </button>
-                          )}
-                          {!isOrphan && (
-                            <button type="button" style={chipStyle(false)} onClick={() => openHubEdit(s)}>
-                              {t('console.edit')}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            style={{ ...chipStyle(false), ...armedChipStyle, ...(armedHub === `del:${s.name}` ? { color: '#f87171', borderColor: '#f87171' } : null) }}
-                            onClick={() => handleHubDelete(s)}
-                          >
-                            {armedHub === `del:${s.name}` ? t('console.delete.confirm') : t('console.delete')}
-                          </button>
-                        </span>
-                      </div>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {s.states.map(renderSyncBadge)}
-                        {s.states.length === 0 && <span style={{ fontSize: 11, opacity: 0.6 }}>{t('console.hub.noTargets')}</span>}
-                      </div>
-                      <div style={{ fontSize: 12, fontFamily: 'var(--font-mono, monospace)', opacity: 0.8, wordBreak: 'break-all' }}>
-                        {isOrphan ? '—' : s.transport === 'stdio' ? formatCommandLine([s.command ?? '', ...s.args].filter(Boolean)) : s.url ?? ''}
-                      </div>
-                    </div>
-                  );
-                })}
+                ))}
+                {!mcp && <span className="ext-modal-hint">{t('console.loading')}</span>}
               </div>
-            )}
-            {selectedMcpRow && (
-              <>
-                {renderNote(selectedMcpRow)}
-                {selectedMcpRow.capability === 'writable' && selectedMcpRow.sources.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    {selectedMcpRow.sources.map((src) => (
-                      <div key={src.path} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 11, opacity: 0.8, minWidth: 0 }}>
-                        <span style={badgeStyle(src.active ? 'ok' : 'muted')}>{t(`console.role.${src.role}`)}</span>
-                        <span title={src.path} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: 'var(--font-mono, monospace)' }}>{src.path}</span>
-                        <span style={{ flexShrink: 0 }}>{t(`console.state.${src.read_state}`)}</span>
+
+              {mcpAgent === 'hub' && hub && (
+                <div className="ext-card-list">
+                  <HubCommandBar
+                    kind="mcp"
+                    items={hub.servers}
+                    syncing={hubSyncing}
+                    collecting={hubCollecting}
+                    collectTitle={t('console.hub.collectTitle')}
+                    refreshTitle={t('console.hub.refreshTitle')}
+                    onReload={() => { loadHub(); loadMcp(); }}
+                    onCollect={handleHubCollect}
+                    onSync={() => handleHubSync(false, null)}
+                  />
+                  {hub.servers.length === 0 && (
+                    <div className="ext-empty-card">{t('console.hub.empty')}</div>
+                  )}
+                  {hub.servers.map((s) => {
+                    const hasConflict = s.states.some((st) => st.state === 'conflict');
+                    const isOrphan = s.transport === '';
+                    const probeKey = `hub:${s.name}`;
+                    const probeResult = probeResults[probeKey];
+                    const isProbing = probing === probeKey;
+                    const targetLine = isOrphan
+                      ? '—'
+                      : s.transport === 'stdio'
+                        ? formatCommandLine([s.command ?? '', ...s.args].filter(Boolean))
+                        : s.url ?? '';
+                    return (
+                      <div
+                        key={s.name}
+                        className={`ext-item-card ${hasConflict ? 'has-conflict' : ''} ${!s.enabled ? 'is-disabled' : ''}`}
+                      >
+                        <div className="ext-card-head">
+                          <div className="ext-card-title-block">
+                            <div className="ext-card-title-row">
+                              <span className="ext-card-name">{s.name}</span>
+                              {isOrphan ? (
+                                <span className="ext-badge warn">{t('console.hub.deletedBadge')}</span>
+                              ) : (
+                                <>
+                                  <span className={`ext-badge ${s.transport === 'stdio' ? 'purple' : 'sky'}`}>
+                                    {s.transport}
+                                  </span>
+                                  <span className={`ext-badge ${s.enabled ? 'ok' : 'warn'}`}>
+                                    {s.enabled ? t('console.enabled') : t('console.disabled')}
+                                  </span>
+                                </>
+                              )}
+                              <span className="ext-badge">
+                                {t('console.hub.targets')}: {s.targets.join(', ')}
+                              </span>
+                              {s.env_keys.length > 0 && (
+                                <span className="ext-badge" title={s.env_keys.join(', ')}>
+                                  env · {s.env_keys.length}
+                                </span>
+                              )}
+                              {s.header_keys.length > 0 && (
+                                <span className="ext-badge" title={s.header_keys.join(', ')}>
+                                  headers · {s.header_keys.length}
+                                </span>
+                              )}
+                              {probeResult && (
+                                <span
+                                  className={`ext-badge ${probeResult.state === 'alive' ? 'ok' : 'warn'}`}
+                                  title={`${probeResult.detail || probeResult.code || '-'} · ${probeResult.latency_ms}ms`}
+                                >
+                                  {t(`console.probe.${probeResult.state}`)}
+                                  {probeResult.latency_ms > 0 ? ` · ${probeResult.latency_ms}ms` : ''}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="ext-card-actions">
+                            {hasConflict && (
+                              <button
+                                type="button"
+                                className={`ext-act-btn is-armed ${armedHub === `force:${s.name}` ? 'is-danger-armed' : ''}`}
+                                onClick={() => handleHubForce(s)}
+                              >
+                                {armedHub === `force:${s.name}` ? t('console.hub.forceConfirm') : t('console.hub.force')}
+                              </button>
+                            )}
+                            {!isOrphan && (
+                              <button
+                                type="button"
+                                className="ext-act-btn"
+                                disabled={Boolean(probing)}
+                                onClick={() => handleHubProbe(s)}
+                              >
+                                {isProbing ? t('console.probe.testing') : t('console.probe')}
+                              </button>
+                            )}
+                            {!isOrphan && (
+                              <button type="button" className="ext-act-btn" onClick={() => openHubEdit(s)}>
+                                {t('console.edit')}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className={`ext-act-btn is-armed ${armedHub === `del:${s.name}` ? 'is-danger-armed' : ''}`}
+                              onClick={() => handleHubDelete(s)}
+                            >
+                              {armedHub === `del:${s.name}` ? t('console.delete.confirm') : t('console.delete')}
+                            </button>
+                          </div>
+                        </div>
+                        <div className="ext-code-well">{targetLine}</div>
+                        <FanoutStatusBar states={s.states} />
                       </div>
-                    ))}
-                  </div>
-                )}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    );
+                  })}
+                </div>
+              )}
+
+              {selectedMcpRow && (
+                <>
+                  {renderNote(selectedMcpRow)}
                   {selectedMcpRow.capability === 'writable' && (
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                    <div className="ext-agent-banner">
+                      <div className="ext-agent-sources">
+                        {selectedMcpRow.sources.map((src) => (
+                          <div key={src.path} className="ext-source-line">
+                            <span className={`ext-badge ${src.active ? 'ok' : ''}`}>
+                              {t(`console.role.${src.role}`)}
+                            </span>
+                            <span className="ext-source-path" title={src.path}>
+                              {src.path}
+                            </span>
+                            <span style={{ flexShrink: 0 }}>{t(`console.state.${src.read_state}`)}</span>
+                          </div>
+                        ))}
+                      </div>
                       <button
                         type="button"
-                        style={{ ...chipStyle(false), opacity: hubSyncing ? 0.5 : 1 }}
+                        className="ext-btn-sync"
                         disabled={hubSyncing}
                         onClick={() => handleHubSync(false, mcpAgent)}
                         title={t('console.hub.syncAgentTitle', { agent: mcpAgent })}
                       >
                         {hubSyncing ? t('console.hub.syncing') : t('console.hub.syncFromHub')}
                       </button>
-                      <button type="button" style={chipStyle(true)} onClick={() => setDraft({ mode: 'add', agent: mcpAgent })}>
-                        {t('console.addEntry')}
-                      </button>
                     </div>
                   )}
-                  {selectedMcpRow.entries.length === 0 && selectedMcpRow.capability === 'writable' && (
-                    <div style={{ ...cardStyle, opacity: 0.75, fontSize: 12 }}>{t('console.empty.mcp')}</div>
-                  )}
-                  {selectedMcpRow.entries.map((entry) => {
-                    const probeKey = `${mcpAgent}:${entry.name}`;
-                    const probeResult = probeResults[probeKey];
-                    const isProbing = probing === probeKey;
-                    const managedByHub = Boolean(
-                      hub?.servers.some(
-                        (s) => s.name === entry.name && s.states.some((st) => st.agent === mcpAgent && st.state !== 'clean'),
-                      ),
-                    );
-                    return (
-                    <div key={`${entry.source_path}:${entry.name}`} style={cardStyle}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span style={{ fontWeight: 600, fontSize: 13 }}>{entry.name}</span>
-                        <span style={badgeStyle(entry.transport === 'unknown' ? 'warn' : 'muted')}>{t(`console.transport.${entry.transport}`)}</span>
-                        {managedByHub && (
-                          <span style={badgeStyle('ok')}>{t('console.hub.managedBadge')}</span>
-                        )}
-                        {entry.enabled !== null && (
-                          <span style={badgeStyle(entry.enabled ? 'ok' : 'warn')}>
-                            {entry.enabled ? t('console.enabled') : t('console.disabled')}
-                          </span>
-                        )}
-                        {probeResult && (
-                          <span
-                            style={badgeStyle(probeResult.state === 'alive' ? 'ok' : 'warn')}
-                            title={`${probeResult.detail || probeResult.code || '-'} · ${probeResult.latency_ms}ms`}
-                          >
-                            {t(`console.probe.${probeResult.state}`)}
-                          </span>
-                        )}
-                        <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-                          {selectedMcpRow.toggle_supported && entry.enabled !== null && (
-                            <button
-                              type="button"
-                              style={chipStyle(false)}
-                              onClick={() => handleToggle(entry, !entry.enabled)}
-                            >
-                              {entry.enabled ? t('console.skill.disable') : t('console.skill.enable')}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            style={{ ...chipStyle(false), opacity: probing && !isProbing ? 0.5 : 1 }}
-                            disabled={Boolean(probing)}
-                            onClick={() => handleProbe(entry)}
-                          >
-                            {isProbing ? t('console.probe.testing') : t('console.probe')}
-                          </button>
-                          <button
-                            type="button"
-                            style={chipStyle(false)}
-                            onClick={() => setDraft({ mode: 'edit', agent: mcpAgent, entry, managedByHub })}
-                          >
-                            {t('console.edit')}
-                          </button>
-                          <button
-                            type="button"
-                            style={{ ...chipStyle(false), ...armedChipStyle, color: armedDelete === entry.name ? '#f87171' : 'inherit', borderColor: armedDelete === entry.name ? '#f87171' : undefined }}
-                            onClick={() => handleDelete(entry)}
-                          >
-                            {armedDelete === entry.name ? t('console.delete.confirm') : t('console.delete')}
-                          </button>
-                        </span>
-                      </div>
-                      <div style={{ fontSize: 12, fontFamily: 'var(--font-mono, monospace)', opacity: 0.8, wordBreak: 'break-all' }}>
-                        {entry.target || t('console.transport.unknown')}
-                      </div>
-                      <div style={{ fontSize: 11, opacity: 0.55, wordBreak: 'break-all' }}>
-                        {t('console.source')}: {entry.source_path}
-                      </div>
-                    </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </>
-        )}
-
-        {tab === 'skill' && (
-          <>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-              <button type="button" style={chipStyle(skillAgent === 'hub')} onClick={() => setSkillAgent('hub')}>
-                {t('console.tab.hub')}
-              </button>
-              {(skills ?? []).map((row) => (
-                <button key={row.agent} type="button" style={chipStyle(skillAgent === row.agent)} onClick={() => setSkillAgent(row.agent)}>
-                  {row.agent}
-                  {row.skills.length > 0 ? ` · ${row.skills.length}` : ''}
-                </button>
-              ))}
-              {!skills && <span style={{ fontSize: 12, opacity: 0.6 }}>{t('console.loading')}</span>}
-            </div>
-            {skillAgent === 'hub' && skillHub && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                  <button
-                    type="button"
-                    style={{ ...chipStyle(false), opacity: skillHubSyncing || skillHubCollecting ? 0.5 : 1 }}
-                    disabled={skillHubSyncing || skillHubCollecting}
-                    onClick={() => { loadSkillHub(); loadSkills(); }}
-                  >
-                    {t('console.reload')}
-                  </button>
-                  <button
-                    type="button"
-                    style={{ ...chipStyle(false), opacity: skillHubCollecting ? 0.5 : 1 }}
-                    disabled={skillHubCollecting}
-                    title={t('console.skillHub.collectTitle')}
-                    onClick={handleSkillHubCollect}
-                  >
-                    {skillHubCollecting ? t('console.hub.collecting') : t('console.hub.collect')}
-                  </button>
-                  <button
-                    type="button"
-                    style={{ ...chipStyle(false), opacity: skillHubSyncing ? 0.5 : 1 }}
-                    disabled={skillHubSyncing}
-                    onClick={() => handleSkillHubSync(false, null)}
-                  >
-                    {skillHubSyncing ? t('console.hub.syncing') : t('console.hub.sync')}
-                  </button>
-                  <button type="button" style={chipStyle(true)} onClick={() => setSkillHubDraft({ mode: 'add' })}>
-                    {t('console.skillHub.addSkill')}
-                  </button>
-                </div>
-                {skillHub.skills.length === 0 && (
-                  <div style={{ ...cardStyle, opacity: 0.75, fontSize: 12 }}>{t('console.skillHub.empty')}</div>
-                )}
-                {skillHub.skills.map((s) => {
-                  const hasConflict = s.states.some((st) => st.state === 'conflict');
-                  const isOrphan = s.dir_path === '';
-                  return (
-                    <div key={s.name} style={cardStyle}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span style={{ fontWeight: 600, fontSize: 13 }}>{s.name}</span>
-                        {isOrphan ? (
-                          <span style={badgeStyle('warn')}>{t('console.hub.deletedBadge')}</span>
-                        ) : (
-                          <>
-                            <span style={badgeStyle(s.enabled ? 'ok' : 'warn')}>
-                              {s.enabled ? t('console.enabled') : t('console.disabled')}
-                            </span>
-                            {s.version && <span style={{ fontSize: 11, opacity: 0.6 }}>v{s.version}</span>}
-                            {s.file_count > 1 && (
-                              <span style={badgeStyle('muted')}>{t('console.skillHub.files', { count: String(s.file_count) })}</span>
-                            )}
-                          </>
-                        )}
-                        <span style={badgeStyle('muted')}>
-                          {t('console.hub.targets')}: {s.targets.join(', ')}
-                        </span>
-                        <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-                          {hasConflict && (
-                            <button
-                              type="button"
-                              style={{ ...chipStyle(false), ...armedChipStyle, ...(armedSkillHub === `force:${s.name}` ? { color: '#f87171', borderColor: '#f87171' } : null) }}
-                              onClick={() => handleSkillHubForce(s)}
-                            >
-                              {armedSkillHub === `force:${s.name}` ? t('console.hub.forceConfirm') : t('console.hub.force')}
-                            </button>
-                          )}
-                          {!isOrphan && (
-                            <button type="button" style={chipStyle(false)} onClick={() => setSkillHubDraft({ mode: 'edit', skill: s })}>
-                              {t('console.skillHub.configure')}
-                            </button>
-                          )}
-                          {s.skill_md_path && (
-                            <button
-                              type="button"
-                              style={chipStyle(false)}
-                              onClick={() => setSkillEditor({ agentName: 'hub', filePath: s.skill_md_path! })}
-                            >
-                              {t('console.skill.edit')}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            style={{ ...chipStyle(false), ...armedChipStyle, ...(armedSkillHub === `del:${s.name}` ? { color: '#f87171', borderColor: '#f87171' } : null) }}
-                            onClick={() => handleSkillHubDelete(s)}
-                          >
-                            {armedSkillHub === `del:${s.name}` ? t('console.delete.confirm') : t('console.delete')}
-                          </button>
-                        </span>
-                      </div>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {s.states.map(renderSyncBadge)}
-                        {s.states.length === 0 && <span style={{ fontSize: 11, opacity: 0.6 }}>{t('console.hub.noTargets')}</span>}
-                      </div>
-                      {s.description && <div style={{ fontSize: 12, opacity: 0.8 }}>{s.description}</div>}
-                      {s.dir_path && (
-                        <div style={{ fontSize: 11, opacity: 0.55, wordBreak: 'break-all' }}>
-                          {t('console.source')}: {s.dir_path}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {selectedSkillRow && (
-              <>
-                {!selectedSkillRow.editable && (
-                  <div style={{ fontSize: 12, opacity: 0.75 }}>{t('console.skill.readonly')}</div>
-                )}
-                {!selectedSkillRow.root_exists && (
-                  <div style={{ fontSize: 12, opacity: 0.75 }}>{t('console.skill.rootMissing', { path: selectedSkillRow.root_path })}</div>
-                )}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {selectedSkillRow.editable && (
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                      <button
-                        type="button"
-                        style={chipStyle(false)}
-                        onClick={() => { loadSkills(); loadSkillHub(); }}
-                      >
-                        {t('console.reload')}
-                      </button>
-                      <button
-                        type="button"
-                        style={{ ...chipStyle(false), opacity: skillHubSyncing ? 0.5 : 1 }}
-                        disabled={skillHubSyncing}
-                        onClick={() => handleSkillHubSync(false, skillAgent)}
-                        title={t('console.hub.syncAgentTitle', { agent: skillAgent })}
-                      >
-                        {skillHubSyncing ? t('console.hub.syncing') : t('console.hub.syncFromHub')}
-                      </button>
-                    </div>
-                  )}
-                  {selectedSkillRow.skills.length === 0 && (
-                    <div style={{ ...cardStyle, opacity: 0.75, fontSize: 12 }}>{t('console.skill.emptyRoot')}</div>
-                  )}
-                  {selectedSkillRow.skills.map((skill) => {
-                    const managedByHub = Boolean(
-                      skillHub?.skills.some(
-                        (h) => h.name === skill.name && h.states.some((st) => st.agent === skillAgent && st.state !== 'clean'),
-                      ),
-                    );
-                    return (
-                    <div key={skill.dir_path} style={cardStyle}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span style={{ fontWeight: 600, fontSize: 13 }}>{skill.name}</span>
-                        {managedByHub && <span style={badgeStyle('ok')}>{t('console.hub.managedBadge')}</span>}
-                        <span
-                          style={badgeStyle(skill.state === 'enabled' ? 'ok' : skill.state === 'disabled' ? 'warn' : 'muted')}
+                  <div className="ext-card-list">
+                    {selectedMcpRow.entries.length === 0 && selectedMcpRow.capability === 'writable' && (
+                      <div className="ext-empty-card">{t('console.empty.mcp')}</div>
+                    )}
+                    {selectedMcpRow.entries.map((entry) => {
+                      const probeKey = `${mcpAgent}:${entry.name}`;
+                      const probeResult = probeResults[probeKey];
+                      const isProbing = probing === probeKey;
+                      const managedByHub = Boolean(
+                        hub?.servers.some(
+                          (s) => s.name === entry.name && s.states.some((st) => st.agent === mcpAgent && st.state !== 'clean'),
+                        ),
+                      );
+                      return (
+                        <div
+                          key={`${entry.source_path}:${entry.name}`}
+                          className={`ext-item-card ${entry.enabled === false ? 'is-disabled' : ''}`}
                         >
-                          {t(`console.skill.state.${skill.state}`)}
-                        </span>
-                        {skill.version && <span style={{ fontSize: 11, opacity: 0.6 }}>v{skill.version}</span>}
-                        <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-                          {selectedSkillRow.editable && (skill.state === 'enabled' || skill.state === 'disabled') && (
+                          <div className="ext-card-head">
+                            <div className="ext-card-title-block">
+                              <div className="ext-card-title-row">
+                                <span className="ext-card-name">{entry.name}</span>
+                                <span
+                                  className={`ext-badge ${
+                                    entry.transport === 'unknown'
+                                      ? 'warn'
+                                      : entry.transport === 'stdio'
+                                        ? 'purple'
+                                        : 'sky'
+                                  }`}
+                                >
+                                  {t(`console.transport.${entry.transport}`)}
+                                </span>
+                                {managedByHub && (
+                                  <span className="ext-badge ok">{t('console.hub.managedBadge')}</span>
+                                )}
+                                {entry.enabled !== null && (
+                                  <span className={`ext-badge ${entry.enabled ? 'ok' : 'warn'}`}>
+                                    {entry.enabled ? t('console.enabled') : t('console.disabled')}
+                                  </span>
+                                )}
+                                {probeResult && (
+                                  <span
+                                    className={`ext-badge ${probeResult.state === 'alive' ? 'ok' : 'warn'}`}
+                                    title={`${probeResult.detail || probeResult.code || '-'} · ${probeResult.latency_ms}ms`}
+                                  >
+                                    {t(`console.probe.${probeResult.state}`)}
+                                    {probeResult.latency_ms > 0 ? ` · ${probeResult.latency_ms}ms` : ''}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="ext-card-actions">
+                              {selectedMcpRow.toggle_supported && entry.enabled !== null && (
+                                <button
+                                  type="button"
+                                  className="ext-act-btn"
+                                  onClick={() => handleToggle(entry, !entry.enabled)}
+                                >
+                                  {entry.enabled ? t('console.skill.disable') : t('console.skill.enable')}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="ext-act-btn"
+                                disabled={Boolean(probing)}
+                                onClick={() => handleProbe(entry)}
+                              >
+                                {isProbing ? t('console.probe.testing') : t('console.probe')}
+                              </button>
+                              <button
+                                type="button"
+                                className="ext-act-btn"
+                                onClick={() => setDraft({ mode: 'edit', agent: mcpAgent, entry, managedByHub })}
+                              >
+                                {t('console.edit')}
+                              </button>
+                              <button
+                                type="button"
+                                className={`ext-act-btn is-armed ${armedDelete === entry.name ? 'is-danger-armed' : ''}`}
+                                onClick={() => handleDelete(entry)}
+                              >
+                                {armedDelete === entry.name ? t('console.delete.confirm') : t('console.delete')}
+                              </button>
+                            </div>
+                          </div>
+                          <div className="ext-code-well">
+                            {entry.target || t('console.transport.unknown')}
+                          </div>
+                          <div className="ext-source-foot">
+                            {t('console.source')}: {entry.source_path}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+
+          {tab === 'skill' && (
+            <>
+              <div className="ext-scope-rail">
+                <button
+                  type="button"
+                  className={`ext-scope-chip is-hub ${skillAgent === 'hub' ? 'active' : ''}`}
+                  onClick={() => setSkillAgent('hub')}
+                >
+                  {t('console.tab.hub')}
+                  {skillHub && skillHub.skills.length > 0 && (
+                    <span className="ext-scope-count">{skillHub.skills.length}</span>
+                  )}
+                </button>
+                {(skills ?? []).map((row) => (
+                  <button
+                    key={row.agent}
+                    type="button"
+                    className={`ext-scope-chip ${skillAgent === row.agent ? 'active' : ''}`}
+                    onClick={() => setSkillAgent(row.agent)}
+                  >
+                    {row.agent}
+                    {row.skills.length > 0 && (
+                      <span className="ext-scope-count">{row.skills.length}</span>
+                    )}
+                  </button>
+                ))}
+                {!skills && <span className="ext-modal-hint">{t('console.loading')}</span>}
+              </div>
+
+              {skillAgent === 'hub' && skillHub && (
+                <div className="ext-card-list">
+                  <HubCommandBar
+                    kind="skill"
+                    items={skillHub.skills}
+                    syncing={skillHubSyncing}
+                    collecting={skillHubCollecting}
+                    collectTitle={t('console.skillHub.collectTitle')}
+                    onReload={() => { loadSkillHub(); loadSkills(); }}
+                    onCollect={handleSkillHubCollect}
+                    onSync={() => handleSkillHubSync(false, null)}
+                  />
+                  {skillHub.skills.length === 0 && (
+                    <div className="ext-empty-card">{t('console.skillHub.empty')}</div>
+                  )}
+                  {skillHub.skills.map((s) => {
+                    const hasConflict = s.states.some((st) => st.state === 'conflict');
+                    const isOrphan = s.dir_path === '';
+                    return (
+                      <div
+                        key={s.name}
+                        className={`ext-item-card ${hasConflict ? 'has-conflict' : ''} ${!s.enabled ? 'is-disabled' : ''}`}
+                      >
+                        <div className="ext-card-head">
+                          <div className="ext-card-title-block">
+                            <div className="ext-card-title-row">
+                              <span className="ext-card-name">{s.name}</span>
+                              {isOrphan ? (
+                                <span className="ext-badge warn">{t('console.hub.deletedBadge')}</span>
+                              ) : (
+                                <>
+                                  <span className={`ext-badge ${s.enabled ? 'ok' : 'warn'}`}>
+                                    {s.enabled ? t('console.enabled') : t('console.disabled')}
+                                  </span>
+                                  {s.version && <span className="ext-badge">v{s.version}</span>}
+                                  {s.file_count > 1 && (
+                                    <span className="ext-badge">
+                                      {t('console.skillHub.files', { count: String(s.file_count) })}
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                              <span className="ext-badge">
+                                {t('console.hub.targets')}: {s.targets.join(', ')}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="ext-card-actions">
+                            {hasConflict && (
+                              <button
+                                type="button"
+                                className={`ext-act-btn is-armed ${armedSkillHub === `force:${s.name}` ? 'is-danger-armed' : ''}`}
+                                onClick={() => handleSkillHubForce(s)}
+                              >
+                                {armedSkillHub === `force:${s.name}` ? t('console.hub.forceConfirm') : t('console.hub.force')}
+                              </button>
+                            )}
+                            {!isOrphan && (
+                              <button
+                                type="button"
+                                className="ext-act-btn"
+                                onClick={() => setSkillHubDraft({ mode: 'edit', skill: s })}
+                              >
+                                {t('console.skillHub.configure')}
+                              </button>
+                            )}
+                            {s.skill_md_path && (
+                              <button
+                                type="button"
+                                className="ext-act-btn"
+                                onClick={() => setSkillEditor({ agentName: 'hub', filePath: s.skill_md_path! })}
+                              >
+                                {t('console.skill.edit')}
+                              </button>
+                            )}
                             <button
                               type="button"
-                              style={chipStyle(false)}
-                              onClick={() => handleSkillToggle(skill.name, skill.state !== 'enabled')}
+                              className={`ext-act-btn is-armed ${armedSkillHub === `del:${s.name}` ? 'is-danger-armed' : ''}`}
+                              onClick={() => handleSkillHubDelete(s)}
                             >
-                              {skill.state === 'enabled' ? t('console.skill.disable') : t('console.skill.enable')}
+                              {armedSkillHub === `del:${s.name}` ? t('console.delete.confirm') : t('console.delete')}
                             </button>
-                          )}
-                          {skill.skill_md_path && (
-                            <button
-                              type="button"
-                              style={chipStyle(false)}
-                              onClick={() => setSkillEditor({ agentName: skillAgent, filePath: skill.skill_md_path! })}
-                            >
-                              {t('console.skill.edit')}
-                            </button>
-                          )}
-                        </span>
+                          </div>
+                        </div>
+                        {s.description && <div className="ext-desc-text">{s.description}</div>}
+                        <FanoutStatusBar states={s.states} />
+                        {s.dir_path && (
+                          <div className="ext-source-foot">
+                            {t('console.source')}: {s.dir_path}
+                          </div>
+                        )}
                       </div>
-                      {skill.description && (
-                        <div style={{ fontSize: 12, opacity: 0.8 }}>{skill.description}</div>
-                      )}
-                      <div style={{ fontSize: 11, opacity: 0.55, wordBreak: 'break-all' }}>
-                        {t('console.source')}: {skill.dir_path}
-                      </div>
-                    </div>
                     );
                   })}
                 </div>
-              </>
-            )}
-          </>
-        )}
+              )}
+
+              {selectedSkillRow && (
+                <>
+                  {!selectedSkillRow.editable && (
+                    <div className="ext-note-banner">{t('console.skill.readonly')}</div>
+                  )}
+                  {!selectedSkillRow.root_exists && (
+                    <div className="ext-note-banner">
+                      {t('console.skill.rootMissing', { path: selectedSkillRow.root_path })}
+                    </div>
+                  )}
+                  <div className="ext-card-list">
+                    {selectedSkillRow.editable && (
+                      <div className="ext-agent-banner">
+                        <div className="ext-agent-sources">
+                          <div className="ext-source-line">
+                            <span className="ext-badge ok">{selectedSkillRow.agent}</span>
+                            <span className="ext-source-path" title={selectedSkillRow.root_path}>
+                              {selectedSkillRow.root_path}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="ext-hub-actions">
+                          <button
+                            type="button"
+                            className="ext-btn-tool"
+                            onClick={() => { loadSkills(); loadSkillHub(); }}
+                          >
+                            {t('console.reload')}
+                          </button>
+                          <button
+                            type="button"
+                            className="ext-btn-sync"
+                            disabled={skillHubSyncing}
+                            onClick={() => handleSkillHubSync(false, skillAgent)}
+                            title={t('console.hub.syncAgentTitle', { agent: skillAgent })}
+                          >
+                            {skillHubSyncing ? t('console.hub.syncing') : t('console.hub.syncFromHub')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {selectedSkillRow.skills.length === 0 && (
+                      <div className="ext-empty-card">{t('console.skill.emptyRoot')}</div>
+                    )}
+                    {selectedSkillRow.skills.map((skill) => {
+                      const managedByHub = Boolean(
+                        skillHub?.skills.some(
+                          (h) => h.name === skill.name && h.states.some((st) => st.agent === skillAgent && st.state !== 'clean'),
+                        ),
+                      );
+                      return (
+                        <div
+                          key={skill.dir_path}
+                          className={`ext-item-card ${skill.state === 'disabled' ? 'is-disabled' : ''}`}
+                        >
+                          <div className="ext-card-head">
+                            <div className="ext-card-title-block">
+                              <div className="ext-card-title-row">
+                                <span className="ext-card-name">{skill.name}</span>
+                                {managedByHub && (
+                                  <span className="ext-badge ok">{t('console.hub.managedBadge')}</span>
+                                )}
+                                <span
+                                  className={`ext-badge ${
+                                    skill.state === 'enabled' ? 'ok' : skill.state === 'disabled' ? 'warn' : ''
+                                  }`}
+                                >
+                                  {t(`console.skill.state.${skill.state}`)}
+                                </span>
+                                {skill.version && <span className="ext-badge">v{skill.version}</span>}
+                              </div>
+                            </div>
+                            <div className="ext-card-actions">
+                              {selectedSkillRow.editable && (skill.state === 'enabled' || skill.state === 'disabled') && (
+                                <button
+                                  type="button"
+                                  className="ext-act-btn"
+                                  onClick={() => handleSkillToggle(skill.name, skill.state !== 'enabled')}
+                                >
+                                  {skill.state === 'enabled' ? t('console.skill.disable') : t('console.skill.enable')}
+                                </button>
+                              )}
+                              {skill.skill_md_path && (
+                                <button
+                                  type="button"
+                                  className="ext-act-btn"
+                                  onClick={() => setSkillEditor({ agentName: skillAgent, filePath: skill.skill_md_path! })}
+                                >
+                                  {t('console.skill.edit')}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {skill.description && (
+                            <div className="ext-desc-text">{skill.description}</div>
+                          )}
+                          <div className="ext-source-foot">
+                            {t('console.source')}: {skill.dir_path}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+        </div>
       </section>
+
       {draft && (
         <McpEntryModal
           draft={draft}
