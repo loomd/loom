@@ -95,6 +95,7 @@ Execute the following commands from the project root directory:
 - **CRITICAL**: Never spawn/execute CLI tools found via PATH scanning or directory enumeration. Running `--version` or any subcommand on discovered executables is strictly forbidden — these binaries could be viruses, ransomware, or destructive scripts.
 - **PATH scanning must only enumerate file names and paths, never execute them.** Version detection by running the binary is prohibited.
 - **Never auto-trigger PATH scans on startup or wizard open.** All PATH scanning must be explicitly triggered by user action (button click), never automatic.
+- **Built-in Whitelisted Agents Exception (内置白名单 Agent 例外)**: 对于 Loom 内置已适配的固定白名单 Agent（`mcode`、`zcode`、`agy`、`opencode`），允许在版本检测时静默执行 `--version` / `version` 指令获取真实运行版本；未知任意 CLI 工具的通用 PATH 目录扫描仍严禁执行任何二进制。
 
 ### 5. Code Quality & Mod Rules
 - **Surgical Code Updates**: Minimize diff size. Match single/double quoting and naming styles of surrounding files. Clean up unused imports or variables introduced by your own changes. Avoid full-file reformats.

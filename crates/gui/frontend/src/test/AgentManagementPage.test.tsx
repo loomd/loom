@@ -488,14 +488,15 @@ describe("AgentManagementPage", () => {
       return null;
     });
 
-    const { findByText, findAllByText, findByTestId, container } = render(
+    const { findByText, findAllByText, findByTestId, queryByText, container } = render(
       <TestWrapper>
         <AgentManagementPage active={true} theme="gray" />
       </TestWrapper>
     );
 
-    expect(await findByText("C:\\Users\\test\\.minimax\\config.yaml")).toBeDefined();
     const editBtn = await findByText("编辑配置");
+    expect(queryByText("C:\\Users\\test\\.minimax\\config.yaml")).toBeNull();
+    expect(queryByText("查看官方文档")).toBeNull();
     fireEvent.click(editBtn);
 
     expect(await findByText("编辑 MiniMax Code 配置文件")).toBeDefined();
@@ -643,18 +644,21 @@ describe("AgentManagementPage", () => {
       return null;
     });
 
-    const { findAllByText, findByText, findByTestId } = render(
+    const { findAllByText, findByText, findByTestId, queryByText } = render(
       <TestWrapper>
         <AgentManagementPage active={true} />
       </TestWrapper>
     );
 
-    // 当前聚焦 Antigravity CLI 后，左侧头部应展示 settings.gemini.json 编辑按钮
+    // 当前聚焦 Antigravity CLI 后，左侧头部应展示 settings.gemini.json 编辑按钮，且不展示冗余路径和官方文档按钮
     const agyLabels = await findAllByText("Antigravity CLI");
     fireEvent.click(agyLabels[0]);
 
     const editGeminiBtns = await findAllByText("编辑 settings.gemini.json");
     expect(editGeminiBtns.length).toBeGreaterThanOrEqual(1);
+    expect(queryByText(/自定义 API 配置/)).toBeNull();
+    expect(queryByText("C:\\Users\\test\\.gemini\\antigravity-cli\\settings.gemini.json")).toBeNull();
+    expect(queryByText("查看官方文档")).toBeNull();
     fireEvent.click(editGeminiBtns[editGeminiBtns.length - 1]);
 
     expect(await findByText("编辑 Antigravity CLI (自定义 API) 配置文件")).toBeDefined();
@@ -768,7 +772,6 @@ describe("AgentManagementPage", () => {
 
     expect(container.querySelectorAll(".window-ctrl-btn").length).toBe(0);
     expect(container.querySelector(".sidebar-toggle-mini-btn")).toBeNull();
-    expect(await findByText("C:\\Users\\test\\.minimax\\config.yaml")).toBeDefined();
 
     const editBtn = await findByText("编辑配置");
     fireEvent.click(editBtn);

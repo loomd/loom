@@ -805,7 +805,7 @@ const closeActiveByShortcut = useCallback(() => {
                     style={{ marginRight: '4px' }}
                   />
                 )}
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', lineHeight: 1.3, transform: 'translateY(-0.06em)', minWidth: tab.type === 'terminal' ? '24px' : 0, maxWidth: tab.type === 'terminal' ? 'none' : '60px' }}>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', lineHeight: 1.3, transform: 'translateY(-0.06em)', minWidth: tab.type === 'terminal' ? '24px' : 0, maxWidth: tab.type === 'editor' ? '60px' : 'none' }}>
                   {tab.title}
                 </span>
                 <span onClick={(e) => { e.stopPropagation(); setAgentStateMap(prev => { const n = { ...prev }; delete n[tab.id]; return n; }); closeTerminalTab(tab.id, e); }}
@@ -873,15 +873,27 @@ const closeActiveByShortcut = useCallback(() => {
 					<span>{t('proj.launcher.title')}</span>
 					<button
 						type="button"
-						className="btn-icon-ghost"
 						onClick={data.handleOpenCreateTemplate}
 						title={t('temp.btn.new')}
 						aria-label={t('temp.btn.new')}
-						style={{ padding: '4px', width: '24px', height: '24px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }}
+						style={{
+							flexShrink: 0,
+							display: 'inline-flex',
+							alignItems: 'center',
+							justifyContent: 'center',
+							width: '24px',
+							height: '24px',
+							borderRadius: '5px',
+							border: 'none',
+							cursor: 'pointer',
+							backgroundColor: 'var(--bg-elevated, rgba(255,255,255,0.08))',
+							color: 'var(--text-primary)',
+							padding: 0,
+						}}
 					>
-						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-							<line x1="12" y1="5" x2="12" y2="19" />
-							<line x1="5" y1="12" x2="19" y2="12" />
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+							<line x1="12" y1="4" x2="12" y2="20" />
+							<line x1="4" y1="12" x2="20" y2="12" />
 						</svg>
 					</button>
               </h3>

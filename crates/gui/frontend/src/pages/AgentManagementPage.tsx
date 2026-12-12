@@ -23,7 +23,6 @@ import {
   deleteTemplate,
   importCliTool,
   getCliTools,
-  openUrl,
 } from '../api';
 import AgentConfigEditorModal from '../components/AgentConfigEditorModal';
 import type { AgentDiscoveryStatus, CliInstallStatus, CliTool, FetchedModel, Template } from '../types';
@@ -64,14 +63,41 @@ interface LatestVersionState {
 
 function compareSemver(v1?: string | null, v2?: string | null): number {
   if (!v1 || !v2) return 0;
-  const parse = (v: string) => v.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
-  const p1 = parse(v1);
-  const p2 = parse(v2);
-  for (let i = 0; i < Math.max(p1.length, p2.length); i++) {
-    const a = p1[i] ?? 0;
-    const b = p2[i] ?? 0;
-    if (a > b) return 1;
-    if (a < b) return -1;
+  const normalize = (v: string) => {
+    const clean = v.replace(/^v/i, '').split('+')[0];
+    const dashIdx = clean.indexOf('-');
+    const core = (dashIdx >= 0 ? clean.slice(0, dashIdx) : clean)
+      .split('.')
+      .map(n => parseInt(n, 10) || 0);
+    const pre = dashIdx >= 0 ? clean.slice(dashIdx + 1).split('.').filter(Boolean) : [];
+    return { core, pre };
+  };
+  const a = normalize(v1);
+  const b = normalize(v2);
+  for (let i = 0; i < Math.max(a.core.length, b.core.length); i++) {
+    const x = a.core[i] ?? 0;
+    const y = b.core[i] ?? 0;
+    if (x > y) return 1;
+    if (x < y) return -1;
+  }
+  if (a.pre.length === 0 && b.pre.length === 0) return 0;
+  if (a.pre.length === 0) return 1;
+  if (b.pre.length === 0) return -1;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+    const x = a.pre[i];
+    const y = b.pre[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const xNum = /^\d+$/.test(x);
+    const yNum = /^\d+$/.test(y);
+    if (xNum && yNum) {
+      const diff = Number(x) - Number(y);
+      if (diff !== 0) return diff > 0 ? 1 : -1;
+    } else if (xNum !== yNum) {
+      return xNum ? -1 : 1;
+    } else if (x !== y) {
+      return x > y ? 1 : -1;
+    }
   }
   return 0;
 }
@@ -1055,26 +1081,10 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
                       {t('agents.btn.editFile', { file: 'settings.gemini.json' })}
                     </button>
                   )}
-                  {selectedAgentDiscovery?.download_url && (
-                    <button
-                      type="button"
-                      onClick={() => openUrl(selectedAgentDiscovery.download_url)}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        color: 'var(--accent-blue, #3b82f6)',
-                        fontSize: '12px',
-                        cursor: 'pointer',
-                        padding: '4px 4px',
-                      }}
-                    >
-                      {t('agents.btn.officialDocs')}
-                    </button>
-                  )}
                 </div>
               </div>
 
-              {/* 当前 Agent 安装状态 / 新版本横幅 / 配置文件快捷路径 */}
+              {/* 当前 Agent 安装状态 / 新版本横幅 */}
               {selectedAgentDiscovery && (
                 <div
                   style={{
@@ -1197,45 +1207,6 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
                       </button>
                     </div>
                   )}
-
-                  {selectedAgentDiscovery.config_path && (
-                    <div
-                      onClick={() => handleOpenConfigEditor(targetAgent, selectedAgentDiscovery.config_path)}
-                      title={t('agents.clickEditConfigTip')}
-                      style={{
-                        fontFamily: 'monospace',
-                        color: 'var(--text-secondary)',
-                        cursor: 'pointer',
-                        overflowWrap: 'anywhere',
-                        wordBreak: 'break-all',
-                      }}
-                    >
-                      {t('agents.configFileLabel')}
-                      <span style={{ color: 'var(--accent-blue, #3b82f6)', textDecoration: 'underline' }}>
-                        {selectedAgentDiscovery.config_path}
-                      </span>
-                    </div>
-                  )}
-
-                  {(selectedAgentDiscovery.extra_config_paths || []).map(extra => (
-                    <div
-                      key={extra.path}
-                      onClick={() => handleOpenConfigEditor(`${targetAgent}-gemini`, extra.path)}
-                      title={t('agents.clickEditExtraTip', { label: extra.label })}
-                      style={{
-                        fontFamily: 'monospace',
-                        color: 'var(--text-secondary)',
-                        cursor: 'pointer',
-                        overflowWrap: 'anywhere',
-                        wordBreak: 'break-all',
-                      }}
-                    >
-                      {extra.label}:{' '}
-                      <span style={{ color: 'var(--accent-blue, #3b82f6)', textDecoration: 'underline' }}>
-                        {extra.path}
-                      </span>
-                    </div>
-                  ))}
                 </div>
               )}
 
