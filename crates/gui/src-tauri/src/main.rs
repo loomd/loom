@@ -10,7 +10,7 @@ use loom_core::agent_config::{discover_agents, fetch_agent_latest_version, fetch
 use loom_core::cli_install::{self as cli_install, CliInstallStatus};
 use loom_core::git::{check_git_status, pull_git_project as core_pull_git_project, GitProjectStatus, GitPullResult};
 use loom_core::skills::{get_existing_skill_paths, inject_loom_skills, LOOM_SKILL_VERSION};
-use loom_core::storage::{self as cstore, AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, Category, CliTool, GlobalDocTemplate, GlobalEnvVar, GlobalSkillTemplate, PersistedTerminal, Project, ProjectSkill, ScanResult, Template};
+use loom_core::storage::{self as cstore, AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, Category, CliTool, GlobalEnvVar, PersistedTerminal, Project, ProjectSkill, ScanResult, Template};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
@@ -1071,8 +1071,32 @@ fn toggle_project_skill(
     project_id: String,
     skill_name: String,
     enabled: bool,
+    scope: Option<String>,
 ) -> Result<(), String> {
-    cstore::toggle_project_skill(project_id, skill_name, enabled).map_err(|e| e.to_string())
+    cstore::toggle_project_skill(project_id, skill_name, enabled, scope).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_hub_skill_to_project(project_id: String, skill_name: String) -> Result<ProjectSkill, String> {
+    cstore::import_hub_skill_to_project(project_id, skill_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn promote_project_skill_to_hub(
+    project_id: String,
+    skill_name: String,
+    scope: Option<String>,
+) -> Result<String, String> {
+    cstore::promote_project_skill_to_hub(project_id, skill_name, scope).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_project_skill(
+    project_id: String,
+    skill_name: String,
+    scope: Option<String>,
+) -> Result<(), String> {
+    cstore::delete_project_skill(project_id, skill_name, scope).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1087,86 +1111,6 @@ fn create_project_agent_doc(
     doc_type: String,
 ) -> Result<AgentDoc, String> {
     cstore::create_project_agent_doc(project_id, relative_path, doc_type).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn get_global_skills() -> Result<Vec<GlobalSkillTemplate>, String> {
-    cstore::get_global_skills().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn create_global_skill(
-    name: String,
-    description: String,
-    content: String,
-    files: HashMap<String, String>,
-) -> Result<GlobalSkillTemplate, String> {
-    cstore::create_global_skill(name, description, content, files).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn update_global_skill(
-    id: String,
-    name: String,
-    description: String,
-    content: String,
-    files: HashMap<String, String>,
-) -> Result<GlobalSkillTemplate, String> {
-    cstore::update_global_skill(id, name, description, content, files).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn delete_global_skill(id: String) -> Result<(), String> {
-    cstore::delete_global_skill(id).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn get_global_docs() -> Result<Vec<GlobalDocTemplate>, String> {
-    cstore::get_global_docs().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn create_global_doc(
-    alias: String,
-    default_filename: String,
-    content: String,
-) -> Result<GlobalDocTemplate, String> {
-    cstore::create_global_doc(alias, default_filename, content).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn update_global_doc(
-    id: String,
-    alias: String,
-    default_filename: String,
-    content: String,
-) -> Result<GlobalDocTemplate, String> {
-    cstore::update_global_doc(id, alias, default_filename, content).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn delete_global_doc(id: String) -> Result<(), String> {
-    cstore::delete_global_doc(id).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn import_global_skill_to_project(project_id: String, skill_id: String) -> Result<(), String> {
-    cstore::import_global_skill_to_project(project_id, skill_id).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn import_global_doc_to_project(
-    project_id: String,
-    doc_id: String,
-    relative_path: String,
-) -> Result<AgentDoc, String> {
-    cstore::import_global_doc_to_project(project_id, doc_id, relative_path).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn parse_local_skill_dir(path: String) -> Result<GlobalSkillTemplate, String> {
-    let dir_path = std::path::Path::new(&path);
-    cstore::parse_local_skill_dir(dir_path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2796,18 +2740,35 @@ async fn skill_hub_upsert(
     body: Option<String>,
     targets: Option<Vec<String>>,
     enabled: bool,
+    from_dir: Option<String>,
 ) -> Result<String, String> {
     let name = name.unwrap_or_default();
     let targets = targets.unwrap_or_else(|| vec!["all".to_string()]);
+    let cleaned_from = from_dir
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
     tauri::async_runtime::spawn_blocking(move || {
         loom_core::skill_hub::skill_hub_upsert(
             &name,
             description.as_deref(),
             body.as_deref(),
-            None,
+            cleaned_from.as_deref(),
             targets,
             enabled,
         )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn skill_inspect_dir(
+    dir_path: String,
+) -> Result<loom_core::skill_console::SkillInspectDetail, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        loom_core::skill_console::inspect_skill_dir(std::path::Path::new(&dir_path))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3121,6 +3082,7 @@ fn main() {
             std::thread::spawn(|| {
                 let _ = cstore::sync_running_processes();
                 let _ = inject_loom_skills();
+                let _ = loom_core::skill_hub::migrate_legacy_global_skills();
                 // dev 环境不注入 CLI（未内嵌字节），仅发布版安装时自动注入并比对版本
                 #[cfg(not(debug_assertions))]
                 match cli_install::install_loom_cli(LOOM_CLI_BYTES, env!("CARGO_PKG_VERSION")) {
@@ -3387,19 +3349,11 @@ fn main() {
             delete_file_entry,
             get_project_skills,
             toggle_project_skill,
+            import_hub_skill_to_project,
+            promote_project_skill_to_hub,
+            delete_project_skill,
             scan_project_agent_docs,
             create_project_agent_doc,
-            get_global_skills,
-            create_global_skill,
-            update_global_skill,
-            delete_global_skill,
-            get_global_docs,
-            create_global_doc,
-            update_global_doc,
-            delete_global_doc,
-            import_global_skill_to_project,
-            import_global_doc_to_project,
-            parse_local_skill_dir,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,
@@ -3447,6 +3401,7 @@ fn main() {
             hub_collect,
             skills_overview,
             skill_set_enabled,
+            skill_inspect_dir,
             skill_hub_overview,
             skill_hub_upsert,
             skill_hub_delete,

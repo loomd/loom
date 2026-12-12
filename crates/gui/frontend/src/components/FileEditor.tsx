@@ -17,6 +17,8 @@ interface FileEditorProps {
   refreshKey?: number;
   /** Optional fallback content when the target file does not exist yet */
   defaultContentWhenMissing?: string;
+  /** Optional callback fired right after the file is saved to disk */
+  onSaved?: () => void;
 }
 
 const getMonacoTheme = (theme?: 'day' | 'gray') => {
@@ -43,7 +45,7 @@ const parseInvokeError = (err: unknown): { code: string | null; message: string 
   return { code: null, message: String(err) };
 };
 
-export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, defaultContentWhenMissing }: FileEditorProps) {
+export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, defaultContentWhenMissing, onSaved }: FileEditorProps) {
   const [content, setContent] = useState<string>('');
   const [initialContent, setInitialContent] = useState<string>('');
   const [isNewFile, setIsNewFile] = useState<boolean>(false);
@@ -144,11 +146,12 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, 
       setIsNewFile(false);
       dirtyChangeRef.current(false);
       toast.success(t('editor.toast.saved'));
+      onSaved?.();
     } catch (err) {
       console.error('Failed to save file:', err);
       toast.error(t('editor.toast.saveFailed') + String(err));
     }
-  }, [filePath, toast, t]);
+  }, [filePath, toast, t, onSaved]);
 
   const handleEditorChange = (value: string | undefined) => {
     const newVal = value || '';

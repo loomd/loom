@@ -11,6 +11,7 @@ import { useI18n } from '../I18nContext';
 import { TemplateModal } from './TemplatesPage';
 import { AgentManagementPage } from './AgentManagementPage';
 import { AgentIcon } from '../components/AgentIcon';
+import { ProjectContextPanel } from '../components/ProjectContextPanel';
 
 const TEMPLATE_PRESET_COLORS = [
   '#3b82f6', // 蓝
@@ -597,15 +598,6 @@ const closeActiveByShortcut = useCallback(() => {
 		() => new Map((data.cliTools || []).map((item) => [item.id, item])),
 		[data.cliTools]
 	);
-
-	const loadSkillsAndDocs = data.loadSkillsAndDocs;
-	const isActiveSkillsTab = tabs.find(t => t.id === activeTabId)?.type === 'agents-skills';
-
-	useEffect(() => {
-		if (isActiveSkillsTab) {
-			loadSkillsAndDocs();
-		}
-	}, [isActiveSkillsTab, loadSkillsAndDocs]);
 
 	useEffect(() => {
 		if (!isVisible) return;
@@ -1288,91 +1280,12 @@ const closeActiveByShortcut = useCallback(() => {
         })()}
 
         {tabs.find(t => t.id === activeTabId)?.type === 'agents-skills' && !showGrid && (
-          <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'row', gap: '24px', padding: '12px 24px', overflow: 'hidden' }}>
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '16px', paddingTop: '2px', overflow: 'hidden' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3 style={{ margin: 0, fontSize: '1.0rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>🔌 {t('proj.skills.panelTitle')}</h3>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <button onClick={() => data.loadSkillsAndDocs()} style={{ display: 'inline-flex', alignItems: 'center', lineHeight: 1, padding: '4px 10px', fontSize: '0.82rem', borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer', backgroundColor: 'var(--bg-elevated, #18181b)', border: '1px solid var(--border-subtle, #27272a)', color: 'var(--text-primary, #fff)', fontWeight: 500 }}>
-                    ↻ {t('proj.common.refresh')}
-                  </button>
-                  <button onClick={data.handleOpenImportSkillModal} style={{ display: 'inline-flex', alignItems: 'center', lineHeight: 1, padding: '4px 10px', fontSize: '0.82rem', borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer', backgroundColor: 'var(--bg-elevated, #18181b)', border: '1px solid var(--border-subtle, #27272a)', color: 'var(--text-primary, #fff)', fontWeight: 500 }}>
-                    {t('proj.common.importGlobal')}
-                  </button>
-                </div>
-              </div>
-              <div style={{ flex: 1, overflowY: 'auto', backgroundColor: 'var(--bg-card-inner, rgba(255,255,255,0.03))', borderRadius: 'var(--radius-md, 14px)', border: '1px solid var(--border-subtle, #27272a)', boxShadow: 'var(--shadow-card-inset)', padding: '12px' }}>
-                {data.loadingSkills ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-secondary)' }}>{t('proj.skills.loading')}</div>
-                ) : data.skills.length === 0 ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-tertiary)', fontSize: '0.9rem', fontStyle: 'italic' }}>{t('proj.skills.empty')}</div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    {data.skills.map(skill => (
-                      <div key={skill.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px', backgroundColor: 'var(--bg-elevated, rgba(255,255,255,0.02))', border: '1px solid var(--border-subtle, #27272a)', borderRadius: 'var(--radius-sm, 8px)' }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1, minWidth: 0, paddingRight: '12px' }}>
-                          <span style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>{skill.name}</span>
-                          <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }} title={skill.skill_path}>{t('proj.skills.path', { path: skill.skill_path })}</span>
-                          <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>{t('proj.skills.source', { source: skill.source })}</span>
-                        </div>
-                        <label className="switch" style={{ display: 'inline-block', position: 'relative', width: '40px', height: '20px' }}>
-                          <input type="checkbox" checked={skill.enabled} onChange={(e) => data.handleToggleSkill(skill.name, e.target.checked)} style={{ opacity: 0, width: 0, height: 0 }} />
-                          <span style={{ position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: skill.enabled ? 'var(--accent-emerald, #10b981)' : '#3f3f46', borderRadius: '20px', transition: '0.4s' }}>
-                            <span style={{ position: 'absolute', content: '""', height: '14px', width: '14px', left: skill.enabled ? '22px' : '4px', bottom: '3px', backgroundColor: '#fff', borderRadius: '50%', transition: '0.4s' }} />
-                          </span>
-                        </label>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '16px', paddingTop: '2px', overflow: 'hidden' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3 style={{ margin: 0, fontSize: '1.0rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>📝 {t('proj.docs.panelTitle')}</h3>
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  <button onClick={data.handleOpenImportDocModal} style={{ display: 'inline-flex', alignItems: 'center', lineHeight: 1, padding: '4px 10px', fontSize: '0.82rem', borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer', backgroundColor: 'var(--bg-elevated, #18181b)', border: '1px solid var(--border-subtle, #27272a)', color: 'var(--text-primary, #fff)', fontWeight: 500 }}>
-                    {t('proj.common.importGlobal')}
-                  </button>
-                  <button onClick={data.handleOpenAddDocModal} style={{ display: 'inline-flex', alignItems: 'center', lineHeight: 1, padding: '4px 10px', fontSize: '0.82rem', borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer', backgroundColor: 'var(--bg-elevated, #18181b)', border: '1px solid var(--border-subtle, #27272a)', color: 'var(--text-primary, #fff)', fontWeight: 500 }}>
-                    {t('proj.docs.newBtn')}
-                  </button>
-                </div>
-              </div>
-              <div style={{ flex: 1, overflowY: 'auto', backgroundColor: 'var(--bg-card-inner, rgba(255,255,255,0.03))', borderRadius: 'var(--radius-md, 14px)', border: '1px solid var(--border-subtle, #27272a)', boxShadow: 'var(--shadow-card-inset)' }}>
-                {data.loadingDocs ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-secondary)' }}>{t('proj.docs.scanning')}</div>
-                ) : data.agentDocs.length === 0 ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-tertiary)', fontSize: '0.9rem', fontStyle: 'italic' }}>{t('proj.docs.empty')}</div>
-                ) : (
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-                    <thead>
-                      <tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}>
-                        <th style={{ padding: '10px 14px', fontWeight: 600 }}>{t('proj.docs.colName')}</th>
-                        <th style={{ padding: '10px 14px', fontWeight: 600 }}>{t('proj.docs.colPath')}</th>
-                        <th style={{ padding: '10px 14px', fontWeight: 600, width: '80px', textAlign: 'center' }}>{t('proj.docs.colAction')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.agentDocs.map(doc => (
-                        <tr key={doc.absolute_path} onDoubleClick={() => handleOpenFile({ name: doc.file_name, path: doc.absolute_path, is_dir: false, size: 0 }, data.currentPath)}
-                          style={{ cursor: 'pointer' }} className="file-row">
-                          <td style={{ padding: '10px 14px', color: 'var(--text-primary)', fontWeight: 500 }}>📄 {doc.file_name}</td>
-                          <td style={{ padding: '10px 14px', color: 'var(--text-tertiary)', fontFamily: 'monospace' }}>{doc.relative_path}</td>
-                          <td style={{ padding: '10px 14px', textAlign: 'center' }}>
-                            <button onClick={(e) => { e.stopPropagation(); handleOpenFile({ name: doc.file_name, path: doc.absolute_path, is_dir: false, size: 0 }, data.currentPath); }}
-                              style={{ padding: '2px 6px', fontSize: '0.75rem', borderRadius: '4px', border: '1px solid var(--border-subtle, #27272a)', backgroundColor: 'var(--bg-elevated, #18181b)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                              {t('proj.docs.editBtn')}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </div>
-          </div>
+          <ProjectContextPanel
+            key={project.id}
+            project={project}
+            active={isVisible && !showGrid}
+            theme={theme || 'gray'}
+          />
         )}
 
         <TerminalPanel
@@ -1410,89 +1323,6 @@ const closeActiveByShortcut = useCallback(() => {
           );
         })}
       </div>
-
-      {data.showAddDocModal && (
-        <div className="modal-backdrop" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <div className="modal-content" style={{ backgroundColor: 'var(--bg-modal, #1c1917)', padding: '24px', borderRadius: 'var(--radius-md, 8px)', border: '1px solid var(--border-subtle, #27272a)', width: '90%', maxWidth: '400px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>{t('proj.docs.modalNewTitle')}</h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{t('proj.docs.modalTypeLabel')}</label>
-              <select value={data.newDocType} onChange={(e) => { const val = e.target.value; data.setNewDocType(val); if (val === 'claude') data.setNewDocPath('./CLAUDE.md'); else if (val === 'gemini') data.setNewDocPath('./gemini.md'); else if (val === 'agents') data.setNewDocPath('./AGENTS.md'); else if (val === 'agents_instructions') data.setNewDocPath('./agents_instructions.md'); }}
-                style={{ backgroundColor: 'var(--bg-input, #09090b)', color: 'var(--text-primary, #fff)', border: '1px solid var(--border-subtle, #27272a)', borderRadius: 'var(--radius-sm, 6px)', padding: '8px 10px', fontSize: '0.85rem', outline: 'none' }}>
-                <option value="claude">{t('proj.docs.presetClaude')}</option>
-                <option value="gemini">{t('proj.docs.presetGemini')}</option>
-                <option value="agents">{t('proj.docs.presetAgents')}</option>
-                <option value="agents_instructions">{t('proj.docs.presetAgentsInst')}</option>
-              </select>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{t('proj.docs.relPath')}</label>
-              <input type="text" value={data.newDocPath} onChange={(e) => data.setNewDocPath(e.target.value)}
-                style={{ backgroundColor: 'var(--bg-input, #09090b)', color: 'var(--text-primary, #fff)', border: '1px solid var(--border-subtle, #27272a)', borderRadius: 'var(--radius-sm, 6px)', padding: '8px 10px', fontSize: '0.85rem', outline: 'none' }} placeholder="./CLAUDE.md" />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
-              <button onClick={() => data.setShowAddDocModal(false)} className="btn btn-ghost" style={{ border: '1px solid var(--border-subtle, #27272a)', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem' }}>{t('cat.modal.btn.cancel')}</button>
-              <button onClick={data.handleCreateDoc} style={{ backgroundColor: 'var(--accent-emerald, #10b981)', color: '#fff', border: 'none', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600 }}>{t('cat.modal.btn.create')}</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {data.showImportSkillModal && (
-        <div className="modal-backdrop" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }} onClick={() => data.setShowImportSkillModal(false)}>
-          <div className="modal-content" style={{ backgroundColor: 'var(--bg-modal, #1c1917)', padding: '24px', borderRadius: 'var(--radius-md, 8px)', border: '1px solid var(--border-subtle, #27272a)', width: '90%', maxWidth: '460px', display: 'flex', flexDirection: 'column', gap: '16px' }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>{t('proj.modal.importSkillTitle')}</h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '300px', overflowY: 'auto' }}>
-              {data.globalSkills.length === 0 ? (
-                <div style={{ color: 'var(--text-tertiary)', fontSize: '0.85rem', fontStyle: 'italic', textAlign: 'center', padding: '16px 0' }}>{t('proj.modal.importSkillEmpty')}</div>
-              ) : data.globalSkills.map(skill => (
-                <div key={skill.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', backgroundColor: 'var(--bg-elevated, rgba(255,255,255,0.02))', border: '1px solid var(--border-subtle, #27272a)', borderRadius: 'var(--radius-sm, 6px)' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', flex: 1, minWidth: 0, paddingRight: '12px' }}>
-                    <span style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--text-primary)' }}>{skill.name}</span>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{skill.description || t('proj.modal.noDesc')}</span>
-                  </div>
-                  <button onClick={() => data.handleImportSkill(skill.id)} style={{ backgroundColor: 'var(--accent-emerald, #10b981)', color: '#fff', border: 'none', padding: '4px 10px', borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600, flexShrink: 0 }}>{t('proj.modal.importBtn')}</button>
-                </div>
-              ))}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '8px' }}>
-              <button onClick={() => data.setShowImportSkillModal(false)} className="btn btn-ghost" style={{ border: '1px solid var(--border-subtle, #27272a)', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem' }}>{t('proj.modal.closeBtn')}</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {data.showImportDocModal && (
-        <div className="modal-backdrop" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }} onClick={() => data.setShowImportDocModal(false)}>
-          <div className="modal-content" style={{ backgroundColor: 'var(--bg-modal, #1c1917)', padding: '24px', borderRadius: 'var(--radius-md, 8px)', border: '1px solid var(--border-subtle, #27272a)', width: '90%', maxWidth: '400px', display: 'flex', flexDirection: 'column', gap: '16px' }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>{t('proj.modal.importDocTitle')}</h3>
-            {data.globalDocs.length === 0 ? (
-              <div style={{ color: 'var(--text-tertiary)', fontSize: '0.85rem', fontStyle: 'italic', textAlign: 'center', padding: '16px 0' }}>{t('proj.modal.importDocEmpty')}</div>
-            ) : (
-              <>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{t('proj.modal.selectDocTpl')}</label>
-                  <select value={data.selectedGlobalDoc?.id || ''} onChange={(e) => { const s = data.globalDocs.find(d => d.id === e.target.value); if (s) { data.setSelectedGlobalDoc(s); data.setImportDocRelPath(s.default_filename); } }}
-                    style={{ backgroundColor: 'var(--bg-input, #09090b)', color: 'var(--text-primary, #fff)', border: '1px solid var(--border-subtle, #27272a)', borderRadius: 'var(--radius-sm, 6px)', padding: '8px 10px', fontSize: '0.85rem', outline: 'none' }}>
-                    {data.globalDocs.map(doc => <option key={doc.id} value={doc.id}>{doc.alias}</option>)}
-                  </select>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{t('proj.modal.projRelPath')}</label>
-                  <input type="text" value={data.importDocRelPath} onChange={(e) => data.setImportDocRelPath(e.target.value)}
-                    style={{ backgroundColor: 'var(--bg-input, #09090b)', color: 'var(--text-primary, #fff)', border: '1px solid var(--border-subtle, #27272a)', borderRadius: 'var(--radius-sm, 6px)', padding: '8px 10px', fontSize: '0.85rem', outline: 'none' }} placeholder="./CLAUDE.md" />
-                </div>
-              </>
-            )}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
-              <button onClick={() => data.setShowImportDocModal(false)} className="btn btn-ghost" style={{ border: '1px solid var(--border-subtle, #27272a)', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem' }}>{t('cat.modal.btn.cancel')}</button>
-              {data.globalDocs.length > 0 && (
-                <button onClick={data.handleImportDoc} style={{ backgroundColor: 'var(--accent-emerald, #10b981)', color: '#fff', border: 'none', padding: '6px 12px', borderRadius: 'var(--radius-sm, 6px)', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600 }}>{t('proj.modal.importBtn')}</button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* 模板右键上下文菜单 */}
       {data.templateContextMenu && (

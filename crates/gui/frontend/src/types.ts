@@ -81,30 +81,19 @@ export interface Project {
 export interface ProjectSkill {
   name: string;
   enabled: boolean;
-  source: string;
-  skill_path: string;
-  computed_hash: string;
+  scope: string;
+  dir_path: string;
+  skill_md_path?: string;
+  description?: string;
+  version?: string;
+  file_count: number;
+  in_hub: boolean;
 }
 
 export interface AgentDoc {
   relative_path: string;
   absolute_path: string;
   file_name: string;
-}
-
-export interface GlobalSkillTemplate {
-  id: string;
-  name: string;
-  description: string;
-  content: string;
-  files: Record<string, string>;
-}
-
-export interface GlobalDocTemplate {
-  id: string;
-  alias: string;
-  default_filename: string;
-  content: string;
 }
 
 export interface AgentInstance {
@@ -401,6 +390,22 @@ export interface HubSkillView {
   targets: string[];
   file_count: number;
   states: AgentSyncState[];
+}
+
+export interface SkillFileEntry {
+  rel_path: string;
+  abs_path: string;
+  size: number;
+  is_main: boolean;
+}
+
+export interface SkillInspectDetail {
+  name: string;
+  dir_path: string;
+  state: 'enabled' | 'disabled' | 'missing_md' | string;
+  description: string | null;
+  version: string | null;
+  files: SkillFileEntry[];
 }
 
 export interface SkillHubOverview {

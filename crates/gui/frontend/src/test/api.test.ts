@@ -428,7 +428,24 @@ describe("api - Projects", () => {
     mockInvoke.mockResolvedValueOnce(undefined);
     const { toggleProjectSkill } = await import("../api");
     await toggleProjectSkill("p-1", "skill-x", true);
-    expect(mockInvoke).toHaveBeenCalledWith("toggle_project_skill", { projectId: "p-1", skillName: "skill-x", enabled: true });
+    expect(mockInvoke).toHaveBeenCalledWith("toggle_project_skill", {
+      projectId: "p-1",
+      skillName: "skill-x",
+      enabled: true,
+      scope: null,
+    });
+  });
+
+  it("toggleProjectSkill passes explicit scope when provided", async () => {
+    mockInvoke.mockResolvedValueOnce(undefined);
+    const { toggleProjectSkill } = await import("../api");
+    await toggleProjectSkill("p-1", "skill-x", false, "claude");
+    expect(mockInvoke).toHaveBeenCalledWith("toggle_project_skill", {
+      projectId: "p-1",
+      skillName: "skill-x",
+      enabled: false,
+      scope: "claude",
+    });
   });
 
   it("scanProjectAgentDocs calls invoke", async () => {
@@ -447,88 +464,60 @@ describe("api - Projects", () => {
   });
 });
 
-describe("api - Global Skills & Docs", () => {
-  it("getGlobalSkills calls invoke", async () => {
-    mockInvoke.mockResolvedValueOnce([]);
-    const { getGlobalSkills } = await import("../api");
-    await getGlobalSkills();
-    expect(mockInvoke).toHaveBeenCalledWith("get_global_skills");
-  });
-
-  it("createGlobalSkill calls invoke", async () => {
-    mockInvoke.mockResolvedValueOnce({ id: "gs-1", name: "skill1", description: "desc", content: "# content", files: {} });
-    const { createGlobalSkill } = await import("../api");
-    const result = await createGlobalSkill("skill1", "desc", "# content", {});
-    expect(mockInvoke).toHaveBeenCalledWith("create_global_skill", { name: "skill1", description: "desc", content: "# content", files: {} });
-    expect(result.name).toBe("skill1");
-  });
-
-  it("updateGlobalSkill calls invoke", async () => {
-    mockInvoke.mockResolvedValueOnce({ id: "gs-1", name: "skill1", description: "desc", content: "# content", files: {} });
-    const { updateGlobalSkill } = await import("../api");
-    const result = await updateGlobalSkill("gs-1", "skill1", "desc", "# content", {});
-    expect(mockInvoke).toHaveBeenCalledWith("update_global_skill", { id: "gs-1", name: "skill1", description: "desc", content: "# content", files: {} });
-    expect(result.name).toBe("skill1");
-  });
-
-  it("deleteGlobalSkill calls invoke", async () => {
+describe("api - Skill Hub & Project Context Flow", () => {
+  it("skillHubUpsert calls invoke with optional fromDir", async () => {
     mockInvoke.mockResolvedValueOnce(undefined);
-    const { deleteGlobalSkill } = await import("../api");
-    await deleteGlobalSkill("gs-1");
-    expect(mockInvoke).toHaveBeenCalledWith("delete_global_skill", { id: "gs-1" });
+    const { skillHubUpsert } = await import("../api");
+    await skillHubUpsert("", ["all"], true, null, null, "/tmp/local-skill");
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_upsert", {
+      name: "",
+      targets: ["all"],
+      enabled: true,
+      description: null,
+      body: null,
+      fromDir: "/tmp/local-skill",
+    });
   });
 
-  it("getGlobalDocs calls invoke", async () => {
-    mockInvoke.mockResolvedValueOnce([]);
-    const { getGlobalDocs } = await import("../api");
-    await getGlobalDocs();
-    expect(mockInvoke).toHaveBeenCalledWith("get_global_docs");
+  it("skillInspectDir calls invoke", async () => {
+    mockInvoke.mockResolvedValueOnce({ name: "my-skill", dir_path: "/tmp/my-skill", state: "enabled", files: [] });
+    const { skillInspectDir } = await import("../api");
+    const res = await skillInspectDir("/tmp/my-skill");
+    expect(mockInvoke).toHaveBeenCalledWith("skill_inspect_dir", { dirPath: "/tmp/my-skill" });
+    expect(res.name).toBe("my-skill");
   });
 
-  it("createGlobalDoc calls invoke", async () => {
-    mockInvoke.mockResolvedValueOnce({ id: "gd-1", alias: "doc1", default_filename: "DOC.md", content: "# doc" });
-    const { createGlobalDoc } = await import("../api");
-    const result = await createGlobalDoc("doc1", "DOC.md", "# doc");
-    expect(mockInvoke).toHaveBeenCalledWith("create_global_doc", { alias: "doc1", defaultFilename: "DOC.md", content: "# doc" });
-    expect(result.alias).toBe("doc1");
+  it("importHubSkillToProject calls invoke", async () => {
+    mockInvoke.mockResolvedValueOnce({ name: "my-skill", scope: "agents" });
+    const { importHubSkillToProject } = await import("../api");
+    const res = await importHubSkillToProject("p-1", "my-skill");
+    expect(mockInvoke).toHaveBeenCalledWith("import_hub_skill_to_project", {
+      projectId: "p-1",
+      skillName: "my-skill",
+    });
+    expect(res.name).toBe("my-skill");
   });
 
-  it("updateGlobalDoc calls invoke", async () => {
-    mockInvoke.mockResolvedValueOnce({ id: "gd-1", alias: "doc1", default_filename: "DOC.md", content: "# doc" });
-    const { updateGlobalDoc } = await import("../api");
-    const result = await updateGlobalDoc("gd-1", "doc1", "DOC.md", "# doc");
-    expect(mockInvoke).toHaveBeenCalledWith("update_global_doc", { id: "gd-1", alias: "doc1", defaultFilename: "DOC.md", content: "# doc" });
-    expect(result.id).toBe("gd-1");
-  });
-
-  it("deleteGlobalDoc calls invoke", async () => {
+  it("promoteProjectSkillToHub calls invoke", async () => {
     mockInvoke.mockResolvedValueOnce(undefined);
-    const { deleteGlobalDoc } = await import("../api");
-    await deleteGlobalDoc("gd-1");
-    expect(mockInvoke).toHaveBeenCalledWith("delete_global_doc", { id: "gd-1" });
+    const { promoteProjectSkillToHub } = await import("../api");
+    await promoteProjectSkillToHub("p-1", "my-skill", "claude");
+    expect(mockInvoke).toHaveBeenCalledWith("promote_project_skill_to_hub", {
+      projectId: "p-1",
+      skillName: "my-skill",
+      scope: "claude",
+    });
   });
 
-  it("importGlobalSkillToProject calls invoke", async () => {
+  it("deleteProjectSkill calls invoke", async () => {
     mockInvoke.mockResolvedValueOnce(undefined);
-    const { importGlobalSkillToProject } = await import("../api");
-    await importGlobalSkillToProject("p-1", "gs-1");
-    expect(mockInvoke).toHaveBeenCalledWith("import_global_skill_to_project", { projectId: "p-1", skillId: "gs-1" });
-  });
-
-  it("importGlobalDocToProject calls invoke", async () => {
-    mockInvoke.mockResolvedValueOnce({ relative_path: "docs/rules.md", absolute_path: "/app/docs/rules.md", file_name: "rules.md" });
-    const { importGlobalDocToProject } = await import("../api");
-    const result = await importGlobalDocToProject("p-1", "gd-1", "docs/rules.md");
-    expect(mockInvoke).toHaveBeenCalledWith("import_global_doc_to_project", { projectId: "p-1", docId: "gd-1", relativePath: "docs/rules.md" });
-    expect(result.file_name).toBe("rules.md");
-  });
-
-  it("parseLocalSkillDir calls invoke", async () => {
-    mockInvoke.mockResolvedValueOnce({ id: "gs-1", name: "skill1", description: "", content: "", files: {} });
-    const { parseLocalSkillDir } = await import("../api");
-    const result = await parseLocalSkillDir("/path/to/skill");
-    expect(mockInvoke).toHaveBeenCalledWith("parse_local_skill_dir", { path: "/path/to/skill" });
-    expect(result.name).toBe("skill1");
+    const { deleteProjectSkill } = await import("../api");
+    await deleteProjectSkill("p-1", "my-skill", "agents");
+    expect(mockInvoke).toHaveBeenCalledWith("delete_project_skill", {
+      projectId: "p-1",
+      skillName: "my-skill",
+      scope: "agents",
+    });
   });
 });
 
@@ -813,6 +802,7 @@ describe("api - File Explorer", () => {
       body: "# body",
       targets: ["zcode"],
       enabled: true,
+      fromDir: null,
     });
 
     mockInvoke.mockResolvedValueOnce(true);

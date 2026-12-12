@@ -9,19 +9,11 @@ import {
   listProjectFiles,
   openFileWithSystem,
   openInManager,
-  getProjectSkills,
-  toggleProjectSkill,
-  scanProjectAgentDocs,
-  createProjectAgentDoc,
   deleteFileEntry,
-  getGlobalSkills,
-  getGlobalDocs,
-  importGlobalSkillToProject,
-  importGlobalDocToProject,
   setTemplateColor,
 } from '../api';
 import type { FileEntry } from '../api';
-import type { Project, CliTool, Template, ProjectSkill, AgentDoc, GlobalSkillTemplate, GlobalDocTemplate, GlobalEnvVar } from '../types';
+import type { Project, CliTool, Template, GlobalEnvVar } from '../types';
 import { mergeCliArgs } from '../utils';
 import { useDialog } from '../DialogContext';
 import type { ConsoleTab } from './useTabs';
@@ -47,21 +39,6 @@ export function useWorkspaceData(
   const [cliTools, setCliTools] = useState<CliTool[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [templateLaunching, setTemplateLaunching] = useState<string | null>(null);
-
-  const [skills, setSkills] = useState<ProjectSkill[]>([]);
-  const [agentDocs, setAgentDocs] = useState<AgentDoc[]>([]);
-  const [loadingSkills, setLoadingSkills] = useState(false);
-  const [loadingDocs, setLoadingDocs] = useState(false);
-  const [showAddDocModal, setShowAddDocModal] = useState(false);
-  const [newDocPath, setNewDocPath] = useState('');
-  const [newDocType, setNewDocType] = useState('claude');
-
-  const [showImportSkillModal, setShowImportSkillModal] = useState(false);
-  const [showImportDocModal, setShowImportDocModal] = useState(false);
-  const [globalSkills, setGlobalSkills] = useState<GlobalSkillTemplate[]>([]);
-  const [globalDocs, setGlobalDocs] = useState<GlobalDocTemplate[]>([]);
-  const [selectedGlobalDoc, setSelectedGlobalDoc] = useState<GlobalDocTemplate | null>(null);
-  const [importDocRelPath, setImportDocRelPath] = useState('');
 
   const [currentPath, setCurrentPath] = useState<string>(project.root_path);
   const [files, setFiles] = useState<FileEntry[]>([]);
@@ -116,27 +93,6 @@ export function useWorkspaceData(
     }
   }, []);
 
-  const loadSkillsAndDocs = useCallback(async () => {
-    setLoadingSkills(true);
-    setLoadingDocs(true);
-    try {
-      const skillsData = await getProjectSkills(project.id);
-      setSkills(skillsData);
-    } catch (e) {
-      console.error('Failed to load project skills', e);
-    } finally {
-      setLoadingSkills(false);
-    }
-    try {
-      const docsData = await scanProjectAgentDocs(project.id);
-      setAgentDocs(docsData);
-    } catch (e) {
-      console.error('Failed to scan agent docs', e);
-    } finally {
-      setLoadingDocs(false);
-    }
-  }, [project.id]);
-
   useEffect(() => {
     // Refresh cache on every data refresh event too, otherwise env vars
     // configured while loom is running are never picked up by handleRunTemplate.
@@ -156,105 +112,7 @@ export function useWorkspaceData(
       window.removeEventListener('loom-refresh-data', handler);
       clearTimeout(timer);
     };
-  }, [project.id, loadToolsAndTemplates, loadSkillsAndDocs]);
-
-  const handleToggleSkill = async (skillName: string, enabled: boolean) => {
-    try {
-      await toggleProjectSkill(project.id, skillName, enabled);
-      toast.success(
-        enabled
-          ? t('ws.skill.enableSuccess', { name: skillName })
-          : t('ws.skill.disableSuccess', { name: skillName })
-      );
-      loadSkillsAndDocs();
-    } catch (e) {
-      toast.error(t('ws.opFailed', { error: String(e) }));
-    }
-  };
-
-  const handleCreateDoc = async () => {
-    if (!newDocPath.trim()) {
-      toast.error(t('ws.doc.pathRequired'));
-      return;
-    }
-    try {
-      const newDoc = await createProjectAgentDoc(project.id, newDocPath.trim(), newDocType);
-      toast.success(t('ws.doc.createSuccess', { name: newDoc.file_name }));
-      setShowAddDocModal(false);
-      setNewDocPath('');
-      loadSkillsAndDocs();
-      tabActions.openEditorTab({
-        name: newDoc.file_name,
-        path: newDoc.absolute_path,
-        is_dir: false,
-        size: 0
-      }, currentPath);
-    } catch (e) {
-      toast.error(t('ws.doc.createFailed', { error: String(e) }));
-    }
-  };
-
-  const handleOpenAddDocModal = () => {
-    setNewDocType('claude');
-    setNewDocPath('./CLAUDE.md');
-    setShowAddDocModal(true);
-  };
-
-  const handleOpenImportSkillModal = async () => {
-    try {
-      const data = await getGlobalSkills();
-      setGlobalSkills(data);
-      setShowImportSkillModal(true);
-    } catch (e) {
-      toast.error(t('ws.skill.loadGlobalFailed', { error: String(e) }));
-    }
-  };
-
-  const handleImportSkill = async (skillTemplateId: string) => {
-    try {
-      await importGlobalSkillToProject(project.id, skillTemplateId);
-      toast.success(t('ws.skill.importSuccess'));
-      setShowImportSkillModal(false);
-      loadSkillsAndDocs();
-    } catch (e) {
-      toast.error(t('ws.skill.importFailed', { error: String(e) }));
-    }
-  };
-
-  const handleOpenImportDocModal = async () => {
-    try {
-      const data = await getGlobalDocs();
-      setGlobalDocs(data);
-      if (data.length > 0) {
-        setSelectedGlobalDoc(data[0]);
-        setImportDocRelPath(data[0].default_filename);
-      }
-      setShowImportDocModal(true);
-    } catch (e) {
-      toast.error(t('ws.doc.loadGlobalFailed', { error: String(e) }));
-    }
-  };
-
-  const handleImportDoc = async () => {
-    if (!selectedGlobalDoc || !importDocRelPath.trim()) {
-      toast.error(t('ws.doc.selectAndPathRequired'));
-      return;
-    }
-    try {
-      const newDoc = await importGlobalDocToProject(project.id, selectedGlobalDoc.id, importDocRelPath.trim());
-      toast.success(t('ws.doc.importSuccess', { name: newDoc.file_name }));
-      setShowImportDocModal(false);
-      loadSkillsAndDocs();
-      tabActions.openEditorTab({
-        name: newDoc.file_name,
-        path: newDoc.absolute_path,
-        is_dir: false,
-        size: 0
-      }, currentPath);
-    } catch (e) {
-      toast.error(t('ws.doc.importFailed', { error: String(e) }));
-    }
-  };
+  }, [project.id, loadToolsAndTemplates]);
 
   const handleRunTemplate = async (tpl: Template & { targetSlotIndex?: number }) => {
     const tool = cliTools.find(t => t.id === tpl.cli_id);
@@ -580,26 +438,6 @@ export function useWorkspaceData(
     cliTools,
     templates,
     templateLaunching,
-    skills,
-    agentDocs,
-    loadingSkills,
-    loadingDocs,
-    showAddDocModal,
-    setShowAddDocModal,
-    newDocPath,
-    setNewDocPath,
-    newDocType,
-    setNewDocType,
-    showImportSkillModal,
-    setShowImportSkillModal,
-    showImportDocModal,
-    setShowImportDocModal,
-    globalSkills,
-    globalDocs,
-    selectedGlobalDoc,
-    setSelectedGlobalDoc,
-    importDocRelPath,
-    setImportDocRelPath,
     currentPath,
     files,
     loadingFiles,
@@ -616,13 +454,6 @@ export function useWorkspaceData(
     dragOverIndex,
     loadFiles,
     handleRunTemplate,
-    handleToggleSkill,
-    handleCreateDoc,
-    handleOpenAddDocModal,
-    handleImportSkill,
-    handleOpenImportSkillModal,
-    handleImportDoc,
-    handleOpenImportDocModal,
     handleDragStart,
     handleDragOver,
     handleDragLeave,
@@ -644,6 +475,5 @@ export function useWorkspaceData(
     handleGoUp,
     isAtRoot,
     loadToolsAndTemplates,
-    loadSkillsAndDocs,
   };
 }

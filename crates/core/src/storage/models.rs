@@ -335,14 +335,6 @@ pub struct GlobalSkillTemplate {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct GlobalDocTemplate {
-    pub id: String,
-    pub alias: String,
-    pub default_filename: String,
-    pub content: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LoomStorage {
     #[serde(default)]
     pub cli_tools: Vec<CliTool>,
@@ -372,10 +364,8 @@ pub struct LoomStorage {
     pub projects: Vec<Project>,
     #[serde(default)]
     pub agent_instances: Vec<AgentInstance>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub global_skills: Vec<GlobalSkillTemplate>,
-    #[serde(default)]
-    pub global_docs: Vec<GlobalDocTemplate>,
     #[serde(default)]
     pub autostart: bool,
     #[serde(default)]
@@ -438,7 +428,6 @@ impl Default for LoomStorage {
             projects: Vec::new(),
             agent_instances: Vec::new(),
             global_skills: Vec::new(),
-            global_docs: Vec::new(),
             autostart: false,
             skipped_version: None,
             last_version: None,
@@ -470,9 +459,16 @@ pub type AppConfig = LoomStorage;
 pub struct ProjectSkill {
     pub name: String,
     pub enabled: bool,
-    pub source: String,
-    pub skill_path: String,
-    pub computed_hash: String,
+    pub scope: String,
+    pub dir_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_md_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    pub file_count: usize,
+    pub in_hub: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

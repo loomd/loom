@@ -23,8 +23,10 @@ vi.mock("../components/TerminalTab", () => ({
   TerminalTab: () => <div data-testid="mock-terminal-tab" />,
 }));
 
-vi.mock("../components/AgentConfigEditorModal", () => ({
-  default: () => <div data-testid="mock-editor-modal" />,
+vi.mock("../components/FileEditor", () => ({
+  FileEditor: ({ filePath }: { filePath: string }) => (
+    <div data-testid="mock-file-editor">{filePath}</div>
+  ),
 }));
 
 function renderConsole(active = true) {
@@ -319,5 +321,69 @@ describe("McpSkillConsolePage", () => {
     });
     expect(screen.queryByTestId("mock-terminal-tab")).toBeNull();
     expect(screen.getByRole("button", { name: /ZCode Agent/ })).toBeTruthy();
+  });
+
+  it("imports folder into skill hub and opens SkillInspectorModal", async () => {
+    const mockInvoke = setupDefaultInvoke();
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "get_language") return Promise.resolve("zh");
+      if (cmd === "get_cli_tools") return Promise.resolve([]);
+      if (cmd === "get_templates") return Promise.resolve([]);
+      if (cmd === "get_global_env_vars") return Promise.resolve([]);
+      if (cmd === "get_loom_home_dir") return Promise.resolve("~/.loom");
+      if (cmd === "mcp_overview") return Promise.resolve(mockMcp);
+      if (cmd === "hub_overview") return Promise.resolve(mockHub);
+      if (cmd === "skills_overview") return Promise.resolve(mockSkills);
+      if (cmd === "skill_hub_overview") return Promise.resolve(mockSkillHub);
+      if (cmd === "select_directory") return Promise.resolve("D:/skills/local-pack");
+      if (cmd === "skill_hub_upsert") return Promise.resolve(undefined);
+      if (cmd === "skill_inspect_dir") {
+        return Promise.resolve({
+          name: "my-skill",
+          dir_path: "~/.loom/skills/my-skill",
+          description: "Demo skill",
+          version: "0.1.0",
+          state: "enabled",
+          files: [
+            {
+              rel_path: "SKILL.md",
+              abs_path: "~/.loom/skills/my-skill/SKILL.md",
+              is_main: true,
+              size: 42,
+            },
+          ],
+        });
+      }
+      if (cmd === "read_text_file") return Promise.resolve("---\nname: my-skill\ndescription: Demo skill\n---\n\n# Overview\n\nBody text");
+      return Promise.resolve(undefined);
+    });
+
+    renderConsole(true);
+    await act(async () => {});
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Skill 技能" }));
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "导入文件夹" }));
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("select_directory");
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_upsert", {
+      name: "",
+      targets: ["all"],
+      enabled: true,
+      description: null,
+      body: null,
+      fromDir: "D:/skills/local-pack",
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "检视" }));
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("skill_inspect_dir", {
+      dirPath: "~/.loom/skills/my-skill",
+    });
+    expect(screen.getByText("Body text")).toBeTruthy();
   });
 });

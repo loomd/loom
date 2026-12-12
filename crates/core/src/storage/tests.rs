@@ -80,7 +80,6 @@ let original = AppConfig {
 		projects: Vec::new(),
 		agent_instances: Vec::new(),
 		global_skills: Vec::new(),
-		global_docs: Vec::new(),
 		autostart: false,
 		skipped_version: None,
 		last_version: None,
@@ -873,6 +872,118 @@ fn test_resolve_or_register_cli_tool_variants() {
             env::set_var("PATH", val);
         } else {
             env::remove_var("PATH");
+        }
+    });
+}
+
+#[test]
+fn test_project_skills_scan_toggle_hub_flow_and_docs() {
+    run_test_with_temp_config(|config_path| {
+        use super::manager::{
+            create_project, delete_project_skill, get_project_skills, import_hub_skill_to_project,
+            promote_project_skill_to_hub, scan_project_agent_docs, toggle_project_skill,
+        };
+
+        let sandbox = config_path.parent().unwrap().to_path_buf();
+        let hub_dir = sandbox.join("hub");
+        let prev_hub = std::env::var_os("LOOM_SKILL_HUB_DIR");
+        std::env::set_var("LOOM_SKILL_HUB_DIR", &hub_dir);
+
+        let proj_dir = sandbox.join("demo-proj");
+        fs::create_dir_all(&proj_dir).unwrap();
+        let project = create_project(
+            "demo".to_string(),
+            proj_dir.to_string_lossy().to_string(),
+        )
+        .unwrap();
+
+        // Write hub skill
+        crate::skill_hub::skill_hub_upsert(
+            "hub-skill",
+            Some("From hub"),
+            Some("# Hub Body"),
+            None,
+            vec!["all".into()],
+            true,
+        )
+        .unwrap();
+
+        // Import from Hub -> project .agents/skills
+        let imported = import_hub_skill_to_project(project.id.clone(), "hub-skill".to_string()).unwrap();
+        assert_eq!(imported.name, "hub-skill");
+        assert_eq!(imported.scope, "agents");
+        assert!(imported.enabled);
+        assert!(imported.in_hub);
+        assert_eq!(imported.description.as_deref(), Some("From hub"));
+
+        // Create a .claude/skills entry directly on disk
+        let claude_skill = proj_dir.join(".claude").join("skills").join("claude-only");
+        fs::create_dir_all(claude_skill.join("references")).unwrap();
+        fs::write(
+            claude_skill.join("SKILL.md.disabled"),
+            "---\nname: claude-only\ndescription: Claude rule\nversion: 1.0.0\n---\n# Rule",
+        )
+        .unwrap();
+        fs::write(claude_skill.join("references").join("note.md"), "note").unwrap();
+
+        let skills = get_project_skills(project.id.clone()).unwrap();
+        assert_eq!(skills.len(), 2);
+        let c_view = skills.iter().find(|s| s.name == "claude-only").unwrap();
+        assert_eq!(c_view.scope, "claude");
+        assert!(!c_view.enabled);
+        assert!(!c_view.in_hub);
+        assert_eq!(c_view.file_count, 2);
+
+        // Toggle .claude skill enabled
+        toggle_project_skill(
+            project.id.clone(),
+            "claude-only".to_string(),
+            true,
+            Some("claude".to_string()),
+        )
+        .unwrap();
+        assert!(claude_skill.join("SKILL.md").is_file());
+
+        // Toggle disabled then promote to Hub -> Hub copy should still have SKILL.md enabled
+        toggle_project_skill(
+            project.id.clone(),
+            "claude-only".to_string(),
+            false,
+            Some("claude".to_string()),
+        )
+        .unwrap();
+        let promoted_md = promote_project_skill_to_hub(
+            project.id.clone(),
+            "claude-only".to_string(),
+            Some("claude".to_string()),
+        )
+        .unwrap();
+        assert!(Path::new(&promoted_md).is_file());
+
+        // Scan project docs includes .github/copilot-instructions.md and .cursorrules
+        fs::create_dir_all(proj_dir.join(".github")).unwrap();
+        fs::write(proj_dir.join("CLAUDE.md"), "# Claude").unwrap();
+        fs::write(proj_dir.join(".cursorrules"), "rules").unwrap();
+        fs::write(proj_dir.join(".github").join("copilot-instructions.md"), "# Copilot").unwrap();
+        let docs = scan_project_agent_docs(project.id.clone()).unwrap();
+        let rels: Vec<String> = docs.into_iter().map(|d| d.relative_path).collect();
+        assert!(rels.contains(&"./CLAUDE.md".to_string()));
+        assert!(rels.contains(&"./.cursorrules".to_string()));
+        assert!(rels.contains(&"./.github/copilot-instructions.md".to_string()));
+
+        // Delete project skill
+        delete_project_skill(
+            project.id.clone(),
+            "claude-only".to_string(),
+            Some("claude".to_string()),
+        )
+        .unwrap();
+        assert!(!claude_skill.exists());
+
+        if let Some(val) = prev_hub {
+            std::env::set_var("LOOM_SKILL_HUB_DIR", val);
+        } else {
+            std::env::remove_var("LOOM_SKILL_HUB_DIR");
         }
     });
 }

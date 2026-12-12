@@ -262,7 +262,7 @@ pub fn dir_fingerprint(dir: &Path) -> Option<String> {
     Some(format!("{:016x}{:016x}:{}:{}", h1, h2, files.len(), total_bytes))
 }
 
-fn count_dir_files(dir: &Path) -> usize {
+pub(crate) fn count_dir_files(dir: &Path) -> usize {
     if !dir.is_dir() {
         return 0;
     }
@@ -295,7 +295,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
 }
 
 /// 将 `src` 目录完整原子拷贝到 `dest_root/<name>`（先拷入 `.loom_tmp_<name>`，成功后再替换目标目录）。
-fn copy_skill_dir_atomic(src: &Path, dest_root: &Path, name: &str) -> Result<(), String> {
+pub(crate) fn copy_skill_dir_atomic(src: &Path, dest_root: &Path, name: &str) -> Result<(), String> {
     fs::create_dir_all(dest_root).map_err(|e| {
         i18n::msgf("agent.create_config_dir_failed", &[("detail", &e.to_string())])
     })?;
@@ -511,8 +511,133 @@ fn render_skill_md(name: &str, description: Option<&str>, body: Option<&str>) ->
     )
 }
 
+fn find_case_insensitive_skill_md(dir: &Path) -> Option<String> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        if entry.path().is_file() {
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            if file_name.eq_ignore_ascii_case("SKILL.md") {
+                return Some(file_name);
+            }
+        }
+    }
+    None
+}
+
+fn sanitize_migrated_skill_name(raw: &str) -> String {
+    let mut cleaned = String::new();
+    let mut prev_dash = false;
+    for ch in raw.trim().chars() {
+        if ch.is_control() {
+            continue;
+        }
+        if ch.is_whitespace() || matches!(ch, '/' | '\\' | ':') {
+            if !prev_dash && !cleaned.is_empty() {
+                cleaned.push('-');
+                prev_dash = true;
+            }
+        } else {
+            cleaned.push(ch);
+            prev_dash = ch == '-';
+        }
+    }
+    let cleaned = cleaned.trim_matches(|c| c == '-' || c == '.').to_string();
+    let mut candidate = if cleaned.is_empty() {
+        "custom-skill".to_string()
+    } else {
+        cleaned
+    };
+    if is_reserved_name(&candidate) || validate_skill_name(&candidate).is_err() {
+        candidate = format!("custom-{}", candidate.trim_start_matches('.'));
+    }
+    if validate_skill_name(&candidate).is_ok() {
+        candidate
+    } else {
+        "custom-skill".to_string()
+    }
+}
+
+/// 静默迁移旧版 `loom.json` 中残留的 `global_skills` 至 Skill Hub（`~/.loom/skills/`）。
+pub fn migrate_legacy_global_skills() -> Result<usize, String> {
+    let legacy = crate::storage::manager::take_legacy_global_skills().map_err(|e| e.to_string())?;
+    if legacy.is_empty() {
+        return Ok(0);
+    }
+
+    let mut hub = load_skill_hub()?;
+    let skills_root = skill_hub_skills_dir()?;
+    fs::create_dir_all(&skills_root).map_err(|e| {
+        i18n::msgf("agent.create_config_dir_failed", &[("detail", &e.to_string())])
+    })?;
+
+    let mut migrated = 0usize;
+    for skill in legacy {
+        let name = sanitize_migrated_skill_name(&skill.name);
+        let target_dir = skills_root.join(&name);
+        if target_dir.exists() || hub.skills.contains_key(&name) {
+            continue;
+        }
+
+        fs::create_dir_all(&target_dir).map_err(|e| {
+            i18n::msgf("agent.create_config_dir_failed", &[("detail", &e.to_string())])
+        })?;
+
+        let md_content = if skill.content.trim_start().starts_with("---") {
+            skill.content.clone()
+        } else if !skill.description.trim().is_empty() {
+            let escaped_desc = skill.description.trim().replace('"', "\\\"");
+            format!(
+                "---\nname: {}\nversion: 0.1.0\ndescription: \"{}\"\n---\n\n{}",
+                name, escaped_desc, skill.content
+            )
+        } else if skill.content.trim().is_empty() {
+            render_skill_md(&name, None, None)
+        } else {
+            skill.content.clone()
+        };
+
+        let md_path = target_dir.join("SKILL.md");
+        fs::write(&md_path, md_content).map_err(|e| {
+            i18n::msgf("file.write_failed", &[("path", &md_path.display().to_string()), ("detail", &e.to_string())])
+        })?;
+
+        for (rel_path, file_content) in &skill.files {
+            let normalized = rel_path.replace('\\', "/");
+            let mut clean = normalized.trim();
+            while clean.starts_with("./") {
+                clean = &clean[2..];
+            }
+            clean = clean.trim_start_matches('/');
+            if clean.is_empty()
+                || clean
+                    .split('/')
+                    .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+            {
+                continue;
+            }
+            let file_target = target_dir.join(clean);
+            if let Some(parent) = file_target.parent() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    i18n::msgf("agent.create_config_dir_failed", &[("detail", &e.to_string())])
+                })?;
+            }
+            fs::write(&file_target, file_content).map_err(|e| {
+                i18n::msgf("file.write_failed", &[("path", &file_target.display().to_string()), ("detail", &e.to_string())])
+            })?;
+        }
+
+        hub.skills.insert(name, HubSkillEntry::default());
+        migrated += 1;
+    }
+
+    if migrated > 0 {
+        save_skill_hub(&hub)?;
+    }
+    Ok(migrated)
+}
+
 /// 新增或更新 Skill 中转站条目。
-/// - `from_dir` 存在时复制整个目录作为中转站真身；
+/// - `from_dir` 存在时复制整个目录作为中转站真身（`name` 留空时默认取源目录名，并支持大小写兼容 `SKILL.md`/`Skill.md`）；
 /// - 若仅更新配置（`description` 与 `body` 均为 None 且 `SKILL.md` 已存在），保留原有文件不动；
 /// - 否则按模板写出/更新 `SKILL.md`。返回中转站 `SKILL.md` 路径。
 pub fn skill_hub_upsert(
@@ -523,21 +648,40 @@ pub fn skill_hub_upsert(
     targets: Vec<String>,
     enabled: bool,
 ) -> Result<String, String> {
-    let name = validate_skill_name(name)?;
+    let resolved_raw_name = if name.trim().is_empty() {
+        from_dir
+            .and_then(|d| d.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+    } else {
+        name.to_string()
+    };
+    let name = validate_skill_name(&resolved_raw_name)?;
     let skills_root = skill_hub_skills_dir()?;
     let target_dir = skills_root.join(&name);
     let md_path = target_dir.join("SKILL.md");
 
     if let Some(src) = from_dir {
-        if !src.is_dir() || !src.join("SKILL.md").is_file() {
+        if !src.is_dir() {
             return Err(i18n::msgf(
                 "skill.md_missing",
                 &[("path", &src.display().to_string())],
             ));
         }
+        let found_md_name = find_case_insensitive_skill_md(src).ok_or_else(|| {
+            i18n::msgf("skill.md_missing", &[("path", &src.display().to_string())])
+        })?;
         // 若传入的源目录本身就是中转站目录，直接跳过复制。
         if src != target_dir.as_path() {
             copy_skill_dir_atomic(src, &skills_root, &name)?;
+            if found_md_name != "SKILL.md" {
+                let copied = target_dir.join(&found_md_name);
+                if copied.is_file() {
+                    let tmp = target_dir.join(".loom_tmp_skill_md");
+                    let _ = fs::rename(&copied, &tmp);
+                    let _ = fs::rename(&tmp, &md_path);
+                }
+            }
         }
     } else if !md_path.is_file() || description.is_some() || body.is_some() {
         fs::create_dir_all(&target_dir).map_err(|e| {
@@ -1183,5 +1327,83 @@ mod tests {
         fs::write(direct_dir.join("SKILL.md"), "---\nname: agent-authored\n---\nhi").unwrap();
         let ov2 = skill_hub_overview().unwrap();
         assert!(ov2.skills.iter().any(|s| s.name == "agent-authored"));
+    }
+
+    #[test]
+    fn test_upsert_from_dir_infers_name_and_normalizes_skill_md() {
+        let _guard = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let sb = SkillSandbox::new("fromdir");
+
+        let external = sb.root.join("external-source").join("folder-skill");
+        fs::create_dir_all(external.join("scripts")).unwrap();
+        fs::write(
+            external.join("Skill.md"),
+            "---\nname: folder-skill\ndescription: From local dir\n---\n# Body",
+        )
+        .unwrap();
+        fs::write(external.join("scripts").join("run.py"), "print('ok')").unwrap();
+
+        let md_path = skill_hub_upsert(
+            "",
+            None,
+            None,
+            Some(&external),
+            vec!["all".into()],
+            true,
+        )
+        .unwrap();
+        let path_obj = Path::new(&md_path);
+        assert!(path_obj.is_file());
+        assert_eq!(path_obj.file_name().unwrap().to_string_lossy(), "SKILL.md");
+        assert!(sb
+            .root
+            .join("hub")
+            .join("skills")
+            .join("folder-skill")
+            .join("scripts")
+            .join("run.py")
+            .is_file());
+    }
+
+    #[test]
+    fn test_migrate_legacy_global_skills_into_hub() {
+        let _guard = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let sb = SkillSandbox::new("migrate");
+        let cfg_path = sb.root.join("loom.json");
+        std::env::set_var("LOOM_CONFIG_PATH", &cfg_path);
+
+        let mut files = std::collections::HashMap::new();
+        files.insert("references/extra.md".to_string(), "extra".to_string());
+        files.insert("../escape.md".to_string(), "bad".to_string());
+        let cfg = crate::storage::models::LoomStorage {
+            global_skills: vec![crate::storage::models::GlobalSkillTemplate {
+                id: "id-1".to_string(),
+                name: "My Legacy Skill".to_string(),
+                description: "Migrated description".to_string(),
+                content: "# Legacy Skill Body".to_string(),
+                files,
+            }],
+            ..Default::default()
+        };
+        crate::storage::manager::save_config(&cfg).unwrap();
+
+        let count = migrate_legacy_global_skills().unwrap();
+        assert_eq!(count, 1);
+
+        let migrated_dir = sb.root.join("hub").join("skills").join("My-Legacy-Skill");
+        assert!(migrated_dir.join("SKILL.md").is_file());
+        assert!(migrated_dir.join("references").join("extra.md").is_file());
+        assert!(!sb.root.join("hub").join("skills").join("escape.md").exists());
+
+        let md_text = fs::read_to_string(migrated_dir.join("SKILL.md")).unwrap();
+        assert!(md_text.contains("Migrated description"));
+        assert!(md_text.contains("# Legacy Skill Body"));
+
+        let reloaded = crate::storage::manager::load_config().unwrap();
+        assert!(reloaded.global_skills.is_empty());
+
+        // Second run is a no-op
+        assert_eq!(migrate_legacy_global_skills().unwrap(), 0);
+        std::env::remove_var("LOOM_CONFIG_PATH");
     }
 }

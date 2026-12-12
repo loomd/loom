@@ -1,7 +1,7 @@
 use crate::i18n;
 use crate::storage::error::{Result, StorageError};
 use crate::storage::models::{
-    AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, AppConfig, Category, CliTool, CurrentState, GlobalDocTemplate, GlobalEnvVar,
+    AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, AppConfig, Category, CliTool, CurrentState, GlobalEnvVar,
     GlobalSkillTemplate, LoomStorage, PersistedTerminal, Project, ProjectSkill, Template,
 };
 use std::collections::HashMap;
@@ -3130,112 +3130,157 @@ pub fn sync_running_processes() -> Result<()> {
     Ok(())
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-struct LockFileSkill {
-    pub source: String,
-    #[serde(rename = "sourceType")]
-    pub source_type: String,
-    #[serde(rename = "skillPath")]
-    pub skill_path: String,
-    #[serde(rename = "computedHash")]
-    pub computed_hash: String,
+fn validate_project_skill_name(skill_name: &str) -> Result<String> {
+    let trimmed = skill_name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.starts_with('.')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains(':')
+        || trimmed.contains("..")
+    {
+        return Err(StorageError::Validation(i18n::msg("skill.name_invalid")));
+    }
+    Ok(trimmed.to_string())
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-struct LockFile {
-    pub version: u32,
-    pub skills: HashMap<String, LockFileSkill>,
+fn find_project<'a>(config: &'a LoomStorage, project_id: &str) -> Result<&'a Project> {
+    config
+        .projects
+        .iter()
+        .find(|p| p.id == project_id)
+        .ok_or_else(|| {
+            StorageError::Validation(i18n::msgf(
+                "storage.validation.project_id_not_found",
+                &[("id", project_id)],
+            ))
+        })
+}
+
+fn resolve_project_skill_dir(
+    project: &Project,
+    skill_name: &str,
+    scope: Option<&str>,
+) -> Result<(String, PathBuf)> {
+    let clean_name = validate_project_skill_name(skill_name)?;
+    let agents_dir = project.root_path.join(".agents").join("skills").join(&clean_name);
+    let claude_dir = project.root_path.join(".claude").join("skills").join(&clean_name);
+
+    match scope.map(str::trim).filter(|s| !s.is_empty()) {
+        Some("agents") => Ok(("agents".to_string(), agents_dir)),
+        Some("claude") => Ok(("claude".to_string(), claude_dir)),
+        Some(other) => Err(StorageError::Validation(i18n::msgf(
+            "agent.unsupported",
+            &[("name", other)],
+        ))),
+        None => {
+            if agents_dir.is_dir() {
+                Ok(("agents".to_string(), agents_dir))
+            } else if claude_dir.is_dir() {
+                Ok(("claude".to_string(), claude_dir))
+            } else {
+                Ok(("agents".to_string(), agents_dir))
+            }
+        }
+    }
+}
+
+fn build_project_skill(
+    dir: &Path,
+    name: &str,
+    scope: &str,
+    hub_skills_root: Option<&Path>,
+) -> Option<ProjectSkill> {
+    let skill_md = dir.join("SKILL.md");
+    let skill_md_disabled = dir.join("SKILL.md.disabled");
+    let (enabled, md_path) = if skill_md.is_file() {
+        (true, skill_md)
+    } else if skill_md_disabled.is_file() {
+        (false, skill_md_disabled)
+    } else {
+        return None;
+    };
+    let content = fs::read_to_string(&md_path).ok();
+    let description = content
+        .as_deref()
+        .and_then(|c| crate::skill_console::parse_frontmatter_field(c, "description"));
+    let version = content
+        .as_deref()
+        .and_then(|c| crate::skill_console::parse_frontmatter_field(c, "version"));
+    let file_count = crate::skill_hub::count_dir_files(dir);
+    let in_hub = hub_skills_root
+        .map(|root| root.join(name).join("SKILL.md").is_file())
+        .unwrap_or(false);
+
+    Some(ProjectSkill {
+        name: name.to_string(),
+        enabled,
+        scope: scope.to_string(),
+        dir_path: dir.to_string_lossy().to_string(),
+        skill_md_path: Some(md_path.to_string_lossy().to_string()),
+        description,
+        version,
+        file_count,
+        in_hub,
+    })
 }
 
 pub fn get_project_skills(project_id: String) -> Result<Vec<ProjectSkill>> {
     let config = load_config()?;
-    let project = config
-        .projects
-        .iter()
-        .find(|p| p.id == project_id)
-        .ok_or_else(|| {
-            StorageError::Validation(i18n::msgf("storage.validation.project_id_not_found", &[("id", &project_id.to_string())]))
-        })?;
+    let project = find_project(&config, &project_id)?;
+    let hub_skills_root = crate::skill_hub::skill_hub_skills_dir().ok();
 
-    let lock_path = project.root_path.join("skills-lock.json");
-    let mut skills_map = HashMap::new();
-
-    if lock_path.exists() {
-        if let Ok(content) = fs::read_to_string(&lock_path) {
-            if let Ok(lock_file) = serde_json::from_str::<LockFile>(&content) {
-                for (name, skill) in lock_file.skills {
-                    skills_map.insert(
-                        name.clone(),
-                        ProjectSkill {
-                            name,
-                            enabled: false,
-                            source: skill.source,
-                            skill_path: skill.skill_path,
-                            computed_hash: skill.computed_hash,
-                        },
-                    );
-                }
-            }
+    let mut result = Vec::new();
+    for (scope, root_dir) in [
+        ("agents", project.root_path.join(".agents").join("skills")),
+        ("claude", project.root_path.join(".claude").join("skills")),
+    ] {
+        if !root_dir.is_dir() {
+            continue;
         }
-    }
-
-    // Now scan directory for actually present skills and their active status
-    let skills_dir = project.root_path.join(".agents").join("skills");
-    if skills_dir.exists() && skills_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&skills_dir) {
+        if let Ok(entries) = fs::read_dir(&root_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_dir() {
-                    if let Some(name_os) = path.file_name() {
-                        let name = name_os.to_string_lossy().to_string();
-                        let skill_md = path.join("SKILL.md");
-                        let skill_md_disabled = path.join("SKILL.md.disabled");
-
-                        let enabled = skill_md.exists();
-
-                        if let Some(existing) = skills_map.get_mut(&name) {
-                            existing.enabled = enabled;
-                        } else if skill_md.exists() || skill_md_disabled.exists() {
-                            // If it exists on disk but not in lock file, still show it
-                            skills_map.insert(
-                                name.clone(),
-                                ProjectSkill {
-                                    name,
-                                    enabled,
-                                    source: "".to_string(),
-                                    skill_path: "".to_string(),
-                                    computed_hash: "".to_string(),
-                                },
-                            );
-                        }
-                    }
+                if !path.is_dir() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
+                if let Some(skill) = build_project_skill(&path, &name, scope, hub_skills_root.as_deref()) {
+                    result.push(skill);
                 }
             }
         }
     }
 
-    let mut result: Vec<ProjectSkill> = skills_map.into_values().collect();
-    result.sort_by_key(|a| a.name.to_lowercase());
+    result.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.scope.cmp(&b.scope))
+    });
     Ok(result)
 }
 
-pub fn toggle_project_skill(project_id: String, skill_name: String, enabled: bool) -> Result<()> {
+pub fn toggle_project_skill(
+    project_id: String,
+    skill_name: String,
+    enabled: bool,
+    scope: Option<String>,
+) -> Result<()> {
     let config = load_config()?;
-    let project = config
-        .projects
-        .iter()
-        .find(|p| p.id == project_id)
-        .ok_or_else(|| {
-            StorageError::Validation(i18n::msgf("storage.validation.project_id_not_found", &[("id", &project_id.to_string())]))
-        })?;
-
-    let skills_dir = project
-        .root_path
-        .join(".agents")
-        .join("skills")
-        .join(&skill_name);
-    if !skills_dir.exists() {
-        return Err(StorageError::Validation(i18n::msgf("storage.validation.skill_dir_not_found", &[("name", &skill_name.to_string())])));
+    let project = find_project(&config, &project_id)?;
+    let (_resolved_scope, skills_dir) =
+        resolve_project_skill_dir(project, &skill_name, scope.as_deref())?;
+    if !skills_dir.is_dir() {
+        return Err(StorageError::Validation(i18n::msgf(
+            "storage.validation.skill_dir_not_found",
+            &[("name", &skill_name)],
+        )));
     }
 
     let skill_md = skills_dir.join("SKILL.md");
@@ -3243,34 +3288,141 @@ pub fn toggle_project_skill(project_id: String, skill_name: String, enabled: boo
 
     if enabled {
         if skill_md_disabled.exists() {
-            fs::rename(&skill_md_disabled, &skill_md)
-                .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.skill_enable_failed", &[("detail", &e.to_string())])))?;
+            fs::rename(&skill_md_disabled, &skill_md).map_err(|e| {
+                StorageError::Validation(i18n::msgf(
+                    "storage.validation.skill_enable_failed",
+                    &[("detail", &e.to_string())],
+                ))
+            })?;
         } else if !skill_md.exists() {
             fs::write(
                 &skill_md,
                 format!("# {}\n\nSkill description goes here.", skill_name),
             )
-            .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.skill_md_create_failed", &[("detail", &e.to_string())])))?;
+            .map_err(|e| {
+                StorageError::Validation(i18n::msgf(
+                    "storage.validation.skill_md_create_failed",
+                    &[("detail", &e.to_string())],
+                ))
+            })?;
         }
-    } else {
-        if skill_md.exists() {
-            fs::rename(&skill_md, &skill_md_disabled)
-                .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.skill_disable_failed", &[("detail", &e.to_string())])))?;
-        }
+    } else if skill_md.exists() {
+        fs::rename(&skill_md, &skill_md_disabled).map_err(|e| {
+            StorageError::Validation(i18n::msgf(
+                "storage.validation.skill_disable_failed",
+                &[("detail", &e.to_string())],
+            ))
+        })?;
     }
 
     Ok(())
 }
 
+pub fn import_hub_skill_to_project(project_id: String, skill_name: String) -> Result<ProjectSkill> {
+    let clean_name =
+        crate::skill_hub::validate_skill_name(&skill_name).map_err(StorageError::Validation)?;
+    let config = load_config()?;
+    let project = find_project(&config, &project_id)?;
+    let hub_skills_root =
+        crate::skill_hub::skill_hub_skills_dir().map_err(StorageError::Validation)?;
+    let src_dir = hub_skills_root.join(&clean_name);
+    if !src_dir.is_dir() || !src_dir.join("SKILL.md").is_file() {
+        return Err(StorageError::Validation(i18n::msgf(
+            "skill.dir_not_found",
+            &[("name", &clean_name)],
+        )));
+    }
+
+    let dest_root = project.root_path.join(".agents").join("skills");
+    crate::skill_hub::copy_skill_dir_atomic(&src_dir, &dest_root, &clean_name)
+        .map_err(StorageError::Validation)?;
+
+    let dest_dir = dest_root.join(&clean_name);
+    build_project_skill(&dest_dir, &clean_name, "agents", Some(&hub_skills_root)).ok_or_else(|| {
+        StorageError::Validation(i18n::msgf(
+            "skill.md_missing",
+            &[("path", &dest_dir.display().to_string())],
+        ))
+    })
+}
+
+pub fn promote_project_skill_to_hub(
+    project_id: String,
+    skill_name: String,
+    scope: Option<String>,
+) -> Result<String> {
+    let config = load_config()?;
+    let project = find_project(&config, &project_id)?;
+    let (_resolved_scope, src_dir) =
+        resolve_project_skill_dir(project, &skill_name, scope.as_deref())?;
+    if !src_dir.is_dir() {
+        return Err(StorageError::Validation(i18n::msgf(
+            "storage.validation.skill_dir_not_found",
+            &[("name", &skill_name)],
+        )));
+    }
+    let clean_name =
+        crate::skill_hub::validate_skill_name(&skill_name).map_err(StorageError::Validation)?;
+    if !src_dir.join("SKILL.md").is_file() && !src_dir.join("SKILL.md.disabled").is_file() {
+        return Err(StorageError::Validation(i18n::msgf(
+            "skill.md_missing",
+            &[("path", &src_dir.display().to_string())],
+        )));
+    }
+
+    let hub_skills_root =
+        crate::skill_hub::skill_hub_skills_dir().map_err(StorageError::Validation)?;
+    crate::skill_hub::copy_skill_dir_atomic(&src_dir, &hub_skills_root, &clean_name)
+        .map_err(StorageError::Validation)?;
+
+    let hub_dir = hub_skills_root.join(&clean_name);
+    let hub_md = hub_dir.join("SKILL.md");
+    let hub_disabled = hub_dir.join("SKILL.md.disabled");
+    if !hub_md.is_file() && hub_disabled.is_file() {
+        fs::rename(&hub_disabled, &hub_md).map_err(|e| {
+            StorageError::Validation(i18n::msgf(
+                "skill.toggle_failed",
+                &[("detail", &e.to_string())],
+            ))
+        })?;
+    }
+
+    let mut hub = crate::skill_hub::load_skill_hub().map_err(StorageError::Validation)?;
+    if let std::collections::btree_map::Entry::Vacant(e) = hub.skills.entry(clean_name) {
+        e.insert(crate::skill_hub::HubSkillEntry::default());
+        crate::skill_hub::save_skill_hub(&hub).map_err(StorageError::Validation)?;
+    }
+
+    Ok(hub_md.to_string_lossy().to_string())
+}
+
+pub fn delete_project_skill(
+    project_id: String,
+    skill_name: String,
+    scope: Option<String>,
+) -> Result<()> {
+    let config = load_config()?;
+    let project = find_project(&config, &project_id)?;
+    let (_resolved_scope, dir) =
+        resolve_project_skill_dir(project, &skill_name, scope.as_deref())?;
+    if !dir.is_dir() {
+        return Err(StorageError::Validation(i18n::msgf(
+            "storage.validation.skill_dir_not_found",
+            &[("name", &skill_name)],
+        )));
+    }
+    fs::remove_dir_all(&dir).map_err(|e| {
+        StorageError::Validation(i18n::msgf(
+            "file.write_failed",
+            &[("path", &dir.display().to_string()), ("detail", &e.to_string())],
+        ))
+    })?;
+    Ok(())
+}
+
 pub fn scan_project_agent_docs(project_id: String) -> Result<Vec<AgentDoc>> {
     let config = load_config()?;
-    let project = config
-        .projects
-        .iter()
-        .find(|p| p.id == project_id)
-        .ok_or_else(|| {
-            StorageError::Validation(i18n::msgf("storage.validation.project_id_not_found", &[("id", &project_id.to_string())]))
-        })?;
+    let project = find_project(&config, &project_id)?;
 
     let mut docs = Vec::new();
     let root = &project.root_path;
@@ -3287,6 +3439,7 @@ pub fn scan_project_agent_docs(project_id: String) -> Result<Vec<AgentDoc>> {
                     || file_name_lower == "claude.md"
                     || file_name_lower == "gemini.md"
                     || file_name_lower == "agents_instructions.md"
+                    || file_name_lower == ".cursorrules"
                 {
                     let rel_str = format!("./{}", file_name_os.to_string_lossy());
                     docs.push(AgentDoc {
@@ -3298,6 +3451,16 @@ pub fn scan_project_agent_docs(project_id: String) -> Result<Vec<AgentDoc>> {
             }
         }
     }
+
+    let copilot_path = root.join(".github").join("copilot-instructions.md");
+    if copilot_path.is_file() {
+        docs.push(AgentDoc {
+            relative_path: "./.github/copilot-instructions.md".to_string(),
+            absolute_path: copilot_path,
+            file_name: "copilot-instructions.md".to_string(),
+        });
+    }
+
     docs.sort_by(|a, b| {
         a.relative_path
             .to_lowercase()
@@ -3312,31 +3475,38 @@ pub fn create_project_agent_doc(
     doc_type: String,
 ) -> Result<AgentDoc> {
     let config = load_config()?;
-    let project = config
-        .projects
-        .iter()
-        .find(|p| p.id == project_id)
-        .ok_or_else(|| {
-            StorageError::Validation(i18n::msgf("storage.validation.project_id_not_found", &[("id", &project_id.to_string())]))
-        })?;
+    let project = find_project(&config, &project_id)?;
 
-    // Strip manual relative indicators
+    // Strip manual relative indicators and reject traversal
     let mut clean_rel = relative_path.replace('\\', "/");
-    if clean_rel.starts_with("./") {
+    while clean_rel.starts_with("./") {
         clean_rel = clean_rel.split_at(2).1.to_string();
     }
-    if clean_rel.starts_with('/') {
-        clean_rel = clean_rel.split_at(1).1.to_string();
+    clean_rel = clean_rel.trim_start_matches('/').to_string();
+    if clean_rel.is_empty()
+        || clean_rel
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return Err(StorageError::Validation(i18n::msg(
+            "storage.validation.invalid_file_path",
+        )));
     }
 
     let absolute_path = project.root_path.join(&clean_rel);
     if absolute_path.exists() {
-        return Err(StorageError::Validation(i18n::msgf("storage.validation.document_exists", &[("path", &clean_rel.to_string())])));
+        return Err(StorageError::Validation(i18n::msgf(
+            "storage.validation.document_exists",
+            &[("path", &clean_rel.to_string())],
+        )));
     }
 
     if let Some(parent) = absolute_path.parent() {
         fs::create_dir_all(parent).map_err(|e| {
-            StorageError::Validation(i18n::msgf("storage.validation.dir_create_failed", &[("detail", &e.to_string())]))
+            StorageError::Validation(i18n::msgf(
+                "storage.validation.dir_create_failed",
+                &[("detail", &e.to_string())],
+            ))
         })?;
     }
 
@@ -3356,13 +3526,23 @@ pub fn create_project_agent_doc(
         "gemini" => {
             "# gemini.md\n\n## Gemini Integration Guidelines\nIdentify prompts, system instructions, and schemas tailored for Gemini-based models here.\n"
         }
+        "copilot" => {
+            "# Copilot Instructions\n\n## Repository Conventions\nSummarize project architecture, code style, and verification commands.\n"
+        }
+        "cursorrules" => {
+            "# Cursor Rules\n\n- Follow repository coding conventions.\n- Verify changes with automated tests.\n"
+        }
         _ => {
             "# Agent Instructions\n\n- Custom agent guidelines.\n"
         }
     };
 
-    fs::write(&absolute_path, template)
-        .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.agent_doc_write_failed", &[("detail", &e.to_string())])))?;
+    fs::write(&absolute_path, template).map_err(|e| {
+        StorageError::Validation(i18n::msgf(
+            "storage.validation.agent_doc_write_failed",
+            &[("detail", &e.to_string())],
+        ))
+    })?;
 
     let final_rel_str = if clean_rel.starts_with("./") {
         clean_rel
@@ -3377,400 +3557,13 @@ pub fn create_project_agent_doc(
     })
 }
 
-// ─── Global Skills & Document Templates ───────────────────────────────────
-
-pub fn get_global_skills() -> Result<Vec<GlobalSkillTemplate>> {
-    let config = load_config()?;
-    Ok(config.global_skills)
-}
-
-pub fn create_global_skill(
-    name: String,
-    description: String,
-    content: String,
-    files: HashMap<String, String>,
-) -> Result<GlobalSkillTemplate> {
+/// 取出并清空 `loom.json` 中遗留的 `global_skills`，仅在非空时写回配置。
+pub fn take_legacy_global_skills() -> Result<Vec<GlobalSkillTemplate>> {
     let mut config = load_config()?;
-
-    let trimmed_name = name.trim().to_string();
-    if trimmed_name.is_empty() {
-        return Err(StorageError::Validation(
-            "Skill name cannot be empty".to_string(),
-        ));
+    if config.global_skills.is_empty() {
+        return Ok(Vec::new());
     }
-
-    if config
-        .global_skills
-        .iter()
-        .any(|s| s.name.eq_ignore_ascii_case(&trimmed_name))
-    {
-        return Err(StorageError::Validation(i18n::msgf("storage.validation.global_skill_name_exists", &[("name", &trimmed_name.to_string())])));
-    }
-
-    let template = GlobalSkillTemplate {
-        id: Uuid::new_v4().to_string(),
-        name: trimmed_name,
-        description,
-        content,
-        files,
-    };
-
-    config.global_skills.push(template.clone());
+    let taken = std::mem::take(&mut config.global_skills);
     save_config(&config)?;
-    Ok(template)
-}
-
-pub fn update_global_skill(
-    id: String,
-    name: String,
-    description: String,
-    content: String,
-    files: HashMap<String, String>,
-) -> Result<GlobalSkillTemplate> {
-    let mut config = load_config()?;
-
-    let trimmed_name = name.trim().to_string();
-    if trimmed_name.is_empty() {
-        return Err(StorageError::Validation(
-            "Skill name cannot be empty".to_string(),
-        ));
-    }
-
-    let idx = config
-        .global_skills
-        .iter()
-        .position(|s| s.id == id)
-        .ok_or_else(|| {
-            StorageError::Validation(i18n::msgf("storage.validation.global_skill_id_not_found", &[("id", &id.to_string())]))
-        })?;
-
-    if config
-        .global_skills
-        .iter()
-        .enumerate()
-        .any(|(i, s)| i != idx && s.name.eq_ignore_ascii_case(&trimmed_name))
-    {
-        return Err(StorageError::Validation(i18n::msgf("storage.validation.global_skill_name_exists", &[("name", &trimmed_name.to_string())])));
-    }
-
-    let item = &mut config.global_skills[idx];
-    item.name = trimmed_name;
-    item.description = description;
-    item.content = content;
-    item.files = files;
-
-    let updated = item.clone();
-    save_config(&config)?;
-    Ok(updated)
-}
-
-pub fn delete_global_skill(id: String) -> Result<()> {
-    let mut config = load_config()?;
-    let initial_len = config.global_skills.len();
-    config.global_skills.retain(|s| s.id != id);
-
-    if config.global_skills.len() == initial_len {
-        return Err(StorageError::Validation(i18n::msgf("storage.validation.global_skill_id_not_found", &[("id", &id.to_string())])));
-    }
-
-    save_config(&config)?;
-    Ok(())
-}
-
-pub fn get_global_docs() -> Result<Vec<GlobalDocTemplate>> {
-    let config = load_config()?;
-    Ok(config.global_docs)
-}
-
-pub fn create_global_doc(
-    alias: String,
-    default_filename: String,
-    content: String,
-) -> Result<GlobalDocTemplate> {
-    let mut config = load_config()?;
-
-    let trimmed_alias = alias.trim().to_string();
-    if trimmed_alias.is_empty() {
-        return Err(StorageError::Validation(
-            "Document template alias cannot be empty".to_string(),
-        ));
-    }
-
-    if config
-        .global_docs
-        .iter()
-        .any(|d| d.alias.eq_ignore_ascii_case(&trimmed_alias))
-    {
-        return Err(StorageError::Validation(i18n::msgf("storage.validation.global_doc_alias_exists", &[("alias", &trimmed_alias.to_string())])));
-    }
-
-    let template = GlobalDocTemplate {
-        id: Uuid::new_v4().to_string(),
-        alias: trimmed_alias,
-        default_filename: default_filename.trim().to_string(),
-        content,
-    };
-
-    config.global_docs.push(template.clone());
-    save_config(&config)?;
-    Ok(template)
-}
-
-pub fn update_global_doc(
-    id: String,
-    alias: String,
-    default_filename: String,
-    content: String,
-) -> Result<GlobalDocTemplate> {
-    let mut config = load_config()?;
-
-    let trimmed_alias = alias.trim().to_string();
-    if trimmed_alias.is_empty() {
-        return Err(StorageError::Validation(
-            "Document template alias cannot be empty".to_string(),
-        ));
-    }
-
-    let idx = config
-        .global_docs
-        .iter()
-        .position(|d| d.id == id)
-        .ok_or_else(|| {
-            StorageError::Validation(i18n::msgf("storage.validation.global_doc_id_not_found", &[("id", &id.to_string())]))
-        })?;
-
-    if config
-        .global_docs
-        .iter()
-        .enumerate()
-        .any(|(i, d)| i != idx && d.alias.eq_ignore_ascii_case(&trimmed_alias))
-    {
-        return Err(StorageError::Validation(i18n::msgf("storage.validation.global_doc_alias_exists", &[("alias", &trimmed_alias.to_string())])));
-    }
-
-    let item = &mut config.global_docs[idx];
-    item.alias = trimmed_alias;
-    item.default_filename = default_filename.trim().to_string();
-    item.content = content;
-
-    let updated = item.clone();
-    save_config(&config)?;
-    Ok(updated)
-}
-
-pub fn delete_global_doc(id: String) -> Result<()> {
-    let mut config = load_config()?;
-    let initial_len = config.global_docs.len();
-    config.global_docs.retain(|d| d.id != id);
-
-    if config.global_docs.len() == initial_len {
-        return Err(StorageError::Validation(i18n::msgf("storage.validation.global_doc_id_not_found", &[("id", &id.to_string())])));
-    }
-
-    save_config(&config)?;
-    Ok(())
-}
-
-pub fn import_global_skill_to_project(project_id: String, skill_id: String) -> Result<()> {
-    let config = load_config()?;
-
-    let project = config
-        .projects
-        .iter()
-        .find(|p| p.id == project_id)
-        .ok_or_else(|| {
-            StorageError::Validation(i18n::msgf("storage.validation.project_id_not_found", &[("id", &project_id.to_string())]))
-        })?;
-
-    let skill = config
-        .global_skills
-        .iter()
-        .find(|s| s.id == skill_id)
-        .ok_or_else(|| {
-            StorageError::Validation(i18n::msgf("storage.validation.global_skill_template_not_found", &[("id", &skill_id.to_string())]))
-        })?;
-
-    let skill_dir = project
-        .root_path
-        .join(".agents")
-        .join("skills")
-        .join(&skill.name);
-    fs::create_dir_all(&skill_dir).map_err(|e| {
-        StorageError::Validation(i18n::msgf("storage.validation.skill_dir_create_failed", &[("detail", &e.to_string())]))
-    })?;
-
-    let skill_md = skill_dir.join("SKILL.md");
-    fs::write(&skill_md, &skill.content)
-        .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.skill_md_write_failed", &[("detail", &e.to_string())])))?;
-
-    for (rel_path, file_content) in &skill.files {
-        let clean_rel = rel_path.replace('\\', "/");
-        let mut clean_rel_str = clean_rel.as_str();
-        if clean_rel_str.starts_with("./") {
-            clean_rel_str = &clean_rel_str[2..];
-        }
-        if clean_rel_str.starts_with('/') {
-            clean_rel_str = &clean_rel_str[1..];
-        }
-        if clean_rel_str.is_empty() || clean_rel_str.contains("..") {
-            continue;
-        }
-        let target_path = skill_dir.join(clean_rel_str);
-        if let Some(parent) = target_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                StorageError::Validation(i18n::msgf("storage.validation.skill_file_dir_failed", &[("detail", &e.to_string())]))
-            })?;
-        }
-        fs::write(&target_path, file_content).map_err(|e| {
-            StorageError::Validation(i18n::msgf("storage.validation.skill_file_write_failed", &[("path", clean_rel_str), ("detail", &e.to_string())]))
-        })?;
-    }
-
-    Ok(())
-}
-
-pub fn import_global_doc_to_project(
-    project_id: String,
-    doc_id: String,
-    relative_path: String,
-) -> Result<AgentDoc> {
-    let config = load_config()?;
-
-    let project = config
-        .projects
-        .iter()
-        .find(|p| p.id == project_id)
-        .ok_or_else(|| {
-            StorageError::Validation(i18n::msgf("storage.validation.project_id_not_found", &[("id", &project_id.to_string())]))
-        })?;
-
-    let doc = config
-        .global_docs
-        .iter()
-        .find(|d| d.id == doc_id)
-        .ok_or_else(|| {
-            StorageError::Validation(i18n::msgf("storage.validation.global_doc_id_not_found", &[("id", &doc_id.to_string())]))
-        })?;
-
-    let mut clean_rel = relative_path.replace('\\', "/");
-    if clean_rel.starts_with("./") {
-        clean_rel = clean_rel.split_at(2).1.to_string();
-    }
-    if clean_rel.starts_with('/') {
-        clean_rel = clean_rel.split_at(1).1.to_string();
-    }
-
-    let absolute_path = project.root_path.join(&clean_rel);
-
-    if let Some(parent) = absolute_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| {
-            StorageError::Validation(i18n::msgf("storage.validation.dir_create_failed", &[("detail", &e.to_string())]))
-        })?;
-    }
-
-    let file_name = absolute_path
-        .file_name()
-        .ok_or_else(|| StorageError::Validation(i18n::msg("storage.validation.invalid_file_path")))?
-        .to_string_lossy()
-        .to_string();
-
-    fs::write(&absolute_path, &doc.content)
-        .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.document_write_failed", &[("detail", &e.to_string())])))?;
-
-    let final_rel_str = if clean_rel.starts_with("./") {
-        clean_rel
-    } else {
-        format!("./{}", clean_rel)
-    };
-
-    Ok(AgentDoc {
-        relative_path: final_rel_str,
-        absolute_path,
-        file_name,
-    })
-}
-
-pub fn parse_local_skill_dir(dir_path: &Path) -> Result<GlobalSkillTemplate> {
-    if !dir_path.exists() || !dir_path.is_dir() {
-        return Err(StorageError::Validation(
-            i18n::msg("storage.validation.selected_path_invalid"),
-        ));
-    }
-
-    let folder_name = dir_path
-        .file_name()
-        .ok_or_else(|| StorageError::Validation(i18n::msg("storage.validation.invalid_folder_path")))?
-        .to_string_lossy()
-        .to_string();
-
-    // 1. Find SKILL.md or Skill.md (case-insensitive check)
-    let mut skill_md_path = None;
-    let mut skill_md_name = None;
-    if let Ok(entries) = fs::read_dir(dir_path) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.eq_ignore_ascii_case("skill.md") {
-                skill_md_path = Some(entry.path());
-                skill_md_name = Some(name);
-                break;
-            }
-        }
-    }
-
-    let skill_md_path = skill_md_path.ok_or_else(|| {
-        StorageError::Validation(
-            i18n::msg("storage.validation.skill_md_missing"),
-        )
-    })?;
-
-    let content = fs::read_to_string(&skill_md_path)
-        .map_err(|e| StorageError::Validation(i18n::msgf("storage.validation.skill_md_read_failed", &[("detail", &e.to_string())])))?;
-
-    // 2. Recursively read other files
-    let mut files = HashMap::new();
-    let skill_md_name_str = skill_md_name.unwrap_or_else(|| "SKILL.md".to_string());
-
-    fn visit_dirs(
-        dir: &Path,
-        base_dir: &Path,
-        skill_md_name: &str,
-        files: &mut HashMap<String, String>,
-    ) -> Result<()> {
-        if dir.is_dir() {
-            for entry in fs::read_dir(dir).map_err(|e| StorageError::Validation(e.to_string()))? {
-                let entry = entry.map_err(|e| StorageError::Validation(e.to_string()))?;
-                let path = entry.path();
-                if path.is_dir() {
-                    visit_dirs(&path, base_dir, skill_md_name, files)?;
-                } else {
-                    let file_name = path.file_name().unwrap_or_default().to_string_lossy();
-                    if file_name.eq_ignore_ascii_case(skill_md_name)
-                        && path.parent() == Some(base_dir)
-                    {
-                        continue;
-                    }
-                    let rel_path = path
-                        .strip_prefix(base_dir)
-                        .map_err(|e| StorageError::Validation(e.to_string()))?
-                        .to_string_lossy()
-                        .replace('\\', "/");
-
-                    if let Ok(file_content) = fs::read_to_string(&path) {
-                        files.insert(rel_path, file_content);
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    visit_dirs(dir_path, dir_path, &skill_md_name_str, &mut files)?;
-
-    Ok(GlobalSkillTemplate {
-        id: Uuid::new_v4().to_string(),
-        name: folder_name,
-        description: "".to_string(),
-        content,
-        files,
-    })
+    Ok(taken)
 }

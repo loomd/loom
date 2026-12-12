@@ -341,8 +341,42 @@ export const toggleProjectSkill = (
 	projectId: string,
 	skillName: string,
 	enabled: boolean,
+	scope?: string,
 ): Promise<void> =>
-	invoke("toggle_project_skill", { projectId, skillName, enabled });
+	invoke("toggle_project_skill", {
+		projectId,
+		skillName,
+		enabled,
+		scope: scope ?? null,
+	});
+
+export const importHubSkillToProject = (
+	projectId: string,
+	skillName: string,
+): Promise<ProjectSkill> =>
+	invoke("import_hub_skill_to_project", { projectId, skillName });
+
+export const promoteProjectSkillToHub = (
+	projectId: string,
+	skillName: string,
+	scope?: string,
+): Promise<string> =>
+	invoke("promote_project_skill_to_hub", {
+		projectId,
+		skillName,
+		scope: scope ?? null,
+	});
+
+export const deleteProjectSkill = (
+	projectId: string,
+	skillName: string,
+	scope?: string,
+): Promise<void> =>
+	invoke("delete_project_skill", {
+		projectId,
+		skillName,
+		scope: scope ?? null,
+	});
 
 export const scanProjectAgentDocs = (projectId: string): Promise<AgentDoc[]> =>
 	invoke("scan_project_agent_docs", { projectId });
@@ -353,70 +387,6 @@ export const createProjectAgentDoc = (
 	docType: string,
 ): Promise<AgentDoc> =>
 	invoke("create_project_agent_doc", { projectId, relativePath, docType });
-
-// ─── Global Skills & Document Templates IPC ─────────────────
-import type { GlobalSkillTemplate, GlobalDocTemplate } from "./types";
-
-export const getGlobalSkills = (): Promise<GlobalSkillTemplate[]> =>
-	invoke("get_global_skills");
-
-export const createGlobalSkill = (
-	name: string,
-	description: string,
-	content: string,
-	files: Record<string, string>,
-): Promise<GlobalSkillTemplate> =>
-	invoke("create_global_skill", { name, description, content, files });
-
-export const updateGlobalSkill = (
-	id: string,
-	name: string,
-	description: string,
-	content: string,
-	files: Record<string, string>,
-): Promise<GlobalSkillTemplate> =>
-	invoke("update_global_skill", { id, name, description, content, files });
-
-export const deleteGlobalSkill = (id: string): Promise<void> =>
-	invoke("delete_global_skill", { id });
-
-export const getGlobalDocs = (): Promise<GlobalDocTemplate[]> =>
-	invoke("get_global_docs");
-
-export const createGlobalDoc = (
-	alias: string,
-	defaultFilename: string,
-	content: string,
-): Promise<GlobalDocTemplate> =>
-	invoke("create_global_doc", { alias, defaultFilename, content });
-
-export const updateGlobalDoc = (
-	id: string,
-	alias: string,
-	defaultFilename: string,
-	content: string,
-): Promise<GlobalDocTemplate> =>
-	invoke("update_global_doc", { id, alias, defaultFilename, content });
-
-export const deleteGlobalDoc = (id: string): Promise<void> =>
-	invoke("delete_global_doc", { id });
-
-export const importGlobalSkillToProject = (
-	projectId: string,
-	skillId: string,
-): Promise<void> =>
-	invoke("import_global_skill_to_project", { projectId, skillId });
-
-export const importGlobalDocToProject = (
-	projectId: string,
-	docId: string,
-	relativePath: string,
-): Promise<AgentDoc> =>
-	invoke("import_global_doc_to_project", { projectId, docId, relativePath });
-
-export const parseLocalSkillDir = (
-	path: string,
-): Promise<GlobalSkillTemplate> => invoke("parse_local_skill_dir", { path });
 
 // ─── Autostart Configurations ──────────────────────────────
 export const getAutostart = (): Promise<boolean> => invoke("get_autostart");
@@ -746,6 +716,11 @@ export const skillSetEnabled = (
 ): Promise<string> =>
 	invoke("skill_set_enabled", { agent, name, enabled });
 
+export const skillInspectDir = (
+	dirPath: string,
+): Promise<import("./types").SkillInspectDetail> =>
+	invoke("skill_inspect_dir", { dirPath });
+
 // ─── Skill 中转站 (spec 095-087h) ──────────────────────────
 
 export const skillHubOverview = (): Promise<SkillHubOverview> =>
@@ -757,11 +732,13 @@ export const skillHubUpsert = (
 	enabled: boolean,
 	description?: string | null,
 	body?: string | null,
+	fromDir?: string | null,
 ): Promise<string> =>
 	invoke("skill_hub_upsert", {
 		name,
 		description: description ?? null,
 		body: body ?? null,
+		fromDir: fromDir ?? null,
 		targets,
 		enabled,
 	});

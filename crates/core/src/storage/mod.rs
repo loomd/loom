@@ -4,14 +4,14 @@ pub mod models;
 
 pub use error::{Result, StorageError};
 pub use manager::{
-    expand_env_vars, assign_cli_category, create_category, create_global_doc, create_global_env_var,
-    create_global_skill, create_project, create_project_agent_doc, create_template,
-    delete_ai_agent, delete_category, delete_cli_tool, delete_global_doc, delete_global_env_var,
-    delete_global_skill, delete_project, rename_project, delete_template, delete_template_by_name,
+    expand_env_vars, assign_cli_category, create_category, create_global_env_var,
+    create_project, create_project_agent_doc, create_template,
+    delete_ai_agent, delete_category, delete_cli_tool, delete_global_env_var,
+    delete_project, delete_project_skill, rename_project, delete_template, delete_template_by_name,
     get_active_instances, get_active_instances_list, get_agent_skill_map, get_autostart_enabled,
     get_categories, get_cli_tools, get_config_path, get_font_family, get_font_size, get_terminal_font_size,
     get_terminal_font_family, get_terminal_cjk_font_family,
-    get_global_docs, get_global_env_vars, get_global_skills, get_language, get_onboarded_status,
+    get_global_env_vars, get_language, get_onboarded_status,
     get_last_version, get_project_agents, get_project_skills, get_projects, get_skipped_version,
     get_templates, get_templates_for_cli, resolve_cli_id, get_theme, get_project_column_align, get_update_check_interval, set_project_column_align,
     set_update_check_interval, get_floating_sidebar_enabled, set_floating_sidebar_enabled,
@@ -34,18 +34,18 @@ pub use manager::{
     get_project_terminals, save_project_terminals, clear_project_terminals,
     get_project_layout, save_project_layout,
     get_project_agent_history, get_project_agent_history_page, save_project_agent_history, delete_project_agent_history, MAX_PROJECT_AGENT_HISTORY,
-    import_cli_tool, import_global_doc_to_project, resolve_or_register_cli_tool, sync_known_agent_tools,
-    import_global_skill_to_project, kill_cli_instance, parse_local_skill_dir, read_agent_logs,
+    import_cli_tool, import_hub_skill_to_project, promote_project_skill_to_hub, resolve_or_register_cli_tool, sync_known_agent_tools,
+    kill_cli_instance, read_agent_logs,
     reorder_cli_tools, reorder_projects, reorder_templates, run_cli_template, scan_and_classify_agents, create_agent_templates, scan_directory, toggle_cli_tool_agent,
     scan_path_env, scan_project_agent_docs, set_agent_skill_map,
     set_autostart_enabled, set_font_family, set_font_size, set_terminal_font_size, set_terminal_font_family, set_terminal_cjk_font_family, set_language, set_onboarded_status,
     set_skipped_version, set_theme, smart_classify, spawn_project_agent, sync_running_processes, toggle_project_skill,
-    set_last_version, update_category, update_cli_args, update_cli_env, update_global_doc, update_global_env_var,
-    update_global_skill, update_cli_alias, update_template, set_template_color, StorageManager, ScanResult,
+    set_last_version, take_legacy_global_skills, update_category, update_cli_args, update_cli_env, update_global_env_var,
+    update_cli_alias, update_template, set_template_color, StorageManager, ScanResult,
 };
 pub use models::{
     default_language, AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, AppConfig,
-    Category, CliTool, CurrentState, GlobalDocTemplate, GlobalEnvVar, GlobalSkillTemplate,
+    Category, CliTool, CurrentState, GlobalEnvVar, GlobalSkillTemplate,
     LoomStorage, PersistedTerminal, Project, ProjectSkill, Template,
 };
 

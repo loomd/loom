@@ -35,10 +35,11 @@ import {
   skillHubDelete,
   skillHubSync,
   skillHubCollect,
+  selectDirectory,
 } from '../api';
 import { formatCommandLine, mergeCliArgs, splitCommandLine } from '../utils';
 import { TerminalTab } from '../components/TerminalTab';
-import AgentConfigEditorModal from '../components/AgentConfigEditorModal';
+import { SkillInspectorModal } from '../components/SkillInspectorModal';
 import { AgentIcon } from '../components/AgentIcon';
 import type {
   AgentMcpStatus,
@@ -818,7 +819,11 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
   const [mcpAgent, setMcpAgent] = useState<string>('hub');
   const [skillAgent, setSkillAgent] = useState<string>('hub');
   const [draft, setDraft] = useState<EntryDraft | null>(null);
-  const [skillEditor, setSkillEditor] = useState<{ agentName: string; filePath: string } | null>(null);
+  const [skillInspector, setSkillInspector] = useState<{
+    scopeLabel: string;
+    dirPath: string;
+    readOnly?: boolean;
+  } | null>(null);
   const [armedDelete, setArmedDelete] = useState<string | null>(null);
   // MCP 测活（088 增补）：仅点击触发；结果按 `${agent}:${name}` 缓存，刷新总览即清空。
   const [probing, setProbing] = useState<string | null>(null);
@@ -1245,6 +1250,18 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
     tab === 'mcp' && (mcpAgent === 'hub' || selectedMcpRow?.capability === 'writable');
   const canAddSkill = tab === 'skill' && skillAgent === 'hub';
 
+  const handleSkillHubImportFolder = async () => {
+    try {
+      const selected = await selectDirectory();
+      if (!selected) return;
+      await skillHubUpsert('', ['all'], true, null, null, selected);
+      toast.success(t('console.skillHub.msg.imported'));
+      await loadSkillHub();
+    } catch (e) {
+      toast.error(String(e));
+    }
+  };
+
   const handlePrimaryAdd = () => {
     if (tab === 'mcp') {
       if (mcpAgent === 'hub') {
@@ -1360,6 +1377,15 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
             </button>
           </div>
           <div data-tauri-drag-region className="ext-topbar-spacer" />
+          {canAddSkill && (
+            <button
+              type="button"
+              className="ext-btn-tool"
+              onClick={() => void handleSkillHubImportFolder()}
+            >
+              {t('console.skillHub.importFolder')}
+            </button>
+          )}
           {(canAddMcp || canAddSkill) && (
             <button type="button" className="ext-btn-primary" onClick={handlePrimaryAdd}>
               {canAddMcp ? t('console.addEntry') : t('console.skillHub.addSkill')}
@@ -1737,13 +1763,18 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
                                 {t('console.skillHub.configure')}
                               </button>
                             )}
-                            {s.skill_md_path && (
+                            {!isOrphan && s.dir_path && (
                               <button
                                 type="button"
                                 className="ext-act-btn"
-                                onClick={() => setSkillEditor({ agentName: 'hub', filePath: s.skill_md_path! })}
+                                onClick={() =>
+                                  setSkillInspector({
+                                    scopeLabel: 'Skill Hub',
+                                    dirPath: s.dir_path,
+                                  })
+                                }
                               >
-                                {t('console.skill.edit')}
+                                {t('console.skill.inspect')}
                               </button>
                             )}
                             <button
@@ -1850,13 +1881,21 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
                                   {skill.state === 'enabled' ? t('console.skill.disable') : t('console.skill.enable')}
                                 </button>
                               )}
-                              {skill.skill_md_path && (
+                              {skill.dir_path && (
                                 <button
                                   type="button"
                                   className="ext-act-btn"
-                                  onClick={() => setSkillEditor({ agentName: skillAgent, filePath: skill.skill_md_path! })}
+                                  onClick={() =>
+                                    setSkillInspector({
+                                      scopeLabel: skillAgent,
+                                      dirPath: skill.dir_path,
+                                      readOnly: !selectedSkillRow.editable,
+                                    })
+                                  }
                                 >
-                                  {t('console.skill.edit')}
+                                  {selectedSkillRow.editable
+                                    ? t('console.skill.inspect')
+                                    : t('console.skill.viewOnly')}
                                 </button>
                               )}
                             </div>
@@ -1913,13 +1952,18 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
           }}
         />
       )}
-      {skillEditor && (
-        <AgentConfigEditorModal
-          agentName={skillEditor.agentName}
-          filePath={skillEditor.filePath}
+      {skillInspector && (
+        <SkillInspectorModal
+          dirPath={skillInspector.dirPath}
+          scopeLabel={skillInspector.scopeLabel}
+          readOnly={skillInspector.readOnly}
           theme={theme}
+          onChanged={() => {
+            loadSkills();
+            loadSkillHub();
+          }}
           onClose={() => {
-            setSkillEditor(null);
+            setSkillInspector(null);
             loadSkills();
             loadSkillHub();
           }}
