@@ -20,6 +20,7 @@ vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: vi.fn(() => ({
     isMaximized: vi.fn(() => Promise.resolve(false)),
     onResized: vi.fn(() => Promise.resolve(() => {})),
+    minimize: vi.fn(),
     toggleMaximize: vi.fn(),
     close: vi.fn(),
     startDragging: vi.fn(() => Promise.resolve()),

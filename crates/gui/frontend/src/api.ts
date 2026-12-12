@@ -651,8 +651,8 @@ export const pullGitProject = (
 	invoke("pull_git_project", { projectPath });
 
 
-// ─── MCP / Skill 控制台 (spec 088/090/091) ──────────────────────────
-import type { AgentMcpStatus, AgentSkillStatus, HubCollectReport, HubOverview, HubServer, HubServerDiff, HubSyncReport, McpProbeResult, SkillHubOverview } from "./types";
+// ─── MCP / Skill 控制台 (spec 088/090/091/106) ──────────────────────────
+import type { AgentMcpStatus, AgentSkillStatus, HubCollectReport, HubOverview, HubServer, HubServerDiff, HubSyncReport, McpProbeResult, RegistryPage, RegistrySettings, RegistrySource, SkillHubOverview } from "./types";
 
 export const mcpOverview = (): Promise<AgentMcpStatus[]> =>
 	invoke("mcp_overview");
@@ -705,6 +705,28 @@ export const hubProbeEntry = (name: string): Promise<McpProbeResult> =>
 /** 一键收集各 Agent 已注册的原生条目入 hub（spec 093-087f，只写 ~/.loom）。 */
 export const hubCollect = (): Promise<HubCollectReport> =>
 	invoke("hub_collect");
+
+// ─── MCP 商店 (registry, spec 106) ──────────────────────────
+
+export const mcpRegistryGetSettings = (): Promise<RegistrySettings> =>
+	invoke("mcp_registry_get_settings");
+
+export const mcpRegistrySaveSettings = (
+	settings: RegistrySettings,
+): Promise<RegistrySettings> =>
+	invoke("mcp_registry_save_settings", { settings });
+
+export const mcpRegistrySearch = (
+	source: RegistrySource,
+	query: string | null = null,
+	cursor: string | null = null,
+	limit: number | null = null,
+	customUrl: string | null = null,
+): Promise<RegistryPage> =>
+	invoke("mcp_registry_search", { source, query, cursor, limit, customUrl });
+
+export const mcpRegistryRefreshRuntimes = (): Promise<string[]> =>
+	invoke("mcp_registry_refresh_runtimes");
 
 export const skillsOverview = (): Promise<AgentSkillStatus[]> =>
 	invoke("skills_overview");

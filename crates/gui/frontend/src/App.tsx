@@ -10,6 +10,7 @@ import RightSidebar from "./components/RightSidebar";
 import AppLayout from "./components/AppLayout";
 import Sidebar from "./components/Sidebar";
 import TopPanel from "./components/TopPanel";
+import WindowControlButtons from "./components/WindowControlButtons";
 import UpdateToast from "./components/UpdateToast";
 import WhatsNewDialog from "./components/WhatsNewDialog";
 import NewProjectModal from "./components/NewProjectModal";
@@ -717,7 +718,30 @@ function App() {
 				mainContent={
 					<>
 						<div style={{ display: page === "workspace" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
-							{p.projects.length === 0 ? <EmptyState onAdd={() => p.setShowModal(true)} onOpenModelConfig={() => setPage("agents")} t={t} /> : (
+							{p.projects.length === 0 ? (
+								<div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
+									<div className="window-topbar" data-tauri-drag-region>
+										<div className="window-topbar-left">
+											{leftPanelEnabled && (
+												<button
+													onClick={() => setIsCollapsed(!isCollapsed)}
+													className="sidebar-toggle-mini-btn"
+													title={actualCollapsed ? t("proj.sidebar.expand") : t("proj.sidebar.collapse")}
+													style={{ marginLeft: "0px", marginRight: "0px" }}
+												>
+													{actualCollapsed ? "▶" : "◀"}
+												</button>
+											)}
+										</div>
+										<div className="window-topbar-right">
+											<WindowControlButtons />
+										</div>
+									</div>
+									<div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+										<EmptyState onAdd={() => p.setShowModal(true)} onOpenModelConfig={() => setPage("agents")} t={t} />
+									</div>
+								</div>
+							) : (
 								p.projects.map((proj) => (
 									<div key={proj.id} style={{ display: proj.id === p.selectedProjectId ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
 										<ProjectWorkspace isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} project={proj} isVisible={page === "workspace" && proj.id === p.selectedProjectId} onUnregisterProject={p.handleUnregisterProject} theme={theme.theme} fontSize={theme.terminalFontSize} fontFamily={theme.effectiveTerminalFontFamily} bottomPanelEmbedded={false} bottomPanelHeight={0} shellBorderEnabled={shellBorderEnabled} shellBorderColor={shellBorderColor} shellBorderWidth={shellBorderWidth} />
@@ -790,7 +814,7 @@ function App() {
 							<HermesPage projects={p.projects} active={page === "hermes"} defaultProjectId={p.selectedProjectId} isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} />
 						</div>
 						<div style={{ display: page === "console" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
-							<McpSkillConsolePage active={page === "console"} projects={p.projects} theme={theme.theme} fontSize={theme.terminalFontSize} fontFamily={theme.effectiveTerminalFontFamily} />
+							<McpSkillConsolePage active={page === "console"} projects={p.projects} theme={theme.theme} fontSize={theme.terminalFontSize} fontFamily={theme.effectiveTerminalFontFamily} isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} />
 						</div>
 					</>
 				}

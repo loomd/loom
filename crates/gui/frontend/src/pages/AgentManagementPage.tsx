@@ -857,13 +857,16 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
             display: 'flex',
             alignItems: 'stretch',
             justifyContent: 'space-between',
-            height: '38px',
+            height: '30px',
+            minHeight: '30px',
+            padding: '0px',
+            gap: '0px',
             flexShrink: 0,
           }}
         >
           <div
             data-tauri-drag-region
-            style={{ display: 'flex', gap: '6px', alignItems: 'center', alignSelf: 'stretch', paddingLeft: '4px', minWidth: 0 }}
+            style={{ display: 'flex', gap: '6px', alignItems: 'center', alignSelf: 'stretch', paddingLeft: '0px', minWidth: 0 }}
           >
             {onToggleSidebar && (
               <button
@@ -925,7 +928,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
               {t('agents.title')}
             </h1>
           </div>
-          <div style={{ display: 'flex', gap: '2px', alignItems: 'stretch', alignSelf: 'stretch' }}>
+          <div style={{ display: 'flex', gap: '0px', alignItems: 'stretch', alignSelf: 'stretch', height: '100%' }}>
             <WindowControlButtons />
           </div>
         </div>

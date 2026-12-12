@@ -163,7 +163,42 @@ pub fn save_ledger(ledger: &HubLedger) -> Result<(), String> {
 // $LOOM 引用展开
 // ---------------------------------------------------------------------------
 
-/// 展开 map 值中的 `$LOOM:KEY` 引用；返回 Err 列出全部缺失变量名。
+/// 展开单个字符串中的 `$LOOM:KEY` 引用（支持整值 `"$LOOM:KEY"` 与内联 `"Bearer $LOOM:KEY"`）。
+fn expand_inline_refs(input: &str, vars: &BTreeMap<String, String>, missing: &mut Vec<String>) -> String {
+    if !input.contains(LOOM_REF_PREFIX) {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(pos) = rest.find(LOOM_REF_PREFIX) {
+        out.push_str(&rest[..pos]);
+        let after_prefix = &rest[pos + LOOM_REF_PREFIX.len()..];
+        let key_len = after_prefix
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(after_prefix.len());
+        if key_len == 0 {
+            out.push_str(LOOM_REF_PREFIX);
+            rest = after_prefix;
+            continue;
+        }
+        let ref_key = &after_prefix[..key_len];
+        match vars.get(ref_key) {
+            Some(literal) => out.push_str(literal),
+            None => {
+                if !missing.iter().any(|m| m == ref_key) {
+                    missing.push(ref_key.to_string());
+                }
+                out.push_str(LOOM_REF_PREFIX);
+                out.push_str(ref_key);
+            }
+        }
+        rest = &after_prefix[key_len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 展开 map 值中的 `$LOOM:KEY` 引用（支持整值与内联替换）；返回 Err 列出全部去重缺失变量名。
 pub fn expand_refs(
     map: &BTreeMap<String, String>,
     vars: &BTreeMap<String, String>,
@@ -171,19 +206,7 @@ pub fn expand_refs(
     let mut out = BTreeMap::new();
     let mut missing = Vec::new();
     for (k, v) in map {
-        if let Some(ref_key) = v.strip_prefix(LOOM_REF_PREFIX) {
-            match vars.get(ref_key.trim()) {
-                Some(literal) => {
-                    out.insert(k.clone(), literal.clone());
-                }
-                None => {
-                    missing.push(ref_key.trim().to_string());
-                    out.insert(k.clone(), v.clone());
-                }
-            }
-        } else {
-            out.insert(k.clone(), v.clone());
-        }
+        out.insert(k.clone(), expand_inline_refs(v, vars, &mut missing));
     }
     if missing.is_empty() {
         Ok(out)
@@ -199,13 +222,13 @@ fn loom_global_vars() -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-/// 仅当任一 env/headers 值携带 `$LOOM:` 前缀时才装载全局变量表，避免无谓的 storage 读取。
+/// 仅当任一 env/headers 值携带 `$LOOM:` 引用时才装载全局变量表，避免无谓的 storage 读取。
 fn collect_vars_if_needed<'a>(servers: impl Iterator<Item = Option<&'a HubServer>>) -> Option<BTreeMap<String, String>> {
     let needed = servers.flatten().any(|s| {
         s.env
             .values()
             .chain(s.headers.values())
-            .any(|v| v.starts_with(LOOM_REF_PREFIX))
+            .any(|v| v.contains(LOOM_REF_PREFIX))
     });
     if needed {
         Some(loom_global_vars())
@@ -1169,15 +1192,24 @@ mod tests {
         let map: BTreeMap<String, String> = [
             ("A".to_string(), "$LOOM:TOKEN".to_string()),
             ("B".to_string(), "literal".to_string()),
+            ("C".to_string(), "Bearer $LOOM:TOKEN".to_string()),
+            ("D".to_string(), "https://$LOOM:BASE.example/$LOOM:TOKEN".to_string()),
         ]
         .into_iter()
         .collect();
         let out = expand_refs(&map, &vars).expect("ok");
         assert_eq!(out.get("A").map(String::as_str), Some("abc"));
         assert_eq!(out.get("B").map(String::as_str), Some("literal"));
-        let bad: BTreeMap<String, String> = [("K".to_string(), "$LOOM:MISSING".to_string())].into_iter().collect();
+        assert_eq!(out.get("C").map(String::as_str), Some("Bearer abc"));
+        assert_eq!(out.get("D").map(String::as_str), Some("https://x.example/abc"));
+        let bad: BTreeMap<String, String> = [
+            ("K".to_string(), "$LOOM:MISSING".to_string()),
+            ("H".to_string(), "Bearer $LOOM:MISSING and $LOOM:OTHER_MISSING".to_string()),
+        ]
+        .into_iter()
+        .collect();
         let missing = expand_refs(&bad, &vars).expect_err("missing");
-        assert_eq!(missing, vec!["MISSING".to_string()]);
+        assert_eq!(missing, vec!["MISSING".to_string(), "OTHER_MISSING".to_string()]);
     }
 
     #[test]

@@ -21,6 +21,7 @@ import {
   mcpDeleteEntry,
   mcpSetEnabled,
   mcpProbeEntry,
+  mcpRegistryGetSettings,
   hubOverview,
   hubGet,
   hubUpsert,
@@ -40,7 +41,9 @@ import {
 import { formatCommandLine, mergeCliArgs, splitCommandLine } from '../utils';
 import { TerminalTab } from '../components/TerminalTab';
 import { SkillInspectorModal } from '../components/SkillInspectorModal';
+import { McpStorePane, type McpStoreSnapshot } from '../components/McpStorePane';
 import { AgentIcon } from '../components/AgentIcon';
+import WindowControlButtons from '../components/WindowControlButtons';
 import type {
   AgentMcpStatus,
   AgentSkillStatus,
@@ -54,6 +57,7 @@ import type {
   McpEntryView,
   McpProbeResult,
   Project,
+  RegistrySettings,
   SkillHubOverview,
   Template,
 } from '../types';
@@ -64,6 +68,8 @@ interface Props {
   theme: 'day' | 'gray';
   fontSize?: string | number;
   fontFamily?: string;
+  isSidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
 }
 
 interface ConsoleSession {
@@ -804,7 +810,7 @@ function FanoutStatusBar({ states }: { states: AgentSyncState[] }) {
   );
 }
 
-export default function McpSkillConsolePage({ active, theme, fontSize, fontFamily }: Props) {
+export default function McpSkillConsolePage({ active, theme, fontSize, fontFamily, isSidebarCollapsed, onToggleSidebar }: Props) {
   const { t } = useI18n();
   const toast = useToast();
 
@@ -840,6 +846,13 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
   const [skillHubSyncing, setSkillHubSyncing] = useState(false);
   const [skillHubCollecting, setSkillHubCollecting] = useState(false);
   const [armedSkillHub, setArmedSkillHub] = useState<string | null>(null);
+  // 右栏推进式导航状态（spec 106）：控制台 <-> 商店页面（不弹窗）
+  const [rightView, setRightView] = useState<'console' | 'store'>('console');
+  const [rightNavDir, setRightNavDir] = useState<'idle' | 'push' | 'pop'>('idle');
+  // 预读商店持久化配置（纯本地 JSON 读取，绝不扫描 PATH）+ 会话内商店视图快照，消除切回商店时的重查闪烁
+  const [registrySettings, setRegistrySettings] = useState<RegistrySettings | null>(null);
+  const storeSnapshotRef = useRef<McpStoreSnapshot | null>(null);
+  const [openedStoreSnapshot, setOpenedStoreSnapshot] = useState<McpStoreSnapshot | null>(null);
   const activeRef = useRef(active);
   useEffect(() => {
     activeRef.current = active;
@@ -898,6 +911,10 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
     // ~/.loom：控制台终端的默认运行目录（Loom CLI 存放位置），失败时保留项目根回退。
     getLoomHomeDir()
       .then(setLoomHome)
+      .catch(() => {});
+    // 预读 ~/.loom/mcp-registry.json 中已持久化的本机运行时与商店偏好（不触发二进制扫描）
+    mcpRegistryGetSettings()
+      .then(setRegistrySettings)
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1250,6 +1267,29 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
     tab === 'mcp' && (mcpAgent === 'hub' || selectedMcpRow?.capability === 'writable');
   const canAddSkill = tab === 'skill' && skillAgent === 'hub';
 
+  const openStore = () => {
+    setOpenedStoreSnapshot(storeSnapshotRef.current);
+    setRightNavDir('push');
+    setRightView('store');
+  };
+
+  const closeStore = () => {
+    setRightNavDir('pop');
+    setRightView('console');
+  };
+
+  const handleStoreSnapshotChange = useCallback((snap: McpStoreSnapshot) => {
+    storeSnapshotRef.current = snap;
+  }, []);
+
+  const refreshGlobalVars = useCallback(async () => {
+    try {
+      setGlobalVars(await getGlobalEnvVars());
+    } catch (e) {
+      toast.error(String(e));
+    }
+  }, [toast]);
+
   const handleSkillHubImportFolder = async () => {
     try {
       const selected = await selectDirectory();
@@ -1275,7 +1315,25 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
   };
 
   return (
-    <div className="ext-console-shell">
+    <div className="ext-console-page">
+      <div className="window-topbar" data-tauri-drag-region>
+        <div className="window-topbar-left">
+          {onToggleSidebar && (
+            <button
+              onClick={onToggleSidebar}
+              className="sidebar-toggle-mini-btn"
+              title={isSidebarCollapsed ? t('proj.sidebar.expand') : t('proj.sidebar.collapse')}
+              style={{ marginLeft: '0px', marginRight: '0px' }}
+            >
+              {isSidebarCollapsed ? '▶' : '◀'}
+            </button>
+          )}
+        </div>
+        <div className="window-topbar-right">
+          <WindowControlButtons />
+        </div>
+      </div>
+      <div className="ext-console-shell">
       {/* 左：运行模板列表 / Agent 测试台终端（50%）。列表态保留外 padding，终端态贴边 */}
       <section className={`ext-pane-left ${session ? 'is-terminal' : ''}`}>
         {session ? (
@@ -1357,8 +1415,36 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
         )}
       </section>
 
-      {/* 右：MCP / Skill 管理面板（50%） */}
+      {/* 右：MCP / Skill 管理面板或推进式 MCP 商店（50%） */}
       <section className="ext-pane-right">
+        {rightView === 'store' ? (
+          <div
+            className={`ext-pane-stage ${rightNavDir === 'push' ? 'is-push' : rightNavDir === 'pop' ? 'is-pop' : ''}`}
+            key="right-store"
+          >
+            <McpStorePane
+              active={active && rightView === 'store'}
+              agents={(mcp ?? []).map((row) => row.agent)}
+              hubServers={hub?.servers ?? []}
+              globalVars={globalVars}
+              initialSettings={registrySettings}
+              initialSnapshot={openedStoreSnapshot}
+              onSnapshotChange={handleStoreSnapshotChange}
+              onSettingsChanged={setRegistrySettings}
+              onRefreshGlobalVars={refreshGlobalVars}
+              onInstalled={async () => {
+                setTab('mcp');
+                setMcpAgent('hub');
+                await Promise.all([loadHub(), loadMcp()]);
+              }}
+              onBack={closeStore}
+            />
+          </div>
+        ) : (
+        <div
+          className={`ext-pane-stage ${rightNavDir === 'push' ? 'is-push' : rightNavDir === 'pop' ? 'is-pop' : ''}`}
+          key="right-console"
+        >
         <div data-tauri-drag-region className="ext-topbar">
           <div className="ext-seg-pill">
             <button
@@ -1377,6 +1463,39 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
             </button>
           </div>
           <div data-tauri-drag-region className="ext-topbar-spacer" />
+          {tab === 'mcp' && (
+            <button
+              type="button"
+              className="ext-btn-store"
+              onClick={openStore}
+            >
+              <svg
+                className="ext-btn-store-icon"
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <rect x="2" y="2" width="5" height="5" rx="1.4" stroke="currentColor" strokeWidth="1.4" fill="none" />
+                <rect x="2" y="9" width="5" height="5" rx="1.4" stroke="currentColor" strokeWidth="1.4" fill="none" />
+                <rect x="9" y="9" width="5" height="5" rx="1.4" stroke="currentColor" strokeWidth="1.4" fill="none" />
+                <path d="M11.5 1.7 L12.2 3.8 L14.3 4.5 L12.2 5.2 L11.5 7.3 L10.8 5.2 L8.7 4.5 L10.8 3.8 Z" fill="currentColor" />
+              </svg>
+              <span className="ext-btn-store-label">{t('console.store.browseBtn')}</span>
+              <span className="ext-btn-store-arrow" aria-hidden="true">
+                <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                  <path
+                    d="M2.5 6H9.5M6.5 3L9.5 6L6.5 9"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    fill="none"
+                  />
+                </svg>
+              </span>
+            </button>
+          )}
           {canAddSkill && (
             <button
               type="button"
@@ -1915,6 +2034,8 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
             </>
           )}
         </div>
+        </div>
+        )}
       </section>
 
       {draft && (
@@ -1969,6 +2090,7 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
           }}
         />
       )}
+      </div>
     </div>
   );
 }

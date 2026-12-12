@@ -4,6 +4,7 @@ pub mod git;
 pub mod i18n;
 pub mod mcp;
 pub mod mcp_hub;
+pub mod mcp_registry;
 pub mod skill_console;
 pub mod skill_hub;
 pub mod skills;

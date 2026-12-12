@@ -61,6 +61,21 @@ describe("GeneralSettingsTab", () => {
     expect(screen.getByText("界面主题")).toBeInTheDocument();
   });
 
+  it("renders compact two-theme options and triggers theme change", async () => {
+    const onThemeChange = vi.fn(async () => {});
+    await act(async () => {
+      renderWithProviders(<GeneralSettingsTab {...defaultProps} theme="gray" onThemeChange={onThemeChange} />);
+    });
+    const dayBtn = screen.getByRole("button", { name: /日间主题/ });
+    const grayBtn = screen.getByRole("button", { name: /灰色护眼/ });
+    expect(dayBtn).toBeInTheDocument();
+    expect(grayBtn).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(dayBtn);
+    });
+    expect(onThemeChange).toHaveBeenCalledWith("day");
+  });
+
   it("renders font section", async () => {
     await act(async () => {
       renderWithProviders(<GeneralSettingsTab {...defaultProps} />);

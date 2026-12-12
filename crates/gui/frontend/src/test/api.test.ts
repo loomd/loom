@@ -817,6 +817,47 @@ describe("api - File Explorer", () => {
     await skillHubCollect();
     expect(mockInvoke).toHaveBeenCalledWith("skill_hub_collect");
   });
+
+  it("mcpRegistry API helpers call expected Tauri commands", async () => {
+    const {
+      mcpRegistryGetSettings,
+      mcpRegistrySaveSettings,
+      mcpRegistrySearch,
+      mcpRegistryRefreshRuntimes,
+    } = await import("../api");
+
+    const settings = {
+      default_source: "curated" as const,
+      custom_url: null,
+      last_sync_targets: ["all"],
+      detected_runtimes: ["npx"],
+    };
+    mockInvoke.mockResolvedValueOnce(settings);
+    const got = await mcpRegistryGetSettings();
+    expect(mockInvoke).toHaveBeenCalledWith("mcp_registry_get_settings");
+    expect(got).toEqual(settings);
+
+    const updated = { default_source: "custom" as const, custom_url: "https://mcp.example.com", last_sync_targets: ["mcode"] };
+    mockInvoke.mockResolvedValueOnce(updated);
+    await mcpRegistrySaveSettings(updated);
+    expect(mockInvoke).toHaveBeenCalledWith("mcp_registry_save_settings", { settings: updated });
+
+    const page = { source: "github", items: [], next_cursor: null, total_count: 0, available_runtimes: ["npx"] };
+    mockInvoke.mockResolvedValueOnce(page);
+    await mcpRegistrySearch("github", "context7", "c1", 20, null);
+    expect(mockInvoke).toHaveBeenCalledWith("mcp_registry_search", {
+      source: "github",
+      query: "context7",
+      cursor: "c1",
+      limit: 20,
+      customUrl: null,
+    });
+
+    mockInvoke.mockResolvedValueOnce(["npx", "uvx"]);
+    const rt = await mcpRegistryRefreshRuntimes();
+    expect(mockInvoke).toHaveBeenCalledWith("mcp_registry_refresh_runtimes");
+    expect(rt).toEqual(["npx", "uvx"]);
+  });
 });
 
 describe("api - Error Propagation", () => {

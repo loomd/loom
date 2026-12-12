@@ -2,7 +2,17 @@ import React, { useState, useEffect } from "react";
 import { useI18n } from "../../I18nContext";
 import { useToast } from "../../ToastContext";
 import WhatsNewDialog from "../../components/WhatsNewDialog";
-import { getAutostart, setAutostart, getUpdateCheckInterval, setUpdateCheckInterval, getRestoreTerminals, setRestoreTerminals, getAgentNotificationEnabled, setAgentNotificationEnabled as apiSetAgentNotificationEnabled, getWhatsNewAll } from "../../api";
+import {
+	getAutostart,
+	setAutostart,
+	getUpdateCheckInterval,
+	setUpdateCheckInterval,
+	getRestoreTerminals,
+	setRestoreTerminals,
+	getAgentNotificationEnabled,
+	setAgentNotificationEnabled as apiSetAgentNotificationEnabled,
+	getWhatsNewAll,
+} from "../../api";
 import { parseArgbColor, createArgbColor, normalizeBorderColorToCss, composeTerminalFontFamily } from "../../utils";
 import type { DownloadProgress } from "../../hooks/useUpdateChecker";
 
@@ -113,113 +123,56 @@ const THEME_OPTIONS: Array<{
 	{ id: "gray", labelKey: "settings.theme.gray" },
 ];
 
-function ThemeMiniPreview({ type, active }: { type: "day" | "gray"; active: boolean }) {
-	const configs = {
-		day: {
-			border: active ? "var(--accent-purple, #8b5cf6)" : "var(--border-subtle, #e4e4e7)",
-			titleBg: "#dfdfda",
-			dots: "#a1a1aa",
-			sidebarBg: "#eeeee9",
-			contentBg: "#f2f2ed",
-			line: "rgba(0, 0, 0, 0.08)",
-			accent: "#7c3aed",
-		},
-		gray: {
-			border: active ? "var(--accent-purple, #8b5cf6)" : "var(--border-subtle, #33363b)",
-			titleBg: "#33363b",
-			dots: "#6a6e75",
-			sidebarBg: "#282a2e",
-			contentBg: "#232528",
-			line: "rgba(255, 255, 255, 0.10)",
-			accent: "#9333ea",
-		},
-	};
-	const cfg = configs[type];
-
+function SettingsSwitch({
+	checked,
+	onClick,
+	dataTestId,
+	ariaLabel,
+}: {
+	checked: boolean;
+	onClick: () => void;
+	dataTestId?: string;
+	ariaLabel?: string;
+}) {
 	return (
-		<div
-			style={{
-				width: "100%",
-				height: "68px",
-				borderRadius: "6px",
-				border: `1px solid ${cfg.border}`,
-				overflow: "hidden",
-				display: "flex",
-				flexDirection: "column",
-				boxShadow: active
-					? "0 4px 12px rgba(139, 92, 246, 0.18)"
-					: "0 2px 6px rgba(0, 0, 0, 0.06)",
-				transition: "all 200ms ease",
-				boxSizing: "border-box",
-			}}
+		<button
+			type="button"
+			role="switch"
+			aria-checked={checked}
+			aria-label={ariaLabel}
+			data-testid={dataTestId}
+			onClick={onClick}
+			className={`settings-switch ${checked ? "is-on" : ""}`}
 		>
-			<div
-				style={{
-					height: "12px",
-					background: cfg.titleBg,
-					display: "flex",
-					alignItems: "center",
-					padding: "0 6px",
-					gap: "3px",
-					flexShrink: 0,
-					boxSizing: "border-box",
-				}}
-			>
-				<span style={{ width: "4px", height: "4px", borderRadius: "50%", background: cfg.dots }} />
-				<span style={{ width: "4px", height: "4px", borderRadius: "50%", background: cfg.dots }} />
-				<span style={{ width: "4px", height: "4px", borderRadius: "50%", background: cfg.dots }} />
-			</div>
-			<div style={{ flex: 1, display: "flex", minHeight: 0 }}>
-				<div
-					style={{
-						width: "28%",
-						background: cfg.sidebarBg,
-						padding: "6px 4px",
-						display: "flex",
-						flexDirection: "column",
-						gap: "4px",
-						flexShrink: 0,
-						boxSizing: "border-box",
-					}}
-				>
-					<div style={{ height: "3px", width: "65%", borderRadius: "1px", background: cfg.accent }} />
-					<div style={{ height: "3px", width: "85%", borderRadius: "1px", background: cfg.line }} />
-					<div style={{ height: "3px", width: "70%", borderRadius: "1px", background: cfg.line }} />
-				</div>
-				<div
-					style={{
-						flex: 1,
-						background: cfg.contentBg,
-						padding: "6px",
-						display: "flex",
-						flexDirection: "column",
-						gap: "4px",
-						minWidth: 0,
-						boxSizing: "border-box",
-					}}
-				>
-					<div
-						style={{
-							height: "16px",
-							borderRadius: "3px",
-							background: cfg.sidebarBg,
-							border: `1px solid ${cfg.line}`,
-							padding: "3px 4px",
-							display: "flex",
-							alignItems: "center",
-							gap: "3px",
-							boxSizing: "border-box",
-						}}
+			<span className="settings-switch-thumb" />
+		</button>
+	);
+}
+
+function SettingsSegmented<T extends string>({
+	value,
+	options,
+	onChange,
+}: {
+	value: T;
+	options: ReadonlyArray<{ value: T; label: string }>;
+	onChange: (value: T) => void;
+}) {
+	return (
+		<div className="settings-segmented">
+			{options.map((opt) => {
+				const isSelected = value === opt.value;
+				return (
+					<button
+						key={opt.value}
+						type="button"
+						onClick={() => onChange(opt.value)}
+						className={`settings-seg-btn ${isSelected ? "active" : ""}`}
 					>
-						<span style={{ width: "4px", height: "4px", borderRadius: "1px", background: cfg.accent, flexShrink: 0 }} />
-						<div style={{ height: "3px", width: "50%", borderRadius: "1px", background: cfg.line }} />
-					</div>
-					<div style={{ display: "flex", gap: "3px", alignItems: "center" }}>
-						<div style={{ height: "3px", width: "40%", borderRadius: "1px", background: cfg.line }} />
-						<div style={{ height: "3px", width: "25%", borderRadius: "1px", background: cfg.line }} />
-					</div>
-				</div>
-			</div>
+						{opt.label}
+					</button>
+				);
+			})}
 		</div>
 	);
 }
@@ -429,1672 +382,685 @@ export default function GeneralSettingsTab({
 		}
 	};
 
-	// 监听中文字体切换，主动触发浏览器预载大字体并刷新渲染
 	const [, setFontLoadedTick] = useState(0);
 	useEffect(() => {
 		if (terminalCjkFontFamily && terminalCjkFontFamily !== "None" && typeof document !== "undefined" && document.fonts) {
 			const fontQuery = `13px "${terminalCjkFontFamily}"`;
-			document.fonts.load(fontQuery).then(() => {
-				setFontLoadedTick((v) => v + 1);
-			}).catch(() => {});
+			document.fonts
+				.load(fontQuery)
+				.then(() => {
+					setFontLoadedTick((v) => v + 1);
+				})
+				.catch(() => {});
 		}
 	}, [terminalCjkFontFamily]);
 
+	const uiFontSizeNum = parseInt(fontSize, 10) || 15;
+	const termFontSizeNum = parseInt(terminalFontSize, 10) || 13;
+
 	return (
-		<div
-			className="page-body"
-			style={{
-				width: "100%",
-				maxWidth: "800px",
-				margin: "0 auto",
-				display: "flex",
-				flexDirection: "column",
-				gap: "24px",
-				paddingBottom: "100px",
-			}}
-		>
-			{/* Version Info Settings */}
-			<section className="card remote-card">
-				<div className="remote-card-head">
-					<div className="remote-card-heading">
-						<h2 className="remote-card-title">{t("settings.version.title")}</h2>
-						<p className="remote-card-desc">{t("settings.version.desc")}</p>
-					</div>
-					<button
-						type="button"
-						className="btn btn-ghost"
-						onClick={handleOpenChangelog}
-						style={{
-							padding: "3px 10px",
-							fontSize: "12px",
-							height: "26px",
-							color: "var(--accent-primary, #3b82f6)",
-							cursor: "pointer",
-						}}
-					>
-						{t("settings.version.changelogBtn")}
-					</button>
+		<div className="settings-container">
+			{/* Page Header */}
+			<header className="settings-header">
+				<div>
+					<h1 className="settings-page-title">{t("settings.title")}</h1>
+					<p className="settings-page-subtitle">{t("settings.subtitle")}</p>
 				</div>
+				<span className="settings-version-chip">Loom v{appVersion}</span>
+			</header>
 
-				<div
-					style={{
-						display: "flex",
-						alignItems: "center",
-						justifyContent: "space-between",
-						flexWrap: "wrap",
-						gap: "16px",
-						fontSize: "14px",
-						color: "var(--text-primary)",
-					}}
-				>
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							flexWrap: "wrap",
-							gap: "8px",
-						}}
-					>
-						<span style={{ fontWeight: 600 }}>Loom v{appVersion}</span>
-						<span
-							style={{
-								color: "var(--text-tertiary)",
-								fontSize: "0.85rem",
-							}}
-						>
-							(Stable)
-						</span>
-						{updateInfo && updateInfo.hasUpdate && (
-							<div
-								style={{
-									display: "inline-flex",
-									alignItems: "center",
-									gap: "6px",
-									fontSize: "13px",
-									marginLeft: "8px",
-								}}
-							>
-								<span
-									style={{
-										backgroundColor: "rgba(235, 94, 40, 0.15)",
-										color: "#eb5e28",
-										padding: "2px 8px",
-										borderRadius: "12px",
-										fontWeight: 600,
-										fontSize: "0.75rem",
-										border: "1px solid rgba(235, 94, 40, 0.25)",
-									}}
+			{/* 1. Interface Theme & Language (side-by-side compact pair) */}
+			<div className="settings-top-pair">
+				<section className="settings-surface-box">
+					<div className="settings-section-heading">
+						<h2 className="settings-section-title">{t("settings.theme.title")}</h2>
+						<p className="settings-section-desc">{t("settings.theme.desc")}</p>
+					</div>
+					<div className="theme-options-grid">
+						{THEME_OPTIONS.map((item) => {
+							const isActive = theme === item.id;
+							return (
+								<button
+									key={item.id}
+									type="button"
+									onClick={() => handleThemeSelect(item.id)}
+									className={`theme-option-card ${isActive ? "theme-active active" : ""}`}
 								>
-									{t("settings.version.newUpdate")}
-								</span>
-								{downloadProgress && downloadProgress.status !== "idle" ? (
-									<div
-										style={{
-											display: "inline-flex",
-											alignItems: "center",
-											gap: "8px",
-										}}
-									>
-										<span
-											style={{
-												fontSize: "0.8rem",
-												color: "var(--accent-purple, #9b5de5)",
-												fontWeight: 500,
-											}}
-										>
-											{downloadProgress.status === "downloading"
-												? `${t("settings.version.progress.downloading")} ${downloadProgress.percent}%`
-												: t("settings.version.progress.preparing")}
-										</span>
-										<div
-											style={{
-												width: "80px",
-												height: "4px",
-												backgroundColor: "rgba(255, 255, 255, 0.1)",
-												borderRadius: "2px",
-												overflow: "hidden",
-											}}
-										>
-											<div
-												style={{
-													width: `${downloadProgress.percent}%`,
-													height: "100%",
-													backgroundColor: "var(--accent-purple, #9b5de5)",
-													borderRadius: "2px",
-													transition: "width 0.2s ease",
-												}}
-											/>
-										</div>
-									</div>
-								) : (
-									<>
-										{onInstallUpdate && (
-											<button
-												onClick={onInstallUpdate}
-												style={{
-													color: "var(--accent-purple, #9b5de5)",
-													textDecoration: "underline",
-													fontWeight: 500,
-													cursor: "pointer",
-													background: "none",
-													border: "none",
-													fontSize: "inherit",
-													padding: 0,
-												}}
-											>
-												{t("settings.version.installNow")}
-											</button>
-										)}
-										{onSkipVersion && updateInfo.latestVersion && (
-											<button
-												onClick={() =>
-													onSkipVersion(updateInfo.latestVersion)
-												}
-												style={{
-													color: "var(--text-tertiary)",
-													textDecoration: "none",
-													fontWeight: 400,
-													cursor: "pointer",
-													background: "none",
-													border: "none",
-													fontSize: "0.75rem",
-													padding: "2px 8px",
-												}}
-											>
-												{t("settings.version.skip")}
-											</button>
-										)}
-									</>
-								)}
-							</div>
-						)}
-						{updateInfo &&
-							!updateInfo.hasUpdate &&
-							!updateInfo.error && (
-								<span
-									style={{
-										backgroundColor: "rgba(46, 196, 182, 0.12)",
-										color: "#2ec4b6",
-										padding: "2px 8px",
-										borderRadius: "12px",
-										fontWeight: 600,
-										fontSize: "0.75rem",
-										border: "1px solid rgba(46, 196, 182, 0.22)",
-										marginLeft: "8px",
-										display: "inline-flex",
-										alignItems: "center",
-										gap: "4px",
-									}}
-								>
-									✓ {t("settings.version.upToDate")}
-								</span>
-							)}
-						{updateInfo && updateInfo.error && (
-							<span
-								style={{
-									backgroundColor: "rgba(230, 57, 70, 0.12)",
-									color: "#e63946",
-									padding: "2px 8px",
-									borderRadius: "12px",
-									fontWeight: 600,
-									fontSize: "0.75rem",
-									border: "1px solid rgba(230, 57, 70, 0.22)",
-									marginLeft: "8px",
-									display: "inline-flex",
-									alignItems: "center",
-									gap: "4px",
-								}}
-							>
-								⚠ {t("settings.version.checkFailed")}
-							</span>
-						)}
-					</div>
-
-					<button
-						onClick={handleManualCheck}
-						disabled={isChecking}
-						style={{
-							display: "inline-flex",
-							alignItems: "center",
-							justifyContent: "center",
-							gap: "6px",
-							padding: "6px 14px",
-							borderRadius: "var(--radius-sm, 6px)",
-							backgroundColor: isChecking
-								? "var(--bg-button-disabled, #2a2b36)"
-								: "var(--accent-purple, #9b5de5)",
-							color: isChecking ? "var(--text-muted, #666)" : "#ffffff",
-							border: "none",
-							cursor: isChecking ? "not-allowed" : "pointer",
-							fontSize: "13px",
-							fontWeight: 500,
-							transition: "all 200ms ease",
-							boxShadow: "none",
-						}}
-						onMouseEnter={(e) => {
-							if (!isChecking) {
-								e.currentTarget.style.transform = "translateY(-1px)";
-								e.currentTarget.style.filter = "brightness(1.1)";
-								e.currentTarget.style.boxShadow =
-									"0 4px 12px rgba(155, 93, 229, 0.2)";
-							}
-						}}
-						onMouseLeave={(e) => {
-							e.currentTarget.style.transform = "none";
-							e.currentTarget.style.filter = "none";
-							e.currentTarget.style.boxShadow = "none";
-						}}
-					>
-						{isChecking ? (
-							<>
-								<span
-									className="scan-spinner"
-									style={{
-										width: "12px",
-										height: "12px",
-										borderLeftColor: "transparent",
-										margin: 0,
-									}}
-								/>
-								{t("settings.version.checking")}
-							</>
-						) : (
-							t("settings.version.check")
-						)}
-					</button>
-				</div>
-
-				{/* Check Interval Setting */}
-				<div
-					style={{
-						marginTop: "8px",
-					}}
-				>
-					<div
-						style={{
-							fontSize: "13px",
-							fontWeight: 600,
-							color: "var(--text-primary)",
-							marginBottom: "4px",
-						}}
-					>
-						{t("settings.version.checkInterval.title")}
-					</div>
-					<div
-						style={{
-							fontSize: "12px",
-							color: "var(--text-secondary)",
-							marginTop: "4px",
-							marginBottom: "10px",
-						}}
-					>
-						{t("settings.version.checkInterval.desc")}
-					</div>
-					<div style={{ display: "flex", gap: "8px" }}>
-						{(
-							[
-								{ value: "", label: t("settings.version.checkInterval.never") },
-								{ value: "30min", label: t("settings.version.checkInterval.30min") },
-								{ value: "1h", label: t("settings.version.checkInterval.1h") },
-							] as const
-						).map((opt) => (
-							<button
-								key={opt.value}
-								onClick={() => handleChangeInterval(opt.value)}
-								style={{
-									background:
-										checkInterval === opt.value
-											? "var(--accent-purple)"
-											: "var(--bg-elevated)",
-									border:
-										checkInterval === opt.value
-											? "1px solid var(--accent-purple)"
-											: "1px solid var(--border-mid)",
-									borderRadius: "6px",
-									padding: "6px 14px",
-									cursor: "pointer",
-									color:
-										checkInterval === opt.value
-											? "#ffffff"
-											: "var(--text-secondary)",
-									fontSize: "13px",
-									fontWeight: 500,
-									transition: "all 200ms ease",
-								}}
-							>
-								{opt.label}
-							</button>
-						))}
-					</div>
-				</div>
-			</section>
-
-			{/* Theme Settings */}
-			<section className="card remote-card">
-				<div className="remote-card-head">
-					<div className="remote-card-heading">
-						<h2 className="remote-card-title">{t("settings.theme.title")}</h2>
-						<p className="remote-card-desc">{t("settings.theme.desc")}</p>
-					</div>
-				</div>
-
-				<div className="theme-options-grid">
-					{THEME_OPTIONS.map((item) => {
-						const isActive = theme === item.id;
-						return (
-							<button
-								key={item.id}
-								type="button"
-								onClick={() => handleThemeSelect(item.id)}
-								className={`theme-option-card ${isActive ? "theme-active active" : ""}`}
-							>
-								<ThemeMiniPreview type={item.id} active={isActive} />
-								<div className="theme-option-bottom">
-									<div className="theme-option-info">
+									<span className="theme-option-info">
+										<span className={`theme-swatch ${item.id === "day" ? "is-day" : "is-gray"}`} />
 										<span className="theme-option-name">{t(item.labelKey)}</span>
-									</div>
-									<div className="theme-radio-dot">
-										{isActive && <div className="theme-radio-inner" />}
-									</div>
-								</div>
-							</button>
-						);
-					})}
-				</div>
-			</section>
+									</span>
+									<span className="theme-radio-dot">
+										{isActive && <span className="theme-radio-inner" />}
+									</span>
+								</button>
+							);
+						})}
+					</div>
+				</section>
 
-			{/* Font Settings */}
-			<section className="card remote-card">
-				<div className="remote-card-head">
-					<div className="remote-card-heading">
-						<h2 className="remote-card-title">{t("settings.font.title")}</h2>
-						<p className="remote-card-desc">{t("settings.font.desc")}</p>
+				<section className="settings-surface-box">
+					<div className="settings-section-heading">
+						<h2 className="settings-section-title">{t("settings.lang.title")}</h2>
+						<p className="settings-section-desc">{t("settings.lang.desc")}</p>
+					</div>
+					<div className="theme-options-grid">
+						<button
+							type="button"
+							onClick={() => setLanguage("zh")}
+							className={`theme-option-card ${language === "zh" ? "active" : ""}`}
+						>
+							<span className="theme-option-info">
+								<span className="theme-lang-tag">中</span>
+								<span className="theme-option-name">简体中文</span>
+							</span>
+							<span className="theme-radio-dot">
+								{language === "zh" && <span className="theme-radio-inner" />}
+							</span>
+						</button>
+						<button
+							type="button"
+							onClick={() => setLanguage("en")}
+							className={`theme-option-card ${language === "en" ? "active" : ""}`}
+						>
+							<span className="theme-option-info">
+								<span className="theme-lang-tag">EN</span>
+								<span className="theme-option-name">English</span>
+							</span>
+							<span className="theme-radio-dot">
+								{language === "en" && <span className="theme-radio-inner" />}
+							</span>
+						</button>
+					</div>
+				</section>
+			</div>
+
+			{/* 2. Font Management */}
+			<section className="settings-section">
+				<div className="settings-section-head">
+					<div className="settings-section-heading">
+						<h2 className="settings-section-title">{t("settings.font.title")}</h2>
+						<p className="settings-section-desc">{t("settings.font.desc")}</p>
 					</div>
 				</div>
 
-				{/* Two-column layout: UI Font & Terminal Font */}
-					<div
-						style={{
-							display: "grid",
-							gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
-							gap: "24px",
-							alignItems: "start",
-						}}
-					>
-						{/* ─── Column 1: UI Font & Size ───────────────── */}
-						<div
-							style={{
-								background: "var(--bg-elevated)",
-								border: "1px solid var(--border-subtle)",
-								borderRadius: "var(--radius-md)",
-								padding: "18px 20px",
-								display: "flex",
-								flexDirection: "column",
-							}}
-						>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 600,
-									color: "var(--text-primary)",
-									marginBottom: "4px",
-								}}
-							>
-								{t("settings.font.uiSection")}
-							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginBottom: "16px",
-								}}
-							>
-								{t("settings.font.uiSectionDesc")}
-							</div>
+				<div className="settings-font-grid">
+					{/* Column 1: UI Font */}
+					<div className="settings-font-col">
+						<div className="settings-section-heading">
+							<div className="settings-font-col-title">{t("settings.font.uiSection")}</div>
+							<div className="settings-font-col-desc">{t("settings.font.uiSectionDesc")}</div>
+						</div>
 
-							<div
-								style={{
-									fontSize: "13px",
-									fontWeight: 600,
-									color: "var(--text-primary)",
-									marginBottom: "8px",
-								}}
-							>
-								{t("settings.font.family")}
-							</div>
-							<div
-								style={{
-									display: "grid",
-									gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))",
-									gap: "8px",
-									marginBottom: "14px",
-								}}
-							>
+						<div>
+							<span className="settings-field-label">{t("settings.font.family")}</span>
+							<div className="settings-chip-grid">
 								{PRESETS.map((preset) => {
 									const isActive = fontFamily === preset;
 									return (
 										<button
 											key={preset}
+											type="button"
 											onClick={() => handleFontFamilySelect(preset)}
-											style={{
-												background: isActive
-													? "var(--accent-purple-dim)"
-													: "var(--bg-card, rgba(255,255,255,0.03))",
-												border: isActive
-													? "1px solid var(--accent-purple)"
-													: "1px solid var(--border-mid)",
-												borderRadius: "var(--radius-sm, 6px)",
-												padding: "8px 10px",
-												cursor: "pointer",
-												textAlign: "center",
-												fontFamily:
-													preset === "System Default" ? "inherit" : preset,
-												color: "var(--text-primary)",
-												fontSize: "12px",
-												fontWeight: isActive ? 600 : 400,
-												transition: "all 150ms ease",
-											}}
+											className={`settings-font-chip ${isActive ? "active" : ""}`}
+											style={{ fontFamily: preset === "System Default" ? "inherit" : preset }}
 										>
 											{preset === "System Default" ? t("settings.font.systemDefault") : preset}
 										</button>
 									);
 								})}
 							</div>
+						</div>
 
-							<div className="form-group" style={{ marginBottom: "20px" }}>
-								<label className="form-label" style={{ fontSize: "12px" }}>
-									{t("settings.font.custom")}
-								</label>
-								<input
-									className="input"
-									placeholder={t("settings.font.customPlaceholder")}
-									value={PRESETS.includes(fontFamily) ? "" : fontFamily}
-									onChange={(e) => {
-										const val = e.target.value;
-										onFontFamilyChange(val || "System Default");
-									}}
-									style={{ width: "100%" }}
-								/>
-							</div>
-
-							{/* UI Font Size */}
-							<div
-								style={{
-									display: "flex",
-									alignItems: "center",
-									justifyContent: "space-between",
-									marginBottom: "8px",
+						<div>
+							<span className="settings-field-label">{t("settings.font.custom")}</span>
+							<input
+								className="input"
+								placeholder={t("settings.font.customPlaceholder")}
+								value={PRESETS.includes(fontFamily) ? "" : fontFamily}
+								onChange={(e) => {
+									const val = e.target.value;
+									onFontFamilyChange(val || "System Default");
 								}}
-							>
-								<div
-									style={{
-										fontSize: "13px",
-										fontWeight: 600,
-										color: "var(--text-primary)",
-									}}
-								>
-									{t("settings.font.uiSize")}
-								</div>
-								<div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-									<input
-										type="number"
-										min={10}
-										max={36}
-										className="input"
-										style={{
-											width: "60px",
-											padding: "4px 8px",
-											textAlign: "center",
-											fontSize: "13px",
-											fontWeight: 600,
-										}}
-										value={parseInt(fontSize, 10) || 15}
-										onChange={(e) => {
-											const val = parseInt(e.target.value, 10);
-											if (!isNaN(val) && val >= 8 && val <= 72) {
-												onFontSizeChange(`${val}px`);
-											}
-										}}
-									/>
-									<span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>px</span>
-								</div>
-							</div>
+								style={{ width: "100%" }}
+							/>
+						</div>
 
-							{/* UI Slider */}
-							<div
-								style={{
-									display: "flex",
-									alignItems: "center",
-									gap: "10px",
-									marginBottom: "20px",
-								}}
-							>
-								<span style={{ fontSize: "11px", color: "var(--text-tertiary)" }}>10px</span>
+						<div>
+							<span className="settings-field-label">{t("settings.font.uiSize")}</span>
+							<div className="settings-size-row">
 								<input
 									type="range"
 									min={10}
 									max={36}
 									step={1}
-									value={parseInt(fontSize, 10) || 15}
+									value={uiFontSizeNum}
 									onChange={(e) => onFontSizeChange(`${e.target.value}px`)}
-									style={{
-										flex: 1,
-										accentColor: "var(--accent-purple)",
-										cursor: "pointer",
+									style={{ flex: 1, accentColor: "var(--accent-purple)", cursor: "pointer" }}
+								/>
+								<input
+									type="number"
+									min={10}
+									max={36}
+									className="input"
+									style={{ width: "56px", padding: "4px 6px", textAlign: "center", fontSize: "12px", fontWeight: 600 }}
+									value={uiFontSizeNum}
+									onChange={(e) => {
+										const val = parseInt(e.target.value, 10);
+										if (!isNaN(val) && val >= 8 && val <= 72) {
+											onFontSizeChange(`${val}px`);
+										}
 									}}
 								/>
-								<span style={{ fontSize: "11px", color: "var(--text-tertiary)" }}>36px</span>
+								<span className="settings-size-val" style={{ minWidth: "20px", textAlign: "left" }}>
+									px
+								</span>
 							</div>
+						</div>
 
-							{/* UI Font Preview */}
+						<div className="settings-font-preview">
+							<span className="settings-field-label">{t("settings.font.preview")}</span>
 							<div
 								style={{
-									fontSize: "12px",
-									fontWeight: 600,
-									color: "var(--text-secondary)",
-									marginBottom: "6px",
-								}}
-							>
-								{t("settings.font.preview")}
-							</div>
-							<div
-								style={{
-									background: "var(--bg-card, rgba(0,0,0,0.2))",
-									border: "1px solid var(--border-subtle)",
-									borderRadius: "var(--radius-sm, 6px)",
-									padding: "14px 16px",
-									fontFamily:
-										fontFamily === "System Default" ? "inherit" : fontFamily,
+									fontFamily: fontFamily === "System Default" ? "inherit" : fontFamily,
 									fontSize: fontSize,
 									color: "var(--text-primary)",
 									lineHeight: 1.5,
-									minHeight: "56px",
-									display: "flex",
-									alignItems: "center",
 								}}
 							>
 								{t("settings.font.previewSample")}
 							</div>
 						</div>
+					</div>
 
-						{/* ─── Column 2: Terminal Font & Size ─────────── */}
-						<div
-							style={{
-								background: "var(--bg-elevated)",
-								border: "1px solid var(--border-subtle)",
-								borderRadius: "var(--radius-md)",
-								padding: "18px 20px",
-								display: "flex",
-								flexDirection: "column",
-							}}
-						>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 600,
-									color: "var(--text-primary)",
-									marginBottom: "4px",
-								}}
-							>
-								{t("settings.font.termSection")}
-							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginBottom: "16px",
-								}}
-							>
-								{t("settings.font.termSectionDesc")}
-							</div>
+					{/* Column 2: Terminal Font */}
+					<div className="settings-font-col">
+						<div className="settings-section-heading">
+							<div className="settings-font-col-title">{t("settings.font.termSection")}</div>
+							<div className="settings-font-col-desc">{t("settings.font.termSectionDesc")}</div>
+						</div>
 
-							{/* ── Latin Font Selection ── */}
-							<div
-								style={{
-									fontSize: "13px",
-									fontWeight: 600,
-									color: "var(--text-primary)",
-									marginBottom: "8px",
-								}}
-							>
-								{t("settings.font.termFamily")}
-							</div>
-							<div
-								style={{
-									display: "grid",
-									gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))",
-									gap: "8px",
-									marginBottom: "12px",
-								}}
-							>
+						<div>
+							<span className="settings-field-label">{t("settings.font.termFamily")}</span>
+							<div className="settings-chip-grid" style={{ marginBottom: "8px" }}>
 								{TERMINAL_LATIN_PRESETS.map((preset) => {
 									const isActive = terminalFontFamily === preset.value;
 									return (
 										<button
 											key={preset.value}
+											type="button"
 											onClick={() => handleTerminalFontFamilySelect(preset.value)}
-											style={{
-												background: isActive
-													? "var(--accent-purple-dim)"
-													: "var(--bg-card, rgba(255,255,255,0.03))",
-												border: isActive
-													? "1px solid var(--accent-purple)"
-													: "1px solid var(--border-mid)",
-												borderRadius: "var(--radius-sm, 6px)",
-												padding: "8px 10px",
-												cursor: "pointer",
-												textAlign: "center",
-												fontFamily: preset.value,
-												color: "var(--text-primary)",
-												fontSize: "12px",
-												fontWeight: isActive ? 600 : 400,
-												transition: "all 150ms ease",
-											}}
+											className={`settings-font-chip ${isActive ? "active" : ""}`}
+											style={{ fontFamily: preset.value }}
 										>
 											{t(preset.labelKey)}
 										</button>
 									);
 								})}
 							</div>
-
-							<div className="form-group" style={{ marginBottom: "16px" }}>
-								<label className="form-label" style={{ fontSize: "12px" }}>
-									{t("settings.font.custom")}
-								</label>
-								<input
-									className="input"
-									placeholder={t("settings.font.customTermPlaceholder")}
-									value={
-										TERMINAL_LATIN_PRESETS.some((p) => p.value === terminalFontFamily)
-											? ""
-											: terminalFontFamily
-									}
-									onChange={(e) => {
-										const val = e.target.value;
-										onTerminalFontFamilyChange?.(
-											val || 'Consolas, "Courier New", monospace'
-										);
-									}}
-									style={{ width: "100%" }}
-								/>
-							</div>
-
-							{/* ── CJK Chinese Fallback Font Selection ── */}
-							<div
-								style={{
-									fontSize: "13px",
-									fontWeight: 600,
-									color: "var(--text-primary)",
-									marginBottom: "8px",
+							<input
+								className="input"
+								placeholder={t("settings.font.customTermPlaceholder")}
+								value={
+									TERMINAL_LATIN_PRESETS.some((p) => p.value === terminalFontFamily)
+										? ""
+										: terminalFontFamily
+								}
+								onChange={(e) => {
+									const val = e.target.value;
+									onTerminalFontFamilyChange?.(val || 'Consolas, "Courier New", monospace');
 								}}
-							>
-								{t("settings.font.termCjkFamily")}
-							</div>
-							<div
-								style={{
-									display: "grid",
-									gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))",
-									gap: "8px",
-									marginBottom: "12px",
-								}}
-							>
+								style={{ width: "100%" }}
+							/>
+						</div>
+
+						<div>
+							<span className="settings-field-label">{t("settings.font.termCjkFamily")}</span>
+							<div className="settings-chip-grid" style={{ marginBottom: "8px" }}>
 								{TERMINAL_CJK_PRESETS.map((preset) => {
 									const isActive = terminalCjkFontFamily === preset.value;
 									return (
 										<button
 											key={preset.value}
+											type="button"
 											onClick={() => handleTerminalCjkFontFamilySelect(preset.value)}
-											style={{
-												background: isActive
-													? "var(--accent-purple-dim)"
-													: "var(--bg-card, rgba(255,255,255,0.03))",
-												border: isActive
-													? "1px solid var(--accent-purple)"
-													: "1px solid var(--border-mid)",
-												borderRadius: "var(--radius-sm, 6px)",
-												padding: "8px 10px",
-												cursor: "pointer",
-												textAlign: "center",
-												fontFamily: preset.value === "None" ? "inherit" : preset.value,
-												color: "var(--text-primary)",
-												fontSize: "12px",
-												fontWeight: isActive ? 600 : 400,
-												transition: "all 150ms ease",
-											}}
+											className={`settings-font-chip ${isActive ? "active" : ""}`}
+											style={{ fontFamily: preset.value === "None" ? "inherit" : preset.value }}
 										>
 											{t(preset.labelKey)}
 										</button>
 									);
 								})}
 							</div>
-
-							<div className="form-group" style={{ marginBottom: "18px" }}>
-								<label className="form-label" style={{ fontSize: "12px" }}>
-									{t("settings.font.custom")}
-								</label>
-								<input
-									className="input"
-									placeholder={t("settings.font.customCjkPlaceholder")}
-									value={
-										TERMINAL_CJK_PRESETS.some((p) => p.value === terminalCjkFontFamily)
-											? ""
-											: terminalCjkFontFamily
-									}
-									onChange={(e) => {
-										const val = e.target.value;
-										onTerminalCjkFontFamilyChange?.(val || "Sarasa Term SC");
-									}}
-									style={{ width: "100%" }}
-								/>
-							</div>
-
-							{/* Terminal Font Size */}
-							<div
-								style={{
-									display: "flex",
-									alignItems: "center",
-									justifyContent: "space-between",
-									marginBottom: "8px",
+							<input
+								className="input"
+								placeholder={t("settings.font.customCjkPlaceholder")}
+								value={
+									TERMINAL_CJK_PRESETS.some((p) => p.value === terminalCjkFontFamily)
+										? ""
+										: terminalCjkFontFamily
+								}
+								onChange={(e) => {
+									const val = e.target.value;
+									onTerminalCjkFontFamilyChange?.(val || "Sarasa Term SC");
 								}}
-							>
-								<div
-									style={{
-										fontSize: "13px",
-										fontWeight: 600,
-										color: "var(--text-primary)",
-									}}
-								>
-									{t("settings.font.termSize")}
-								</div>
-								<div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-									<input
-										type="number"
-										min={10}
-										max={36}
-										className="input"
-										style={{
-											width: "60px",
-											padding: "4px 8px",
-											textAlign: "center",
-											fontSize: "13px",
-											fontWeight: 600,
-										}}
-										value={parseInt(terminalFontSize, 10) || 13}
-										onChange={(e) => {
-											const val = parseInt(e.target.value, 10);
-											if (!isNaN(val) && val >= 8 && val <= 72) {
-												onTerminalFontSizeChange?.(`${val}px`);
-											}
-										}}
-									/>
-									<span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>px</span>
-								</div>
-							</div>
+								style={{ width: "100%" }}
+							/>
+						</div>
 
-							{/* Terminal Slider */}
-							<div
-								style={{
-									display: "flex",
-									alignItems: "center",
-									gap: "10px",
-									marginBottom: "20px",
-								}}
-							>
-								<span style={{ fontSize: "11px", color: "var(--text-tertiary)" }}>10px</span>
+						<div>
+							<span className="settings-field-label">{t("settings.font.termSize")}</span>
+							<div className="settings-size-row">
 								<input
 									type="range"
 									min={10}
 									max={36}
 									step={1}
-									value={parseInt(terminalFontSize, 10) || 13}
+									value={termFontSizeNum}
 									onChange={(e) => onTerminalFontSizeChange?.(`${e.target.value}px`)}
-									style={{
-										flex: 1,
-										accentColor: "var(--accent-purple)",
-										cursor: "pointer",
+									style={{ flex: 1, accentColor: "var(--accent-purple)", cursor: "pointer" }}
+								/>
+								<input
+									type="number"
+									min={10}
+									max={36}
+									className="input"
+									style={{ width: "56px", padding: "4px 6px", textAlign: "center", fontSize: "12px", fontWeight: 600 }}
+									value={termFontSizeNum}
+									onChange={(e) => {
+										const val = parseInt(e.target.value, 10);
+										if (!isNaN(val) && val >= 8 && val <= 72) {
+											onTerminalFontSizeChange?.(`${val}px`);
+										}
 									}}
 								/>
-								<span style={{ fontSize: "11px", color: "var(--text-tertiary)" }}>36px</span>
+								<span className="settings-size-val" style={{ minWidth: "20px", textAlign: "left" }}>
+									px
+								</span>
 							</div>
+						</div>
 
-							{/* Terminal Preview */}
-							<div
-								style={{
-									fontSize: "12px",
-									fontWeight: 600,
-									color: "var(--text-secondary)",
-									marginBottom: "6px",
-								}}
-							>
+						<div className="settings-font-preview" style={{ background: "#1E1F22" }}>
+							<span className="settings-field-label" style={{ color: "#a1a1aa" }}>
 								{t("settings.font.termPreview")}
-							</div>
+							</span>
 							<div
 								style={{
-									background: "#1E1F22",
-									border: "1px solid var(--border-subtle, #27272a)",
-									borderRadius: "var(--radius-sm, 6px)",
-									padding: "12px 14px",
 									fontFamily: composeTerminalFontFamily(terminalFontFamily, terminalCjkFontFamily),
 									fontSize: terminalFontSize || "13px",
 									fontWeight: 400,
 									lineHeight: 1.5,
-									minHeight: "56px",
-									boxSizing: "border-box",
 									color: "#e4e4e7",
 								}}
 							>
-								<div><span style={{ color: "#4ade80" }}>user@loom</span>:<span style={{ color: "#60a5fa" }}>~/project</span>$ <span style={{ color: "#facc15" }}>loom run test</span></div>
+								<div>
+									<span style={{ color: "#4ade80" }}>user@loom</span>:
+									<span style={{ color: "#60a5fa" }}>~/project</span>${" "}
+									<span style={{ color: "#facc15" }}>loom run test</span>
+								</div>
 								<div style={{ color: "#a1a1aa" }}>{t("settings.font.termPreviewSample1")}</div>
 								<div style={{ color: "#4ade80" }}>{t("settings.font.termPreviewSample2")}</div>
 							</div>
 						</div>
 					</div>
-			</section>
-
-			{/* Language Settings */}
-			<section className="card remote-card">
-				<div className="remote-card-head">
-					<div className="remote-card-heading">
-						<h2 className="remote-card-title">{t("settings.lang.title")}</h2>
-						<p className="remote-card-desc">{t("settings.lang.desc")}</p>
-					</div>
-				</div>
-
-				<div style={{ display: "flex", gap: "12px" }}>
-					<button
-						onClick={() => setLanguage("zh")}
-						className={`btn ${language === "zh" ? "btn-primary" : "btn-ghost"}`}
-						style={{
-							borderRadius: "var(--radius-md)",
-							padding: "10px 20px",
-						}}
-					>
-						简体中文
-					</button>
-					<button
-						onClick={() => setLanguage("en")}
-						className={`btn ${language === "en" ? "btn-primary" : "btn-ghost"}`}
-						style={{
-							borderRadius: "var(--radius-md)",
-							padding: "10px 20px",
-						}}
-					>
-						English
-					</button>
 				</div>
 			</section>
 
-			{/* System Settings */}
-			<section className="card remote-card">
-				<div className="remote-card-head">
-					<div className="remote-card-heading">
-						<h2 className="remote-card-title">{t("settings.system.title")}</h2>
-						<p className="remote-card-desc">{t("settings.system.desc")}</p>
+			{/* 3. Panels & Navigation */}
+			<section className="settings-section">
+				<div className="settings-section-head">
+					<div className="settings-section-heading">
+						<h2 className="settings-section-title">{t("settings.layout.title")}</h2>
+						<p className="settings-section-desc">{t("settings.layout.desc")}</p>
 					</div>
 				</div>
 
-					{/* Project Column Align */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-						}}
-					>
-						<div>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 500,
-									color: "var(--text-primary)",
-								}}
-							>
-								{t("settings.projectAlign.title")}
+				<div className="settings-panel-grid">
+					<div className="settings-panel-card">
+						<div className="settings-row-info">
+							<div className="settings-row-title">
+								<span>{t("proj.panel.left.enable")}</span>
+								<span className="settings-badge-pin">{t("proj.panel.fixedOpen")}</span>
 							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginTop: "4px",
-								}}
-							>
-								{t("settings.projectAlign.desc")}
-							</div>
-						</div>
-						<div style={{ display: "flex", gap: "8px" }}>
-							<button
-								onClick={() => onProjectColumnAlignChange("top")}
-								style={{
-									background:
-										projectColumnAlign === "top"
-											? "var(--accent-purple)"
-											: "var(--bg-elevated)",
-									border:
-										projectColumnAlign === "top"
-											? "1px solid var(--accent-purple)"
-											: "1px solid var(--border-mid)",
-									borderRadius: "6px",
-									padding: "6px 14px",
-									cursor: "pointer",
-									color:
-										projectColumnAlign === "top"
-											? "#ffffff"
-											: "var(--text-secondary)",
-									fontSize: "13px",
-									fontWeight: 500,
-									transition: "all 200ms ease",
-								}}
-							>
-								{t("settings.projectAlign.top")}
-							</button>
-							<button
-								onClick={() => onProjectColumnAlignChange("center")}
-								style={{
-									background:
-										projectColumnAlign === "center"
-											? "var(--accent-purple)"
-											: "var(--bg-elevated)",
-									border:
-										projectColumnAlign === "center"
-											? "1px solid var(--accent-purple)"
-											: "1px solid var(--border-mid)",
-									borderRadius: "6px",
-									padding: "6px 14px",
-									cursor: "pointer",
-									color:
-										projectColumnAlign === "center"
-											? "#ffffff"
-											: "var(--text-secondary)",
-									fontSize: "13px",
-									fontWeight: 500,
-									transition: "all 200ms ease",
-								}}
-							>
-								{t("settings.projectAlign.center")}
-							</button>
+							<div className="settings-row-desc">{t("proj.panel.left.desc")}</div>
 						</div>
 					</div>
 
-					{/* Fixed Docked Project Panels (Left, Right, Top, Bottom) */}
-					{/* Left Panel - 固定打开，关闭调节按钮 */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-						}}
-					>
-						<div>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 500,
-									color: "var(--text-primary)",
-								}}
-							>
-								{t("proj.panel.left.enable")}
-							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginTop: "4px",
-								}}
-							>
-								{t("proj.panel.left.desc")}
-							</div>
+					<div className="settings-panel-card">
+						<div className="settings-row-info">
+							<div className="settings-row-title">{t("proj.panel.right.enable")}</div>
+							<div className="settings-row-desc">{t("proj.panel.right.desc")}</div>
 						</div>
-						<span
-							style={{
-								fontSize: "12px",
-								color: "var(--accent-purple)",
-								padding: "4px 8px",
-								borderRadius: "var(--radius-sm)",
-								backgroundColor: "var(--bg-elevated)",
-								fontWeight: 500,
-							}}
-						>
-							{t("proj.panel.fixedOpen")}
-						</span>
-					</div>
-
-					{/* Right Panel Toggle */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-						}}
-					>
-						<div>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 500,
-									color: "var(--text-primary)",
-								}}
-							>
-								{t("proj.panel.right.enable")}
-							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginTop: "4px",
-								}}
-							>
-								{t("proj.panel.right.desc")}
-							</div>
-						</div>
-						<button
+						<SettingsSwitch
+							checked={rightPanelEnabled}
 							onClick={() => onRightPanelEnabledChange?.(!rightPanelEnabled)}
-							style={{
-								background: rightPanelEnabled
-									? "var(--accent-purple)"
-									: "var(--bg-elevated)",
-								border: rightPanelEnabled
-									? "1px solid var(--accent-purple)"
-									: "1px solid var(--border-mid)",
-								borderRadius: "20px",
-								width: "48px",
-								height: "24px",
-								position: "relative",
-								cursor: "pointer",
-								transition: "all 200ms ease",
-								padding: 0,
-							}}
-						>
-							<span
-								style={{
-									position: "absolute",
-									top: "2px",
-									left: rightPanelEnabled ? "26px" : "2px",
-									width: "18px",
-									height: "18px",
-									borderRadius: "50%",
-									background: "#fff",
-									transition: "all 200ms ease",
-									boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
-								}}
-							/>
-						</button>
+							ariaLabel={t("proj.panel.right.enable")}
+						/>
 					</div>
 
-					{/* Top Panel Toggle */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-						}}
-					>
-						<div>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 500,
-									color: "var(--text-primary)",
-								}}
-							>
-								{t("proj.panel.top.enable")}
-							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginTop: "4px",
-								}}
-							>
-								{t("proj.panel.top.desc")}
-							</div>
+					<div className="settings-panel-card">
+						<div className="settings-row-info">
+							<div className="settings-row-title">{t("proj.panel.top.enable")}</div>
+							<div className="settings-row-desc">{t("proj.panel.top.desc")}</div>
 						</div>
-						<button
+						<SettingsSwitch
+							checked={topPanelEnabled}
 							onClick={() => onTopPanelEnabledChange?.(!topPanelEnabled)}
-							style={{
-								background: topPanelEnabled
-									? "var(--accent-purple)"
-									: "var(--bg-elevated)",
-								border: topPanelEnabled
-									? "1px solid var(--accent-purple)"
-									: "1px solid var(--border-mid)",
-								borderRadius: "20px",
-								width: "48px",
-								height: "24px",
-								position: "relative",
-								cursor: "pointer",
-								transition: "all 200ms ease",
-								padding: 0,
-							}}
-						>
-							<span
-								style={{
-									position: "absolute",
-									top: "2px",
-									left: topPanelEnabled ? "26px" : "2px",
-									width: "18px",
-									height: "18px",
-									borderRadius: "50%",
-									background: "#fff",
-									transition: "all 200ms ease",
-									boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
-								}}
-							/>
-						</button>
+							ariaLabel={t("proj.panel.top.enable")}
+						/>
 					</div>
 
-					{/* Bottom Panel Toggle */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-						}}
-					>
-						<div>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 500,
-									color: "var(--text-primary)",
-								}}
-							>
-								{t("proj.panel.bottom.enable")}
-							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginTop: "4px",
-								}}
-							>
-								{t("proj.panel.bottom.desc")}
-							</div>
+					<div className="settings-panel-card">
+						<div className="settings-row-info">
+							<div className="settings-row-title">{t("proj.panel.bottom.enable")}</div>
+							<div className="settings-row-desc">{t("proj.panel.bottom.desc")}</div>
 						</div>
-						<button
+						<SettingsSwitch
+							checked={bottomPanelEnabled}
 							onClick={() => onBottomPanelEnabledChange?.(!bottomPanelEnabled)}
-							style={{
-								background: bottomPanelEnabled
-									? "var(--accent-purple)"
-									: "var(--bg-elevated)",
-								border: bottomPanelEnabled
-									? "1px solid var(--accent-purple)"
-									: "1px solid var(--border-mid)",
-								borderRadius: "20px",
-								width: "48px",
-								height: "24px",
-								position: "relative",
-								cursor: "pointer",
-								transition: "all 200ms ease",
-								padding: 0,
-							}}
-						>
-							<span
-								style={{
-									position: "absolute",
-									top: "2px",
-									left: bottomPanelEnabled ? "26px" : "2px",
-									width: "18px",
-									height: "18px",
-									borderRadius: "50%",
-									background: "#fff",
-									transition: "all 200ms ease",
-									boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
-								}}
-							/>
-						</button>
+							ariaLabel={t("proj.panel.bottom.enable")}
+						/>
+					</div>
+				</div>
+
+				<div className="settings-list">
+					<div className="settings-row">
+						<div className="settings-row-info">
+							<div className="settings-row-title">{t("settings.projectAlign.title")}</div>
+							<div className="settings-row-desc">{t("settings.projectAlign.desc")}</div>
+						</div>
+						<SettingsSegmented
+							value={projectColumnAlign === "center" ? "center" : "top"}
+							options={[
+								{ value: "top", label: t("settings.projectAlign.top") },
+								{ value: "center", label: t("settings.projectAlign.center") },
+							]}
+							onChange={(val) => onProjectColumnAlignChange(val)}
+						/>
 					</div>
 
-					{/* Autostart */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-						}}
-					>
-						<div>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 500,
-									color: "var(--text-primary)",
-								}}
-							>
-								{t("settings.system.autostart")}
-							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginTop: "4px",
-								}}
-							>
-								{t("settings.system.autostartDesc")}
-							</div>
+					<div className="settings-row">
+						<div className="settings-row-info">
+							<div className="settings-row-title">Hermes</div>
+							<div className="settings-row-desc">{t("settings.navSwitch.hermesDesc")}</div>
 						</div>
-						<button
+						<SettingsSwitch
+							checked={hermesEnabled}
+							onClick={() => onHermesEnabledChange?.(!hermesEnabled)}
+							ariaLabel="Hermes"
+						/>
+					</div>
+				</div>
+			</section>
+
+			{/* 4. System Settings & Terminal */}
+			<section className="settings-section">
+				<div className="settings-section-head">
+					<div className="settings-section-heading">
+						<h2 className="settings-section-title">{t("settings.system.title")}</h2>
+						<p className="settings-section-desc">{t("settings.system.desc")}</p>
+					</div>
+				</div>
+
+				<div className="settings-list">
+					<div className="settings-row">
+						<div className="settings-row-info">
+							<div className="settings-row-title">{t("settings.system.autostart")}</div>
+							<div className="settings-row-desc">{t("settings.system.autostartDesc")}</div>
+						</div>
+						<SettingsSwitch
+							checked={autostartEnabled}
 							onClick={() => handleAutostartToggle(!autostartEnabled)}
-							style={{
-								background: autostartEnabled
-									? "var(--accent-purple)"
-									: "var(--bg-elevated)",
-								border: autostartEnabled
-									? "1px solid var(--accent-purple)"
-									: "1px solid var(--border-mid)",
-								borderRadius: "20px",
-								width: "48px",
-								height: "24px",
-								position: "relative",
-								cursor: "pointer",
-								transition: "all 200ms ease",
-								padding: 0,
-							}}
-						>
-							<div
-								style={{
-									width: "18px",
-									height: "18px",
-									borderRadius: "50%",
-									background: autostartEnabled
-										? "#ffffff"
-										: "var(--text-secondary)",
-									position: "absolute",
-									top: "2px",
-									left: autostartEnabled ? "26px" : "3px",
-									transition: "all 200ms ease",
-								}}
-							/>
-						</button>
+							ariaLabel={t("settings.system.autostart")}
+						/>
 					</div>
 
-					{/* Auto Restore Terminals */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-						}}
-					>
-						<div>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 500,
-									color: "var(--text-primary)",
-								}}
-							>
-								{t("settings.system.restoreTerminals")}
-							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginTop: "4px",
-								}}
-							>
-								{t("settings.system.restoreTerminalsDesc")}
-							</div>
+					<div className="settings-row">
+						<div className="settings-row-info">
+							<div className="settings-row-title">{t("settings.system.restoreTerminals")}</div>
+							<div className="settings-row-desc">{t("settings.system.restoreTerminalsDesc")}</div>
 						</div>
-						<button
+						<SettingsSwitch
+							checked={restoreTerminalsEnabled}
 							onClick={() => handleRestoreTerminalsToggle(!restoreTerminalsEnabled)}
-							style={{
-								background: restoreTerminalsEnabled
-									? "var(--accent-purple)"
-									: "var(--bg-elevated)",
-								border: restoreTerminalsEnabled
-									? "1px solid var(--accent-purple)"
-									: "1px solid var(--border-mid)",
-								borderRadius: "20px",
-								width: "48px",
-								height: "24px",
-								position: "relative",
-								cursor: "pointer",
-								transition: "all 200ms ease",
-								padding: 0,
-							}}
-						>
-							<div
-								style={{
-									width: "18px",
-									height: "18px",
-									borderRadius: "50%",
-									background: restoreTerminalsEnabled
-										? "#ffffff"
-										: "var(--text-secondary)",
-									position: "absolute",
-									top: "2px",
-									left: restoreTerminalsEnabled ? "26px" : "3px",
-									transition: "all 200ms ease",
-								}}
-							/>
-						</button>
+							ariaLabel={t("settings.system.restoreTerminals")}
+						/>
 					</div>
 
-					{/* Agent Notification Toggle */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-						}}
-					>
-						<div>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 500,
-									color: "var(--text-primary)",
-								}}
-							>
-								{t("settings.system.agentNotification")}
-							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginTop: "4px",
-								}}
-							>
-								{t("settings.system.agentNotificationDesc")}
-							</div>
+					<div className="settings-row">
+						<div className="settings-row-info">
+							<div className="settings-row-title">{t("settings.system.agentNotification")}</div>
+							<div className="settings-row-desc">{t("settings.system.agentNotificationDesc")}</div>
 						</div>
-						<button
+						<SettingsSwitch
+							checked={agentNotificationEnabled}
 							onClick={() => handleAgentNotificationToggle(!agentNotificationEnabled)}
-							style={{
-								background: agentNotificationEnabled
-									? "var(--accent-purple)"
-									: "var(--bg-elevated)",
-								border: agentNotificationEnabled
-									? "1px solid var(--accent-purple)"
-									: "1px solid var(--border-mid)",
-								borderRadius: "20px",
-								width: "48px",
-								height: "24px",
-								position: "relative",
-								cursor: "pointer",
-								transition: "all 200ms ease",
-								padding: 0,
-							}}
-						>
-							<div
-								style={{
-									width: "18px",
-									height: "18px",
-									borderRadius: "50%",
-									background: agentNotificationEnabled
-										? "#ffffff"
-										: "var(--text-secondary)",
-									position: "absolute",
-									top: "2px",
-									left: agentNotificationEnabled ? "26px" : "3px",
-									transition: "all 200ms ease",
-								}}
-							/>
-						</button>
+							ariaLabel={t("settings.system.agentNotification")}
+						/>
 					</div>
 
-					{/* Shell Border Toggle */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-						}}
-					>
-						<div>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 500,
-									color: "var(--text-primary)",
-								}}
-							>
-								{t("settings.system.shellBorder")}
+					{/* Grouped Shell Border Settings */}
+					<div className="settings-group-box">
+						<div className="settings-group-main">
+							<div className="settings-row-info">
+								<div className="settings-row-title">{t("settings.system.shellBorder")}</div>
+								<div className="settings-row-desc">{t("settings.system.shellBorderDesc")}</div>
 							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginTop: "4px",
-								}}
-							>
-								{t("settings.system.shellBorderDesc")}
-							</div>
-						</div>
-						<button
-							data-testid="shell-border-toggle"
-							onClick={() => handleShellBorderToggle(!shellBorderEnabled)}
-							style={{
-								background: shellBorderEnabled
-									? "var(--accent-purple)"
-									: "var(--bg-elevated)",
-								border: shellBorderEnabled
-									? "1px solid var(--accent-purple)"
-									: "1px solid var(--border-mid)",
-								borderRadius: "20px",
-								width: "48px",
-								height: "24px",
-								position: "relative",
-								cursor: "pointer",
-								transition: "all 200ms ease",
-								padding: 0,
-							}}
-						>
-							<div
-								style={{
-									width: "18px",
-									height: "18px",
-									borderRadius: "50%",
-									background: shellBorderEnabled
-										? "#ffffff"
-										: "var(--text-secondary)",
-									position: "absolute",
-									top: "2px",
-									left: shellBorderEnabled ? "26px" : "3px",
-									transition: "all 200ms ease",
-								}}
+							<SettingsSwitch
+								dataTestId="shell-border-toggle"
+								checked={shellBorderEnabled}
+								onClick={() => handleShellBorderToggle(!shellBorderEnabled)}
+								ariaLabel={t("settings.system.shellBorder")}
 							/>
-						</button>
-					</div>
-
-					{/* Shell Border Color Selection */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-						}}
-					>
-						<div>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 500,
-									color: "var(--text-primary)",
-								}}
-							>
-								{t("settings.system.shellBorderColor")}
-							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginTop: "4px",
-								}}
-							>
-								{t("settings.system.shellBorderColorDesc")}
-							</div>
 						</div>
-						<button
-							data-testid="shell-border-color-btn"
-							onClick={handleOpenColorModal}
-							style={{
-								display: "inline-flex",
-								alignItems: "center",
-								gap: "8px",
-								padding: "6px 12px",
-								backgroundColor: "var(--bg-elevated, #18181b)",
-								border: "1px solid var(--border-mid, #3f3f46)",
-								borderRadius: "6px",
-								cursor: "pointer",
-								transition: "border-color 150ms ease",
-							}}
-						>
-							<span
-								style={{
-									width: "14px",
-									height: "14px",
-									borderRadius: "3px",
-									backgroundColor: normalizeBorderColorToCss(shellBorderColor),
-									border: "1px solid rgba(255, 255, 255, 0.25)",
-									display: "inline-block",
-								}}
-							/>
-							<span
-								style={{
-									color: "var(--text-primary)",
-									fontSize: "13px",
-									fontFamily: "monospace",
-									fontWeight: 500,
-								}}
-							>
-								{shellBorderColor}
-							</span>
-						</button>
-					</div>
 
-					{/* Shell Border Width Selection */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-						}}
-					>
-						<div>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 500,
-									color: "var(--text-primary)",
-								}}
-							>
-								{t("settings.system.shellBorderWidth")}
-							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginTop: "4px",
-								}}
-							>
-								{t("settings.system.shellBorderWidthDesc")}
-							</div>
-						</div>
-						<div style={{ display: "flex", gap: "6px" }}>
-							{SHELL_BORDER_WIDTH_OPTIONS.map((opt) => {
-								const isSelected = shellBorderWidth === opt.value || shellBorderWidth === opt.label;
-								return (
-									<button
-										key={opt.value}
-										type="button"
-										data-testid={`shell-border-width-${opt.label}`}
-										onClick={() => handleShellBorderWidthSelect(opt.value)}
+						<div className="settings-group-sub" style={{ opacity: shellBorderEnabled ? 1 : 0.72 }}>
+							<div className="settings-sub-row">
+								<div className="settings-row-info">
+									<div className="settings-row-title">{t("settings.system.shellBorderColor")}</div>
+									<div className="settings-row-desc">{t("settings.system.shellBorderColorDesc")}</div>
+								</div>
+								<button
+									type="button"
+									data-testid="shell-border-color-btn"
+									onClick={handleOpenColorModal}
+									className="settings-btn-flat"
+								>
+									<span
 										style={{
-											padding: "5px 12px",
-											fontSize: "13px",
-											fontFamily: "monospace",
-											fontWeight: 500,
-											borderRadius: "6px",
-											cursor: "pointer",
-											backgroundColor: isSelected
-												? "var(--accent-purple, #8b5cf6)"
-												: "var(--bg-elevated, #18181b)",
-											color: isSelected ? "#ffffff" : "var(--text-secondary)",
-											border: isSelected
-												? "1px solid var(--accent-purple, #8b5cf6)"
-												: "1px solid var(--border-mid, #3f3f46)",
-											transition: "all 150ms ease",
+											width: "13px",
+											height: "13px",
+											borderRadius: "3px",
+											backgroundColor: normalizeBorderColorToCss(shellBorderColor),
+											border: "1px solid var(--border-bright)",
+											display: "inline-block",
+											flexShrink: 0,
+										}}
+									/>
+									<span style={{ fontFamily: "monospace", fontWeight: 500 }}>{shellBorderColor}</span>
+								</button>
+							</div>
+
+							<div className="settings-sub-row">
+								<div className="settings-row-info">
+									<div className="settings-row-title">{t("settings.system.shellBorderWidth")}</div>
+									<div className="settings-row-desc">{t("settings.system.shellBorderWidthDesc")}</div>
+								</div>
+								<div className="settings-segmented">
+									{SHELL_BORDER_WIDTH_OPTIONS.map((opt) => {
+										const isSelected = shellBorderWidth === opt.value || shellBorderWidth === opt.label;
+										return (
+											<button
+												key={opt.value}
+												type="button"
+												data-testid={`shell-border-width-${opt.label}`}
+												onClick={() => handleShellBorderWidthSelect(opt.value)}
+												className={`settings-seg-btn ${isSelected ? "active" : ""}`}
+												style={{ fontFamily: "monospace" }}
+											>
+												{opt.label}
+											</button>
+										);
+									})}
+								</div>
+							</div>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			{/* 5. Version Info & Updates */}
+			<section className="settings-section">
+				<div className="settings-section-head">
+					<div className="settings-section-heading">
+						<h2 className="settings-section-title">{t("settings.version.title")}</h2>
+						<p className="settings-section-desc">{t("settings.version.desc")}</p>
+					</div>
+					<button type="button" className="settings-btn-flat" onClick={handleOpenChangelog}>
+						{t("settings.version.changelogBtn")}
+					</button>
+				</div>
+
+				<div className="settings-list">
+					<div className="settings-row" style={{ flexWrap: "wrap" }}>
+						<div
+							style={{
+								display: "flex",
+								alignItems: "center",
+								flexWrap: "wrap",
+								gap: "8px",
+								fontSize: "var(--fs-13)",
+							}}
+						>
+							<span style={{ fontWeight: 600 }}>Loom v{appVersion}</span>
+							<span style={{ color: "var(--text-tertiary)", fontSize: "var(--fs-12)" }}>(Stable)</span>
+							{updateInfo && updateInfo.hasUpdate && (
+								<div style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+									<span
+										style={{
+											backgroundColor: "rgba(235, 94, 40, 0.14)",
+											color: "#eb5e28",
+											padding: "2px 8px",
+											borderRadius: "999px",
+											fontWeight: 600,
+											fontSize: "11px",
+											border: "1px solid rgba(235, 94, 40, 0.25)",
 										}}
 									>
-										{opt.label}
-									</button>
-								);
-							})}
+										{t("settings.version.newUpdate")}
+									</span>
+									{downloadProgress && downloadProgress.status !== "idle" ? (
+										<div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+											<span style={{ fontSize: "12px", color: "var(--accent-purple)", fontWeight: 500 }}>
+												{downloadProgress.status === "downloading"
+													? `${t("settings.version.progress.downloading")} ${downloadProgress.percent}%`
+													: t("settings.version.progress.preparing")}
+											</span>
+											<div
+												style={{
+													width: "80px",
+													height: "4px",
+													backgroundColor: "var(--bg-elevated)",
+													borderRadius: "2px",
+													overflow: "hidden",
+												}}
+											>
+												<div
+													style={{
+														width: `${downloadProgress.percent}%`,
+														height: "100%",
+														backgroundColor: "var(--accent-purple)",
+														borderRadius: "2px",
+														transition: "width 0.2s ease",
+													}}
+												/>
+											</div>
+										</div>
+									) : (
+										<>
+											{onInstallUpdate && (
+												<button
+													type="button"
+													onClick={onInstallUpdate}
+													style={{
+														color: "var(--accent-purple)",
+														textDecoration: "underline",
+														fontWeight: 600,
+														cursor: "pointer",
+														background: "none",
+														border: "none",
+														fontSize: "inherit",
+														padding: 0,
+													}}
+												>
+													{t("settings.version.installNow")}
+												</button>
+											)}
+											{onSkipVersion && updateInfo.latestVersion && (
+												<button
+													type="button"
+													onClick={() => onSkipVersion(updateInfo.latestVersion)}
+													style={{
+														color: "var(--text-tertiary)",
+														fontWeight: 500,
+														cursor: "pointer",
+														background: "none",
+														border: "none",
+														fontSize: "12px",
+														padding: "2px 6px",
+													}}
+												>
+													{t("settings.version.skip")}
+												</button>
+											)}
+										</>
+									)}
+								</div>
+							)}
+							{updateInfo && !updateInfo.hasUpdate && !updateInfo.error && (
+								<span className="badge badge-emerald">{t("settings.version.upToDate")}</span>
+							)}
+							{updateInfo && updateInfo.error && (
+								<span className="badge badge-red">{t("settings.version.checkFailed")}</span>
+							)}
 						</div>
-					</div>
-			</section>
 
-			{/* Feature Navigation Switch */}
-			<section className="card remote-card">
-				<div className="remote-card-head">
-					<div className="remote-card-heading">
-						<h2 className="remote-card-title">{t("settings.navSwitch.title")}</h2>
-						<p className="remote-card-desc">{t("settings.navSwitch.desc")}</p>
-					</div>
-				</div>
-
-					{/* Hermes Toggle */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-						}}
-					>
-						<div>
-							<div
-								style={{
-									fontSize: "14px",
-									fontWeight: 500,
-									color: "var(--text-primary)",
-								}}
-							>
-								Hermes
-							</div>
-							<div
-								style={{
-									fontSize: "12px",
-									color: "var(--text-secondary)",
-									marginTop: "4px",
-								}}
-							>
-								{t("settings.navSwitch.hermesDesc")}
-							</div>
-						</div>
 						<button
-							onClick={() => onHermesEnabledChange?.(!hermesEnabled)}
-							style={{
-								background: hermesEnabled
-									? "var(--accent-purple)"
-									: "var(--bg-elevated)",
-								border: hermesEnabled
-									? "1px solid var(--accent-purple)"
-									: "1px solid var(--border-mid)",
-								borderRadius: "20px",
-								width: "48px",
-								height: "24px",
-								position: "relative",
-								cursor: "pointer",
-								transition: "all 200ms ease",
-								padding: 0,
-							}}
+							type="button"
+							onClick={handleManualCheck}
+							disabled={isChecking}
+							className="settings-btn-flat primary"
 						>
-							<span
-								style={{
-									position: "absolute",
-									top: "2px",
-									left: hermesEnabled ? "26px" : "2px",
-									width: "18px",
-									height: "18px",
-									borderRadius: "50%",
-									background: "#fff",
-									transition: "all 200ms ease",
-									boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
-								}}
-							/>
+							{isChecking ? (
+								<>
+									<span
+										className="scan-spinner"
+										style={{ width: "12px", height: "12px", borderLeftColor: "transparent", margin: 0 }}
+									/>
+									{t("settings.version.checking")}
+								</>
+							) : (
+								t("settings.version.check")
+							)}
 						</button>
 					</div>
+
+					<div className="settings-row">
+						<div className="settings-row-info">
+							<div className="settings-row-title">{t("settings.version.checkInterval.title")}</div>
+							<div className="settings-row-desc">{t("settings.version.checkInterval.desc")}</div>
+						</div>
+						<SettingsSegmented
+							value={checkInterval}
+							options={[
+								{ value: "", label: t("settings.version.checkInterval.never") },
+								{ value: "30min", label: t("settings.version.checkInterval.30min") },
+								{ value: "1h", label: t("settings.version.checkInterval.1h") },
+							]}
+							onChange={(val) => void handleChangeInterval(val)}
+						/>
+					</div>
+				</div>
 			</section>
 
 			{showChangelog && (
@@ -2107,299 +1073,255 @@ export default function GeneralSettingsTab({
 				/>
 			)}
 
-			{showColorModal && (() => {
-				const parsedTemp = parseArgbColor(tempColor);
-				return (
-					<div
-						data-testid="shell-border-color-modal"
-						style={{
-							position: "fixed",
-							top: 0,
-							left: 0,
-							right: 0,
-							bottom: 0,
-							backgroundColor: "rgba(0, 0, 0, 0.65)",
-							backdropFilter: "blur(4px)",
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "center",
-							zIndex: 1000,
-						}}
-						onClick={() => setShowColorModal(false)}
-					>
+			{showColorModal &&
+				(() => {
+					const parsedTemp = parseArgbColor(tempColor);
+					return (
 						<div
+							data-testid="shell-border-color-modal"
 							style={{
-								backgroundColor: "var(--bg-elevated, #18181b)",
-								border: "1px solid var(--border-mid, #3f3f46)",
-								borderRadius: "12px",
-								padding: "24px",
-								width: "90%",
-								maxWidth: "440px",
-								boxShadow: "0 20px 40px rgba(0, 0, 0, 0.4)",
+								position: "fixed",
+								inset: 0,
+								backgroundColor: "rgba(0, 0, 0, 0.6)",
 								display: "flex",
-								flexDirection: "column",
-								gap: "18px",
+								alignItems: "center",
+								justifyContent: "center",
+								zIndex: 1000,
 							}}
-							onClick={(e) => e.stopPropagation()}
+							onClick={() => setShowColorModal(false)}
 						>
-							{/* Header */}
-							<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-								<div style={{ fontSize: "15px", fontWeight: 600, color: "var(--text-primary)" }}>
-									{t("settings.shellBorder.modalTitle")}
-								</div>
-								<button
-									onClick={() => setShowColorModal(false)}
-									style={{
-										background: "transparent",
-										border: "none",
-										color: "var(--text-secondary)",
-										fontSize: "18px",
-										cursor: "pointer",
-										padding: "4px 8px",
-										borderRadius: "4px",
-										lineHeight: 1,
-									}}
-								>
-									✕
-								</button>
-							</div>
-
-							{/* Presets Palette */}
-							<div>
-								<div style={{ fontSize: "12px", color: "var(--text-secondary)", marginBottom: "8px" }}>
-									{t("settings.shellBorder.presets")}
-								</div>
-								<div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: "8px" }}>
-									{SHELL_BORDER_PRESET_COLORS.map((c) => {
-										const isSelected = parsedTemp.hexRgb.toLowerCase() === c.value.toLowerCase();
-										return (
-											<button
-												key={c.value}
-												title={t(c.labelKey)}
-												onClick={() => {
-													const presetParsed = parseArgbColor(c.value);
-													const updated = createArgbColor(parsedTemp.a, presetParsed.r, presetParsed.g, presetParsed.b);
-													setTempColor(parsedTemp.a < 1 ? updated.hexArgb : updated.hexRgb);
-												}}
-												style={{
-													width: "100%",
-													aspectRatio: "1",
-													backgroundColor: c.value,
-													borderRadius: "6px",
-													border: isSelected ? "2px solid #ffffff" : "1px solid rgba(255,255,255,0.15)",
-													outline: isSelected ? `2px solid ${c.value}` : "none",
-													outlineOffset: "2px",
-													cursor: "pointer",
-													display: "flex",
-													alignItems: "center",
-													justifyContent: "center",
-													transition: "transform 120ms ease",
-													transform: isSelected ? "scale(1.06)" : "none",
-												}}
-											>
-												{isSelected && (
-													<span style={{ color: "#ffffff", fontSize: "13px", fontWeight: "bold" }}>
-														✓
-													</span>
-												)}
-											</button>
-										);
-									})}
-								</div>
-							</div>
-
-							{/* Custom Color Row */}
-							<div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-								<div style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
-									{t("settings.shellBorder.custom")}
-								</div>
-								<div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-									<input
-										type="color"
-										value={parsedTemp.hexRgb}
-										onChange={(e) => {
-											const rgbParsed = parseArgbColor(e.target.value);
-											const updated = createArgbColor(parsedTemp.a, rgbParsed.r, rgbParsed.g, rgbParsed.b);
-											setTempColor(parsedTemp.a < 1 ? updated.hexArgb : updated.hexRgb);
-										}}
-										style={{
-											width: "44px",
-											height: "36px",
-											padding: "0",
-											border: "1px solid var(--border-mid, #3f3f46)",
-											borderRadius: "6px",
-											cursor: "pointer",
-											backgroundColor: "transparent",
-										}}
-									/>
-									<input
-										type="text"
-										value={tempColor}
-										onChange={(e) => setTempColor(e.target.value)}
-										placeholder={t("settings.shellBorder.inputPlaceholder")}
-										style={{
-											flex: 1,
-											padding: "8px 12px",
-											backgroundColor: "var(--bg-input, #09090b)",
-											border: "1px solid var(--border-subtle, #27272a)",
-											borderRadius: "6px",
-											color: "var(--text-primary, #ffffff)",
-											fontSize: "13px",
-											fontFamily: "monospace",
-											outline: "none",
-										}}
-									/>
-								</div>
-							</div>
-
-							{/* Alpha Channel (Opacity) Control */}
-							<div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+							<div
+								style={{
+									backgroundColor: "var(--bg-modal)",
+									border: "1px solid var(--border-mid)",
+									borderRadius: "10px",
+									padding: "20px",
+									width: "90%",
+									maxWidth: "430px",
+									boxShadow: "none",
+									display: "flex",
+									flexDirection: "column",
+									gap: "16px",
+								}}
+								onClick={(e) => e.stopPropagation()}
+							>
 								<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-									<span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
-										{t("settings.system.shellBorderAlpha")}
-									</span>
-									<div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-										<span style={{ fontSize: "12px", fontFamily: "monospace", color: "var(--text-primary)" }}>
-											{parsedTemp.alphaPercent}%
-										</span>
-										<span style={{ fontSize: "11px", fontFamily: "monospace", color: "var(--text-tertiary, #71717a)" }}>
-											(0x{parsedTemp.alphaHex.toUpperCase()})
-										</span>
+									<div style={{ fontSize: "15px", fontWeight: 600, color: "var(--text-primary)" }}>
+										{t("settings.shellBorder.modalTitle")}
 									</div>
-								</div>
-								<div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-									<input
-										type="range"
-										data-testid="shell-border-alpha-slider"
-										min="0"
-										max="100"
-										step="1"
-										value={parsedTemp.alphaPercent}
-										onChange={(e) => {
-											const newAlpha = parseInt(e.target.value, 10) / 100;
-											const updated = createArgbColor(newAlpha, parsedTemp.r, parsedTemp.g, parsedTemp.b);
-											setTempColor(newAlpha === 1 ? updated.hexRgb : updated.hexArgb);
-										}}
-										style={{
-											flex: 1,
-											accentColor: "var(--accent-purple, #8b5cf6)",
-											cursor: "pointer",
-										}}
-									/>
-									<div style={{ display: "flex", gap: "4px" }}>
-										{[100, 80, 50, 20].map((pct) => (
-											<button
-												key={pct}
-												type="button"
-												onClick={() => {
-													const newAlpha = pct / 100;
-													const updated = createArgbColor(newAlpha, parsedTemp.r, parsedTemp.g, parsedTemp.b);
-													setTempColor(newAlpha === 1 ? updated.hexRgb : updated.hexArgb);
-												}}
-												style={{
-													padding: "2px 6px",
-													fontSize: "11px",
-													fontFamily: "monospace",
-													backgroundColor: parsedTemp.alphaPercent === pct ? "var(--accent-purple, #8b5cf6)" : "var(--bg-input, #27272a)",
-													color: parsedTemp.alphaPercent === pct ? "#ffffff" : "var(--text-secondary)",
-													border: "1px solid var(--border-subtle, #3f3f46)",
-													borderRadius: "4px",
-													cursor: "pointer",
-												}}
-											>
-												{pct}%
-											</button>
-										))}
-									</div>
-								</div>
-							</div>
-
-							{/* Preview */}
-							<div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-								<div style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
-									{t("settings.shellBorder.previewLabel")}
-								</div>
-								<div
-									style={{
-										height: "56px",
-										backgroundColor: "#1E1F22",
-										backgroundImage: "linear-gradient(45deg, rgba(255,255,255,0.03) 25%, transparent 25%, transparent 75%, rgba(255,255,255,0.03) 75%), linear-gradient(45deg, rgba(255,255,255,0.03) 25%, transparent 25%, transparent 75%, rgba(255,255,255,0.03) 75%)",
-										backgroundSize: "16px 16px",
-										backgroundPosition: "0 0, 8px 8px",
-										borderRadius: "6px",
-										border: `${shellBorderWidth || "1px"} solid ${parsedTemp.cssRgba}`,
-										display: "flex",
-										alignItems: "center",
-										justifyContent: "space-between",
-										padding: "0 14px",
-										color: "var(--text-secondary)",
-										fontSize: "12px",
-										fontFamily: "monospace",
-									}}
-								>
-									<span>{t("settings.shellBorder.previewTerm")}</span>
-									<div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
-										<span style={{ color: parsedTemp.cssRgba, fontWeight: 600 }}>
-											{tempColor}
-										</span>
-										<span style={{ fontSize: "10px", color: "var(--text-tertiary, #71717a)" }}>
-											{parsedTemp.cssRgba}
-										</span>
-									</div>
-								</div>
-							</div>
-
-							{/* Footer Actions */}
-							<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "4px" }}>
-								<button
-									onClick={() => setTempColor("#8b5cf6")}
-									style={{
-										background: "transparent",
-										border: "none",
-										color: "var(--text-tertiary, #71717a)",
-										fontSize: "12px",
-										cursor: "pointer",
-										textDecoration: "underline",
-									}}
-								>
-									{t("settings.shellBorder.resetDefault")}
-								</button>
-								<div style={{ display: "flex", gap: "8px" }}>
 									<button
+										type="button"
 										onClick={() => setShowColorModal(false)}
 										style={{
-											padding: "6px 14px",
-											backgroundColor: "var(--bg-elevated, #27272a)",
-											border: "1px solid var(--border-mid, #3f3f46)",
-											borderRadius: "6px",
-											color: "var(--text-secondary)",
-											fontSize: "13px",
-											cursor: "pointer",
-										}}
-									>
-										{t("cat.modal.btn.cancel")}
-									</button>
-									<button
-										onClick={() => handleSaveBorderColor(tempColor)}
-										style={{
-											padding: "6px 16px",
-											backgroundColor: "var(--accent-purple, #8b5cf6)",
+											background: "transparent",
 											border: "none",
-											borderRadius: "6px",
-											color: "#ffffff",
-											fontSize: "13px",
-											fontWeight: 500,
+											color: "var(--text-secondary)",
+											fontSize: "16px",
 											cursor: "pointer",
+											padding: "4px 8px",
+											borderRadius: "4px",
+											lineHeight: 1,
 										}}
 									>
-										{t("dialog.btn.confirm")}
+										✕
 									</button>
+								</div>
+
+								<div>
+									<div style={{ fontSize: "12px", color: "var(--text-secondary)", marginBottom: "8px" }}>
+										{t("settings.shellBorder.presets")}
+									</div>
+									<div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: "8px" }}>
+										{SHELL_BORDER_PRESET_COLORS.map((c) => {
+											const isSelected = parsedTemp.hexRgb.toLowerCase() === c.value.toLowerCase();
+											return (
+												<button
+													key={c.value}
+													type="button"
+													title={t(c.labelKey)}
+													onClick={() => {
+														const presetParsed = parseArgbColor(c.value);
+														const updated = createArgbColor(parsedTemp.a, presetParsed.r, presetParsed.g, presetParsed.b);
+														setTempColor(parsedTemp.a < 1 ? updated.hexArgb : updated.hexRgb);
+													}}
+													style={{
+														width: "100%",
+														aspectRatio: "1",
+														backgroundColor: c.value,
+														borderRadius: "6px",
+														border: isSelected ? "2px solid #ffffff" : "1px solid rgba(255,255,255,0.15)",
+														outline: isSelected ? `2px solid ${c.value}` : "none",
+														outlineOffset: "2px",
+														cursor: "pointer",
+														display: "flex",
+														alignItems: "center",
+														justifyContent: "center",
+													}}
+												>
+													{isSelected && (
+														<span style={{ color: "#ffffff", fontSize: "13px", fontWeight: "bold" }}>✓</span>
+													)}
+												</button>
+											);
+										})}
+									</div>
+								</div>
+
+								<div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+									<div style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
+										{t("settings.shellBorder.custom")}
+									</div>
+									<div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+										<input
+											type="color"
+											value={parsedTemp.hexRgb}
+											onChange={(e) => {
+												const rgbParsed = parseArgbColor(e.target.value);
+												const updated = createArgbColor(parsedTemp.a, rgbParsed.r, rgbParsed.g, rgbParsed.b);
+												setTempColor(parsedTemp.a < 1 ? updated.hexArgb : updated.hexRgb);
+											}}
+											style={{
+												width: "42px",
+												height: "34px",
+												padding: 0,
+												border: "1px solid var(--border-mid)",
+												borderRadius: "6px",
+												cursor: "pointer",
+												backgroundColor: "transparent",
+											}}
+										/>
+										<input
+											type="text"
+											className="input"
+											value={tempColor}
+											onChange={(e) => setTempColor(e.target.value)}
+											placeholder={t("settings.shellBorder.inputPlaceholder")}
+											style={{ flex: 1, fontFamily: "monospace", fontSize: "13px" }}
+										/>
+									</div>
+								</div>
+
+								<div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+									<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+										<span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
+											{t("settings.system.shellBorderAlpha")}
+										</span>
+										<div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+											<span style={{ fontSize: "12px", fontFamily: "monospace", color: "var(--text-primary)" }}>
+												{parsedTemp.alphaPercent}%
+											</span>
+											<span style={{ fontSize: "11px", fontFamily: "monospace", color: "var(--text-tertiary)" }}>
+												(0x{parsedTemp.alphaHex.toUpperCase()})
+											</span>
+										</div>
+									</div>
+									<div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+										<input
+											type="range"
+											data-testid="shell-border-alpha-slider"
+											min="0"
+											max="100"
+											step="1"
+											value={parsedTemp.alphaPercent}
+											onChange={(e) => {
+												const newAlpha = parseInt(e.target.value, 10) / 100;
+												const updated = createArgbColor(newAlpha, parsedTemp.r, parsedTemp.g, parsedTemp.b);
+												setTempColor(newAlpha === 1 ? updated.hexRgb : updated.hexArgb);
+											}}
+											style={{ flex: 1, accentColor: "var(--accent-purple)", cursor: "pointer" }}
+										/>
+										<div style={{ display: "flex", gap: "4px" }}>
+											{[100, 80, 50, 20].map((pct) => (
+												<button
+													key={pct}
+													type="button"
+													onClick={() => {
+														const newAlpha = pct / 100;
+														const updated = createArgbColor(newAlpha, parsedTemp.r, parsedTemp.g, parsedTemp.b);
+														setTempColor(newAlpha === 1 ? updated.hexRgb : updated.hexArgb);
+													}}
+													style={{
+														padding: "2px 6px",
+														fontSize: "11px",
+														fontFamily: "monospace",
+														backgroundColor:
+															parsedTemp.alphaPercent === pct ? "var(--accent-purple)" : "var(--bg-elevated)",
+														color: parsedTemp.alphaPercent === pct ? "#ffffff" : "var(--text-secondary)",
+														border: "1px solid var(--border-subtle)",
+														borderRadius: "4px",
+														cursor: "pointer",
+													}}
+												>
+													{pct}%
+												</button>
+											))}
+										</div>
+									</div>
+								</div>
+
+								<div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+									<div style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
+										{t("settings.shellBorder.previewLabel")}
+									</div>
+									<div
+										style={{
+											height: "52px",
+											backgroundColor: "#1E1F22",
+											backgroundImage:
+												"linear-gradient(45deg, rgba(255,255,255,0.03) 25%, transparent 25%, transparent 75%, rgba(255,255,255,0.03) 75%), linear-gradient(45deg, rgba(255,255,255,0.03) 25%, transparent 25%, transparent 75%, rgba(255,255,255,0.03) 75%)",
+											backgroundSize: "16px 16px",
+											backgroundPosition: "0 0, 8px 8px",
+											borderRadius: "6px",
+											border: `${shellBorderWidth || "1px"} solid ${parsedTemp.cssRgba}`,
+											display: "flex",
+											alignItems: "center",
+											justifyContent: "space-between",
+											padding: "0 14px",
+											color: "var(--text-secondary)",
+											fontSize: "12px",
+											fontFamily: "monospace",
+										}}
+									>
+										<span>{t("settings.shellBorder.previewTerm")}</span>
+										<div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
+											<span style={{ color: parsedTemp.cssRgba, fontWeight: 600 }}>{tempColor}</span>
+											<span style={{ fontSize: "10px", color: "var(--text-tertiary)" }}>{parsedTemp.cssRgba}</span>
+										</div>
+									</div>
+								</div>
+
+								<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "2px" }}>
+									<button
+										type="button"
+										onClick={() => setTempColor("#8b5cf6")}
+										style={{
+											background: "transparent",
+											border: "none",
+											color: "var(--text-tertiary)",
+											fontSize: "12px",
+											cursor: "pointer",
+											textDecoration: "underline",
+										}}
+									>
+										{t("settings.shellBorder.resetDefault")}
+									</button>
+									<div style={{ display: "flex", gap: "8px" }}>
+										<button type="button" className="settings-btn-flat" onClick={() => setShowColorModal(false)}>
+											{t("cat.modal.btn.cancel")}
+										</button>
+										<button
+											type="button"
+											className="settings-btn-flat primary"
+											onClick={() => handleSaveBorderColor(tempColor)}
+										>
+											{t("dialog.btn.confirm")}
+										</button>
+									</div>
 								</div>
 							</div>
 						</div>
-					</div>
-				);
-			})()}
+					);
+				})()}
 		</div>
 	);
 }

@@ -363,6 +363,70 @@ export interface HubCollectReport {
   failed: number;
 }
 
+// ─── MCP 商店（registry，spec 106）──────────────────────────
+
+export type RegistrySource = 'curated' | 'github' | 'official' | 'custom';
+export type RegistrySortBy = 'default' | 'stars' | 'recent' | 'name';
+
+export interface RegistrySettings {
+  default_source: RegistrySource;
+  custom_url: string | null;
+  last_sync_targets: string[];
+  detected_runtimes?: string[] | null;
+}
+
+export interface RegistryInputVar {
+  name: string;
+  label: string;
+  description: string;
+  required: boolean;
+  secret: boolean;
+  default_value: string | null;
+  value_template: string | null;
+  placeholder: string | null;
+  kind: 'arg' | 'env' | 'header' | 'url_var' | string;
+  suggested_loom_key: string | null;
+}
+
+export interface RegistryInstallOption {
+  id: string;
+  label: string;
+  kind: 'stdio' | 'http' | 'sse' | string;
+  runtime: string | null;
+  package_type: string | null;
+  command: string | null;
+  args_template: string[];
+  env_template: Record<string, string>;
+  url_template: string | null;
+  headers_template: Record<string, string>;
+  inputs: RegistryInputVar[];
+}
+
+export interface RegistryServerItem {
+  id: string;
+  suggested_name: string;
+  title: string;
+  description: string;
+  description_zh: string | null;
+  category: string;
+  source: RegistrySource | string;
+  version: string | null;
+  official_verified: boolean;
+  stars: number | null;
+  updated_at?: string | null;
+  website_url: string | null;
+  repository_url: string | null;
+  install_options: RegistryInstallOption[];
+}
+
+export interface RegistryPage {
+  source: RegistrySource | string;
+  items: RegistryServerItem[];
+  next_cursor: string | null;
+  total_count: number | null;
+  available_runtimes: string[];
+}
+
 export interface SkillView {
   name: string;
   dir_path: string;

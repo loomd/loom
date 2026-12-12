@@ -111,12 +111,11 @@ export default function SettingsPage({
 				display: "flex",
 				flexDirection: "column",
 				height: "100%",
-				gap: "12px",
 				overflow: "hidden",
 			}}
 		>
-			<div className="settings-topbar" data-tauri-drag-region>
-				<div className="settings-topbar-drag" data-tauri-drag-region>
+			<div className="window-topbar settings-topbar" data-tauri-drag-region>
+				<div className="window-topbar-left settings-topbar-drag">
 					{onToggleSidebar && (
 						<button
 							onClick={onToggleSidebar}
@@ -128,10 +127,8 @@ export default function SettingsPage({
 						</button>
 					)}
 				</div>
-				<div className="settings-topbar-right" data-tauri-drag-region>
-					<div className="remote-topbar-right">
-						<WindowControlButtons />
-					</div>
+				<div className="window-topbar-right settings-topbar-right">
+					<WindowControlButtons />
 				</div>
 			</div>
 

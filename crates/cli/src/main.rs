@@ -6,6 +6,7 @@ use std::process;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use loom_core::mcp_hub::{self, HubServer};
+use loom_core::mcp_registry;
 use loom_core::skill_hub;
 use loom_core::storage::{
     create_global_env_var, create_project, create_template, delete_global_env_var, delete_project,
@@ -254,6 +255,8 @@ enum McpHubCommand {
     Collect(McpHubJsonArgs),
     /// 对中转站条目执行握手测活（展开 $LOOM 引用后发起 initialize）
     Probe(McpHubProbeArgs),
+    /// 搜索 MCP 商店目录（内置精选 / GitHub / Official / 自定义 Registry）
+    Search(McpHubSearchArgs),
 }
 
 #[derive(Debug, Args)]
@@ -312,6 +315,22 @@ struct McpHubSyncArgs {
 struct McpHubProbeArgs {
     /// hub 条目名称
     name: String,
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct McpHubSearchArgs {
+    /// 搜索关键字（可选）
+    query: Option<String>,
+    #[arg(long, default_value = "curated", value_name = "curated|github|official|custom", help = "商店数据源")]
+    source: String,
+    #[arg(long, value_name = "URL", help = "自定义 Registry 基地址（仅 --source custom 时使用）")]
+    url: Option<String>,
+    #[arg(long, help = "返回条目上限")]
+    limit: Option<u32>,
+    #[arg(long, help = "分页游标")]
+    cursor: Option<String>,
     #[arg(long, help = "输出 JSON 格式")]
     json: bool,
 }
@@ -881,8 +900,9 @@ fn cmd_mcp_hub(args: &McpHubArgs) -> Result<(), CliError> {
         Some(McpHubCommand::Sync(a)) => mcp_hub_sync(a),
         Some(McpHubCommand::Collect(a)) => mcp_hub_collect(a),
         Some(McpHubCommand::Probe(a)) => mcp_hub_probe(a),
+        Some(McpHubCommand::Search(a)) => mcp_hub_search(a),
         None => Err(CliError::InvalidInput(
-            "usage: loom mcp-hub <list|add|rm|diff|sync|collect|probe>".into(),
+            "usage: loom mcp-hub <list|add|rm|diff|sync|collect|probe|search>".into(),
         )),
     }
 }
@@ -1080,6 +1100,71 @@ fn mcp_hub_probe(args: &McpHubProbeArgs) -> Result<(), CliError> {
         process::exit(1);
     }
     Ok(())
+}
+
+fn mcp_hub_search(args: &McpHubSearchArgs) -> Result<(), CliError> {
+    let page = mcp_registry::search_registry(
+        &args.source,
+        args.query.as_deref(),
+        args.cursor.as_deref(),
+        args.limit,
+        args.url.as_deref(),
+    )
+    .map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&page).unwrap());
+        return Ok(());
+    }
+    println!(
+        "Source: {} (runtimes: {})",
+        page.source,
+        if page.available_runtimes.is_empty() {
+            "none".to_string()
+        } else {
+            page.available_runtimes.join(", ")
+        }
+    );
+    if page.items.is_empty() {
+        println!("(no results)");
+        return Ok(());
+    }
+    println!(
+        "{:<24} {:<12} {:<8} {:<18} Description",
+        "Name", "Category", "Stars", "Runtime/Kind"
+    );
+    println!("{}", "-".repeat(104));
+    for item in &page.items {
+        let first_opt = item
+            .install_options
+            .first()
+            .map(|o| o.label.as_str())
+            .unwrap_or("-");
+        let stars_label = item
+            .stars
+            .filter(|&s| s > 0)
+            .map(format_compact_stars)
+            .unwrap_or_else(|| "-".to_string());
+        println!(
+            "{:<24} {:<12} {:<8} {:<18} {}",
+            item.suggested_name, item.category, stars_label, first_opt, item.description
+        );
+    }
+    if let Some(cursor) = &page.next_cursor {
+        println!("\nNext cursor: {}", cursor);
+    }
+    Ok(())
+}
+
+fn format_compact_stars(stars: u64) -> String {
+    if stars >= 1_000_000 {
+        let v = stars as f64 / 1_000_000.0;
+        format!("{}m", format!("{v:.1}").trim_end_matches('0').trim_end_matches('.'))
+    } else if stars >= 1_000 {
+        let v = stars as f64 / 1_000.0;
+        format!("{}k", format!("{v:.1}").trim_end_matches('0').trim_end_matches('.'))
+    } else {
+        stars.to_string()
+    }
 }
 
 // ---------------------------------------------------------------------------

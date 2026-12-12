@@ -148,6 +148,38 @@ function setupDefaultInvoke() {
     if (cmd === "hub_sync") return Promise.resolve({ actions: [], written: 1, removed: 0, skipped: 0, failed: 0 });
     if (cmd === "skill_hub_sync") return Promise.resolve({ actions: [], written: 1, removed: 0, skipped: 0, failed: 0 });
     if (cmd === "mcp_upsert_entry") return Promise.resolve("~/.zcode/cli/setting.json");
+    if (cmd === "hub_upsert") return Promise.resolve(undefined);
+    if (cmd === "create_global_env_var") {
+      return Promise.resolve({ id: "gv-new", key: "NEW_KEY", value: "secret", description: "" });
+    }
+    if (cmd === "mcp_registry_get_settings") {
+      return Promise.resolve({
+        default_source: "curated",
+        custom_url: null,
+        last_sync_targets: ["all"],
+        detected_runtimes: ["npx"],
+      });
+    }
+    if (cmd === "mcp_registry_save_settings") {
+      return Promise.resolve({
+        default_source: "curated",
+        custom_url: null,
+        last_sync_targets: ["all"],
+        detected_runtimes: ["npx"],
+      });
+    }
+    if (cmd === "mcp_registry_refresh_runtimes") {
+      return Promise.resolve(["npx", "uvx"]);
+    }
+    if (cmd === "mcp_registry_search") {
+      return Promise.resolve({
+        source: "curated",
+        items: [],
+        next_cursor: null,
+        total_count: 0,
+        available_runtimes: ["npx"],
+      });
+    }
     return Promise.resolve(undefined);
   });
   return mockInvoke;
@@ -385,5 +417,483 @@ describe("McpSkillConsolePage", () => {
       dirPath: "~/.loom/skills/my-skill",
     });
     expect(screen.getByText("Body text")).toBeTruthy();
+  });
+
+  it("renders unified window topbar with collapse button and 3 window controls", async () => {
+    setupDefaultInvoke();
+    const onToggleSidebar = vi.fn();
+
+    const { container, rerender } = render(
+      <I18nProvider initialLanguage="zh">
+        <ToastProvider>
+          <DialogProvider>
+            <McpSkillConsolePage
+              active={true}
+              projects={[]}
+              theme="gray"
+              isSidebarCollapsed={false}
+              onToggleSidebar={onToggleSidebar}
+            />
+          </DialogProvider>
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    await act(async () => {});
+
+    expect(container.querySelectorAll(".window-ctrl-btn").length).toBe(3);
+    const collapseBtn = container.querySelector(".sidebar-toggle-mini-btn") as HTMLButtonElement;
+    expect(collapseBtn).toBeTruthy();
+    expect(collapseBtn.textContent).toBe("◀");
+    expect(collapseBtn.title).toBe("折叠侧边栏");
+
+    await act(async () => {
+      fireEvent.click(collapseBtn);
+    });
+    expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <I18nProvider initialLanguage="zh">
+        <ToastProvider>
+          <DialogProvider>
+            <McpSkillConsolePage
+              active={true}
+              projects={[]}
+              theme="gray"
+              isSidebarCollapsed={true}
+              onToggleSidebar={onToggleSidebar}
+            />
+          </DialogProvider>
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    expect(collapseBtn.textContent).toBe("▶");
+    expect(collapseBtn.title).toBe("展开侧边栏");
+
+    rerender(
+      <I18nProvider initialLanguage="zh">
+        <ToastProvider>
+          <DialogProvider>
+            <McpSkillConsolePage active={true} projects={[]} theme="gray" />
+          </DialogProvider>
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    expect(container.querySelector(".sidebar-toggle-mini-btn")).toBeNull();
+    expect(container.querySelectorAll(".window-ctrl-btn").length).toBe(3);
+  });
+
+  it("pushes right pane into MCP Store without modals, creates inline $LOOM var, installs and pops back", async () => {
+    const mockInvoke = setupDefaultInvoke();
+    let currentVars: { id: string; key: string; value: string; description: string }[] = [];
+
+    const mockStorePage = {
+      source: "curated",
+      items: [
+        {
+          id: "curated/context7",
+          suggested_name: "context7",
+          title: "Context7",
+          description: "Docs MCP",
+          description_zh: "实时文档检索服务",
+          category: "docs",
+          source: "curated",
+          version: "latest",
+          official_verified: true,
+          stars: 8800,
+          website_url: "https://context7.com",
+          repository_url: "https://github.com/upstash/context7",
+          install_options: [
+            {
+              id: "remote:context7",
+              label: "Streamable HTTP",
+              kind: "http",
+              runtime: null,
+              package_type: "remote",
+              command: null,
+              args_template: [],
+              env_template: {},
+              url_template: "https://mcp.context7.com/mcp",
+              headers_template: { Authorization: "Bearer {CTX_TOKEN}" },
+              inputs: [
+                {
+                  name: "CTX_TOKEN",
+                  label: "Context7 Token",
+                  description: "API token",
+                  required: true,
+                  secret: true,
+                  default_value: null,
+                  value_template: "Bearer {CTX_TOKEN}",
+                  placeholder: "ctx7-...",
+                  kind: "header",
+                  suggested_loom_key: "CONTEXT7_TOKEN",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      next_cursor: null,
+      total_count: 1,
+      available_runtimes: ["npx"],
+    };
+
+    mockInvoke.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_language") return Promise.resolve("zh");
+      if (cmd === "get_cli_tools") return Promise.resolve([]);
+      if (cmd === "get_templates") return Promise.resolve([]);
+      if (cmd === "get_global_env_vars") return Promise.resolve(currentVars);
+      if (cmd === "get_loom_home_dir") return Promise.resolve("~/.loom");
+      if (cmd === "mcp_overview") return Promise.resolve(mockMcp);
+      if (cmd === "hub_overview") return Promise.resolve(mockHub);
+      if (cmd === "skills_overview") return Promise.resolve(mockSkills);
+      if (cmd === "skill_hub_overview") return Promise.resolve(mockSkillHub);
+      if (cmd === "mcp_registry_get_settings") {
+        return Promise.resolve({ default_source: "curated", custom_url: null, last_sync_targets: ["all"] });
+      }
+      if (cmd === "mcp_registry_save_settings") {
+        return Promise.resolve(args?.settings);
+      }
+      if (cmd === "mcp_registry_search") {
+        return Promise.resolve(mockStorePage);
+      }
+      if (cmd === "create_global_env_var") {
+        const created = {
+          id: "gv-ctx",
+          key: String(args?.key ?? "CONTEXT7_TOKEN"),
+          value: String(args?.value ?? ""),
+          description: String(args?.description ?? ""),
+        };
+        currentVars = [created];
+        return Promise.resolve(created);
+      }
+      if (cmd === "hub_upsert") return Promise.resolve(undefined);
+      if (cmd === "hub_sync") return Promise.resolve({ actions: [], written: 1, removed: 0, skipped: 0, failed: 0 });
+      return Promise.resolve(undefined);
+    });
+
+    const { container } = renderConsole(true);
+    await act(async () => {});
+
+    // 1. 点击「浏览商店」推进右栏进入商店目录（全流程不允许有任何弹窗遮罩）
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "浏览商店" }));
+    });
+    expect(container.querySelector(".modal-overlay")).toBeNull();
+    expect(screen.getByText("MCP 商店")).toBeTruthy();
+    expect(screen.getByText("Context7")).toBeTruthy();
+    expect(screen.getByText("8.8k")).toBeTruthy();
+    expect(screen.getByTitle("GitHub 热度：8,800 Stars")).toBeTruthy();
+    // 左侧运行模板区仍然留在 DOM 中不受干扰
+    expect(screen.getByText("暂无可用的 Agent 模板")).toBeTruthy();
+
+    // 2. 点击「配置安装」推进到单条目安装页
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "配置安装" }));
+    });
+    expect(container.querySelector(".modal-overlay")).toBeNull();
+    expect(screen.getByLabelText("中转站名称")).toBeTruthy();
+    expect(screen.getByText("8.8k")).toBeTruthy();
+
+    // 3. 按 Escape 从安装页退回商店列表，再按一次回到中转站，随后再进入安装页测试安装提交
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+    expect(screen.getByText("MCP 商店")).toBeTruthy();
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+    expect(screen.getByText("MCP 中转站")).toBeTruthy();
+
+    // 重新进入安装页执行行内密钥创建与安装同步
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "浏览商店" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "配置安装" }));
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "+ 保存为全局变量 $LOOM" }));
+    });
+    const keyInput = screen.getByLabelText("全局变量名") as HTMLInputElement;
+    const valInput = screen.getByLabelText("密钥值") as HTMLInputElement;
+    expect(keyInput.value).toBe("CONTEXT7_TOKEN");
+    fireEvent.change(valInput, { target: { value: "ctx7-secret-xyz" } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存并绑定" }));
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("create_global_env_var", {
+      key: "CONTEXT7_TOKEN",
+      value: "ctx7-secret-xyz",
+      description: "MCP: Context7",
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "写入中转站并同步" }));
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("hub_upsert", {
+      name: "context7",
+      server: {
+        transport: "http",
+        command: null,
+        args: [],
+        env: {},
+        url: "https://mcp.context7.com/mcp",
+        headers: { Authorization: "Bearer $LOOM:CONTEXT7_TOKEN" },
+        enabled: true,
+        targets: ["all"],
+      },
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("hub_sync", {
+      agent: null,
+      server: "context7",
+      force: false,
+    });
+    // 安装完成自动退回中转站列表
+    expect(screen.getByText("MCP 中转站")).toBeTruthy();
+    expect(container.querySelector(".modal-overlay")).toBeNull();
+  });
+
+  it("does not flash missing-runtime badge while search is pending and persists/refreshes runtimes", async () => {
+    const mockInvoke = invoke as ReturnType<typeof vi.fn>;
+    let resolveSearch!: (val: unknown) => void;
+    const pendingSearch = new Promise((resolve) => {
+      resolveSearch = resolve;
+    });
+
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "get_language") return Promise.resolve("zh");
+      if (cmd === "get_cli_tools") return Promise.resolve([]);
+      if (cmd === "get_templates") return Promise.resolve([]);
+      if (cmd === "get_global_env_vars") return Promise.resolve([]);
+      if (cmd === "get_loom_home_dir") return Promise.resolve("~/.loom");
+      if (cmd === "mcp_overview") return Promise.resolve(mockMcp);
+      if (cmd === "hub_overview") return Promise.resolve(mockHub);
+      if (cmd === "skills_overview") return Promise.resolve(mockSkills);
+      if (cmd === "skill_hub_overview") return Promise.resolve(mockSkillHub);
+      // 模拟首次进入：持久化文件尚未记录 detected_runtimes
+      if (cmd === "mcp_registry_get_settings") {
+        return Promise.resolve({
+          default_source: "curated",
+          custom_url: null,
+          last_sync_targets: ["all"],
+          detected_runtimes: null,
+        });
+      }
+      if (cmd === "mcp_registry_search") {
+        return pendingSearch;
+      }
+      if (cmd === "mcp_registry_refresh_runtimes") {
+        return Promise.resolve(["npx", "uvx"]);
+      }
+      return Promise.resolve(undefined);
+    });
+
+    renderConsole(true);
+    await act(async () => {});
+
+    // 进入商店，此时 mcp_registry_search 仍在加载中
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "浏览商店" }));
+    });
+    // 加载过程中绝不能误闪现「未检测到 npx / uvx / docker」警告
+    expect(screen.queryByText(/未检测到 npx/)).toBeNull();
+
+    // 当检索首次返回并带回空运行时，才渲染未检测到提示与手动刷新按钮
+    await act(async () => {
+      resolveSearch({
+        source: "curated",
+        items: [],
+        next_cursor: null,
+        total_count: 0,
+        available_runtimes: [],
+      });
+    });
+    expect(screen.getByText(/未检测到 npx/)).toBeTruthy();
+
+    // 点击手动刷新按钮调用 mcp_registry_refresh_runtimes 并更新 UI
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "重新检测本机运行时" }));
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("mcp_registry_refresh_runtimes");
+    expect(screen.queryByText(/未检测到 npx/)).toBeNull();
+    expect(screen.getByText("npx")).toBeTruthy();
+    expect(screen.getByText("uvx")).toBeTruthy();
+
+    // 退回中转站再重新进入商店，依靠会话快照秒开恢复，不再重新发起检索
+    const searchCallsBeforeBack = mockInvoke.mock.calls.filter(
+      ([c]) => c === "mcp_registry_search",
+    ).length;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "返回中转站" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "浏览商店" }));
+    });
+    const searchCallsAfterReenter = mockInvoke.mock.calls.filter(
+      ([c]) => c === "mcp_registry_search",
+    ).length;
+    expect(searchCallsAfterReenter).toBe(searchCallsBeforeBack);
+    expect(screen.getByText("npx")).toBeTruthy();
+    expect(screen.getByText("uvx")).toBeTruthy();
+  });
+
+  it("displays star heat badges, update dates, and supports client-side sorting", async () => {
+    const mockInvoke = invoke as ReturnType<typeof vi.fn>;
+    const mockPage = {
+      source: "github",
+      items: [
+        {
+          id: "io.github.upstash/context7",
+          suggested_name: "context7",
+          title: "Context7",
+          description: "Docs MCP",
+          description_zh: null,
+          category: "docs",
+          source: "github",
+          version: "4.9.9",
+          official_verified: true,
+          stars: 8800,
+          updated_at: "2026-12-10T14:56:36Z",
+          website_url: null,
+          repository_url: "https://github.com/upstash/context7",
+          install_options: [
+            {
+              id: "remote:http:0",
+              label: "Streamable HTTP",
+              kind: "http",
+              runtime: null,
+              package_type: "remote",
+              command: null,
+              args_template: [],
+              env_template: {},
+              url_template: "https://mcp.context7.com/mcp",
+              headers_template: {},
+              inputs: [],
+            },
+          ],
+        },
+        {
+          id: "com.microsoft/markitdown",
+          suggested_name: "markitdown",
+          title: "MarkItDown",
+          description: "Markdown converter",
+          description_zh: null,
+          category: "productivity",
+          source: "github",
+          version: "1.0.0",
+          official_verified: true,
+          stars: 201122,
+          updated_at: "2026-12-03T04:59:30Z",
+          website_url: null,
+          repository_url: "https://github.com/microsoft/markitdown",
+          install_options: [
+            {
+              id: "pypi:markitdown-mcp",
+              label: "uvx (PyPI)",
+              kind: "stdio",
+              runtime: "uvx",
+              package_type: "pypi",
+              command: "uvx",
+              args_template: ["markitdown-mcp"],
+              env_template: {},
+              url_template: null,
+              headers_template: {},
+              inputs: [],
+            },
+          ],
+        },
+        {
+          id: "ac.alpha/demo",
+          suggested_name: "alpha",
+          title: "Alpha",
+          description: "Official entry without stars",
+          description_zh: null,
+          category: "other",
+          source: "official",
+          version: "1.2.0",
+          official_verified: true,
+          stars: null,
+          updated_at: "2026-12-12T08:00:00Z",
+          website_url: null,
+          repository_url: null,
+          install_options: [
+            {
+              id: "remote:http:0",
+              label: "Streamable HTTP",
+              kind: "http",
+              runtime: null,
+              package_type: "remote",
+              command: null,
+              args_template: [],
+              env_template: {},
+              url_template: "https://alpha.example.com/mcp",
+              headers_template: {},
+              inputs: [],
+            },
+          ],
+        },
+      ],
+      next_cursor: null,
+      total_count: 3,
+      available_runtimes: ["uvx"],
+    };
+
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "get_language") return Promise.resolve("zh");
+      if (cmd === "get_cli_tools") return Promise.resolve([]);
+      if (cmd === "get_templates") return Promise.resolve([]);
+      if (cmd === "get_global_env_vars") return Promise.resolve([]);
+      if (cmd === "get_loom_home_dir") return Promise.resolve("~/.loom");
+      if (cmd === "mcp_overview") return Promise.resolve(mockMcp);
+      if (cmd === "hub_overview") return Promise.resolve(mockHub);
+      if (cmd === "skills_overview") return Promise.resolve(mockSkills);
+      if (cmd === "skill_hub_overview") return Promise.resolve(mockSkillHub);
+      if (cmd === "mcp_registry_get_settings") {
+        return Promise.resolve({
+          default_source: "github",
+          custom_url: null,
+          last_sync_targets: ["all"],
+          detected_runtimes: ["uvx"],
+        });
+      }
+      if (cmd === "mcp_registry_search") return Promise.resolve(mockPage);
+      return Promise.resolve(undefined);
+    });
+
+    const { container } = renderConsole(true);
+    await act(async () => {});
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "浏览商店" }));
+    });
+
+    expect(screen.getByText("201.1k")).toBeTruthy();
+    expect(screen.getByTitle("GitHub 热度：201,122 Stars")).toBeTruthy();
+    expect(screen.getByText("8.8k")).toBeTruthy();
+    expect(screen.getByText("2026-12-12")).toBeTruthy();
+
+    const getOrder = () =>
+      Array.from(container.querySelectorAll(".ext-card-name")).map((el) => el.textContent);
+
+    // 默认保持服务端顺序
+    expect(getOrder()).toEqual(["Context7", "MarkItDown", "Alpha"]);
+
+    const sortSelect = screen.getByLabelText("排序方式");
+    await act(async () => {
+      fireEvent.change(sortSelect, { target: { value: "stars" } });
+    });
+    expect(getOrder()).toEqual(["MarkItDown", "Context7", "Alpha"]);
+
+    await act(async () => {
+      fireEvent.change(sortSelect, { target: { value: "recent" } });
+    });
+    expect(getOrder()).toEqual(["Alpha", "Context7", "MarkItDown"]);
+
+    await act(async () => {
+      fireEvent.change(sortSelect, { target: { value: "name" } });
+    });
+    expect(getOrder()).toEqual(["Alpha", "Context7", "MarkItDown"]);
   });
 });

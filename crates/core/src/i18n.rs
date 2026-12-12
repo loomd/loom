@@ -204,6 +204,14 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ("hub.adopt_detail", "条目内容与目标一致（非台账托管）", "Entry matches the target (not ledger-managed)"),
     ("hub.shadow_detail", "同名条目由外部创建且内容不同", "A same-named entry exists externally with different content"),
     ("hub.skip_unmanaged", "条目非台账托管，跳过删除", "Entry is not ledger-managed; deletion skipped"),
+    // ---- MCP 商店 (registry) ----
+    ("registry.source_unknown", "未知的 MCP 商店源: {source}", "Unknown MCP registry source: {source}"),
+    ("registry.custom_url_empty", "自定义 Registry 地址不能为空", "Custom registry URL cannot be empty"),
+    ("registry.custom_url_invalid", "自定义 Registry 地址必须以 http:// 或 https:// 开头", "Custom registry URL must start with http:// or https://"),
+    ("registry.http_client_failed", "构建商店 HTTP 客户端失败: {detail}", "Failed to build registry HTTP client: {detail}"),
+    ("registry.request_failed", "请求 MCP 商店失败: {detail}", "Failed to request MCP registry: {detail}"),
+    ("registry.server_error", "MCP 商店返回错误状态 {status}: {body}", "MCP registry returned error status {status}: {body}"),
+    ("registry.parse_json_failed", "解析 MCP 商店响应失败: {detail}", "Failed to parse MCP registry response: {detail}"),
     // ---- Skill 可视化 ----
     ("skill.name_invalid", "Skill 名称非法", "Invalid skill name"),
     ("skill.name_reserved", "Skill 名称 '{name}' 为 Loom 保留名称，不可覆盖或回收", "Skill name '{name}' is reserved by Loom"),

@@ -2704,6 +2704,53 @@ async fn hub_collect() -> Result<loom_core::mcp_hub::HubCollectReport, String> {
         .map_err(|e| e.to_string())?
 }
 
+// ---- MCP 商店 (registry, spec 106) ----
+
+#[tauri::command]
+async fn mcp_registry_get_settings() -> Result<loom_core::mcp_registry::RegistrySettings, String> {
+    tauri::async_runtime::spawn_blocking(loom_core::mcp_registry::load_settings)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn mcp_registry_save_settings(
+    settings: loom_core::mcp_registry::RegistrySettings,
+) -> Result<loom_core::mcp_registry::RegistrySettings, String> {
+    tauri::async_runtime::spawn_blocking(move || loom_core::mcp_registry::save_settings(&settings))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn mcp_registry_search(
+    source: String,
+    query: Option<String>,
+    cursor: Option<String>,
+    limit: Option<u32>,
+    custom_url: Option<String>,
+) -> Result<loom_core::mcp_registry::RegistryPage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        loom_core::mcp_registry::search_registry(
+            &source,
+            query.as_deref(),
+            cursor.as_deref(),
+            limit,
+            custom_url.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn mcp_registry_refresh_runtimes() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| loom_core::mcp_registry::get_or_detect_runtimes(true))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 // ---- Skill 可视化（spec 090-087c）----
 
 #[tauri::command]
@@ -3399,6 +3446,10 @@ fn main() {
             hub_sync,
             hub_probe_entry,
             hub_collect,
+            mcp_registry_get_settings,
+            mcp_registry_save_settings,
+            mcp_registry_search,
+            mcp_registry_refresh_runtimes,
             skills_overview,
             skill_set_enabled,
             skill_inspect_dir,
