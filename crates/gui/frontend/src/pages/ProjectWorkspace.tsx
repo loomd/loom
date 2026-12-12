@@ -593,6 +593,11 @@ const closeActiveByShortcut = useCallback(() => {
 		removeTabById: tabsState.removeTabById,
 	});
 
+	const cliToolById = useMemo(
+		() => new Map((data.cliTools || []).map((item) => [item.id, item])),
+		[data.cliTools]
+	);
+
 	const loadSkillsAndDocs = data.loadSkillsAndDocs;
 	const isActiveSkillsTab = tabs.find(t => t.id === activeTabId)?.type === 'agents-skills';
 
@@ -964,7 +969,7 @@ const closeActiveByShortcut = useCallback(() => {
                   const showTopLine = isDragOver && data.draggedIndex !== null && data.draggedIndex > i;
                   const showBottomLine = isDragOver && data.draggedIndex !== null && data.draggedIndex < i;
                   const customColor = tpl.color;
-                  const tool = (data.cliTools || []).find((item) => item.id === tpl.cli_id);
+                  const tool = cliToolById.get(tpl.cli_id);
                   return (
                     <button key={tpl.id} draggable={true}
                       data-tour-target="run-btn"
