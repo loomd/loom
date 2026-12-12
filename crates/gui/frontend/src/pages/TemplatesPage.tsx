@@ -1,25 +1,70 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
-  getTemplates,
   createTemplate,
   updateTemplate,
-  deleteTemplate,
-  runCliTemplate,
-  getGlobalEnvVars
+  getGlobalEnvVars,
+  syncKnownAgentTools,
+  resolveOrRegisterCliTool,
+  getCliTools,
 } from '../api';
-import type { CliTool, Template, GlobalEnvVar } from '../types';
+import type { CliTool, Template } from '../types';
 import { useToast } from '../ToastContext';
 import { useI18n } from '../I18nContext';
-import { useDialog } from '../DialogContext';
-import { mergeCliArgs } from '../utils';
+import {
+  formatCommandLine,
+  maskSensitiveEnvValue,
+  mergeCliArgs,
+  parseEnvText,
+  splitCommandLine,
+} from '../utils';
+import { AgentIcon } from '../components/AgentIcon';
 
-interface Props {
-  tools: CliTool[];
-  onInstanceLaunched: (instanceId: string, template: Template, tool: CliTool) => void;
+interface EnvPair {
+  k: string;
+  v: string;
+}
+
+function mergeEnvPairLists(existing: EnvPair[], incoming: EnvPair[], replaceIndex?: number): EnvPair[] {
+  if (incoming.length === 0) return existing;
+
+  const base = existing.filter((pair, idx) => {
+    if (replaceIndex !== undefined && idx === replaceIndex && !pair.k.trim() && !pair.v.trim()) {
+      return false;
+    }
+    return pair.k.trim() !== '' || pair.v.trim() !== '';
+  });
+
+  const next = base.map(item => ({ ...item }));
+  for (const item of incoming) {
+    const key = item.k.trim();
+    if (!key) continue;
+    const foundIdx = next.findIndex(p => p.k.trim() === key);
+    if (foundIdx >= 0) {
+      next[foundIdx] = { k: key, v: item.v };
+    } else {
+      next.push({ k: key, v: item.v });
+    }
+  }
+  return next;
+}
+
+function mergeToolLists(primary: CliTool[], fallback: CliTool[]): CliTool[] {
+  const seen = new Set<string>();
+  const out: CliTool[] = [];
+  for (const item of [...primary, ...fallback]) {
+    if (!item || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
 }
 
 export function TemplateModal({
-  tools, template, defaultCliId, onClose, onSave,
+  tools,
+  template,
+  defaultCliId,
+  onClose,
+  onSave,
 }: {
   tools: CliTool[];
   template?: Template;
@@ -28,41 +73,177 @@ export function TemplateModal({
   onSave: () => void;
 }) {
   const { t } = useI18n();
-  const [cliId, setCliId] = useState(template?.cli_id ?? defaultCliId ?? (tools[0]?.id ?? ''));
+  const toast = useToast();
+
+  const [syncedTools, setSyncedTools] = useState<CliTool[]>([]);
+  const [cliId, setCliId] = useState<string>(
+    template?.cli_id ?? defaultCliId ?? (tools[0]?.id ?? '')
+  );
+  const [toolInputMode, setToolInputMode] = useState<'select' | 'manual'>(() => {
+    if (template) return 'select';
+    return (tools?.length ?? 0) > 0 || Boolean(defaultCliId) ? 'select' : 'manual';
+  });
+  const [manualCommand, setManualCommand] = useState('');
+
   const [name, setName] = useState(template?.name ?? '');
-  const [argsStr, setArgsStr] = useState(template?.args.join(' ') ?? '');
-  const [envMode, setEnvMode] = useState<'inherit' | 'isolated'>(template?.env_mode ?? 'inherit');
-  const [globalVars, setGlobalVars] = useState<GlobalEnvVar[]>([]);
-  const [selectedGlobalVarIds, setSelectedGlobalVarIds] = useState<string[]>(template?.env_var_ids ?? []);
-  const [envPairs, setEnvPairs] = useState<{ k: string; v: string }[]>(
+  const [argsStr, setArgsStr] = useState(
+    template?.args ? formatCommandLine(template.args) : ''
+  );
+  const [envMode, setEnvMode] = useState<'inherit' | 'isolated'>(
+    template?.env_mode ?? 'inherit'
+  );
+  const [envPairs, setEnvPairs] = useState<EnvPair[]>(() =>
     Object.entries(template?.env ?? {}).map(([k, v]) => ({ k, v }))
   );
+  const [showBulkPaste, setShowBulkPaste] = useState(false);
+  const [bulkEnvText, setBulkEnvText] = useState('');
   const [saving, setSaving] = useState(false);
-  const toast = useToast();
+
+  const availableTools = useMemo(
+    () => mergeToolLists(syncedTools, Array.isArray(tools) ? tools : []),
+    [syncedTools, tools]
+  );
+
+  // 挂载时无感同步内置常见 Agent 工具列表
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const synced = await syncKnownAgentTools();
+        if (cancelled || !Array.isArray(synced)) return;
+        setSyncedTools(synced);
+        if (!template && synced.length > 0) {
+          setCliId(prev => prev || defaultCliId || synced[0].id);
+        }
+      } catch {
+        try {
+          const existing = await getCliTools();
+          if (cancelled || !Array.isArray(existing)) return;
+          setSyncedTools(existing);
+          if (!template && existing.length > 0) {
+            setCliId(prev => prev || defaultCliId || existing[0].id);
+          }
+        } catch {
+          // 回退使用 props tools
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [template, defaultCliId]);
+
+  // 兼容旧模板：若历史数据引用了全局 env_var_ids，挂载时自动内联进模板环境变量列表（模板自身同名键优先）
+  useEffect(() => {
+    const legacyIds = template?.env_var_ids;
+    if (!legacyIds || legacyIds.length === 0) return;
+    let cancelled = false;
+    getGlobalEnvVars()
+      .then((vars) => {
+        if (cancelled || !Array.isArray(vars)) return;
+        const matched = legacyIds
+          .map(id => vars.find(v => v.id === id))
+          .filter((v): v is NonNullable<typeof v> => Boolean(v));
+        if (matched.length === 0) return;
+
+        setEnvPairs((current) => {
+          const existingKeys = new Set(current.map(p => p.k.trim()).filter(Boolean));
+          const additions: EnvPair[] = [];
+          for (const gv of matched) {
+            if (!existingKeys.has(gv.key)) {
+              existingKeys.add(gv.key);
+              additions.push({ k: gv.key, v: gv.value });
+            }
+          }
+          return additions.length > 0 ? [...additions, ...current] : current;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [template?.env_var_ids]);
+
+  const effectiveCliId = cliId || defaultCliId || availableTools[0]?.id || '';
+
+  const selectedToolObj = useMemo(
+    () => availableTools.find(item => item.id === effectiveCliId),
+    [availableTools, effectiveCliId]
+  );
 
   const addEnv = () => setEnvPairs(p => [...p, { k: '', v: '' }]);
   const removeEnv = (i: number) => setEnvPairs(p => p.filter((_, idx) => idx !== i));
   const updateEnv = (i: number, field: 'k' | 'v', val: string) =>
-    setEnvPairs(p => p.map((e, idx) => idx === i ? { ...e, [field]: val } : e));
+    setEnvPairs(p => p.map((e, idx) => (idx === i ? { ...e, [field]: val } : e)));
 
-  useEffect(() => {
-    getGlobalEnvVars().then(setGlobalVars).catch(console.error);
-  }, []);
+  const handleEnvKeyPaste = (index: number, e: React.ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData?.getData('text') || '';
+    if (!text) return;
+    const isMultiLine = text.includes('\n') || text.includes('\r');
+    const looksLikeAssignment = /^\s*(?:export\s+|\$env:|set\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=/.test(text);
+    if (!isMultiLine && !(looksLikeAssignment && !envPairs[index]?.v)) {
+      return;
+    }
+
+    const parsed = parseEnvText(text);
+    if (parsed.length === 0) return;
+    e.preventDefault();
+    setEnvPairs(prev => mergeEnvPairLists(prev, parsed, index));
+    toast.success(t('temp.toast.envParsed', { count: parsed.length }));
+  };
+
+  const handleApplyBulkEnv = () => {
+    const parsed = parseEnvText(bulkEnvText);
+    if (parsed.length === 0) return;
+    setEnvPairs(prev => mergeEnvPairLists(prev, parsed));
+    setBulkEnvText('');
+    setShowBulkPaste(false);
+    toast.success(t('temp.toast.envParsed', { count: parsed.length }));
+  };
 
   const handleSave = async () => {
-    if (!name.trim()) { toast.error(t('temp.toast.fieldsRequired')); return; }
-    if (!cliId) { toast.error(t('temp.modal.selectTool')); return; }
+    if (!name.trim()) {
+      toast.error(t('temp.toast.fieldsRequired'));
+      return;
+    }
+
+    let resolvedCliId = effectiveCliId;
+    if (!template && toolInputMode === 'manual') {
+      const cmd = manualCommand.trim();
+      if (!cmd) {
+        toast.error(t('temp.toast.manualCmdRequired'));
+        return;
+      }
+      setSaving(true);
+      try {
+        const resolved = await resolveOrRegisterCliTool(cmd);
+        resolvedCliId = resolved.id;
+        window.dispatchEvent(new Event('loom-refresh-data'));
+      } catch (err) {
+        setSaving(false);
+        toast.error(
+          t('temp.toast.toolResolveFailed', {
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+        return;
+      }
+    } else if (!resolvedCliId) {
+      toast.error(t('temp.modal.selectTool'));
+      return;
+    }
+
     setSaving(true);
     try {
-      const args = argsStr.trim() ? argsStr.trim().split(/\s+/) : [];
+      const args = argsStr.trim() ? splitCommandLine(argsStr.trim()) : [];
       const env: Record<string, string> = {};
       for (const { k, v } of envPairs) {
         if (k.trim()) env[k.trim()] = v;
       }
       if (template) {
-        await updateTemplate(template.id, name.trim(), args, env, selectedGlobalVarIds, undefined, envMode);
+        await updateTemplate(template.id, name.trim(), args, env, [], template.pwd, envMode);
       } else {
-        await createTemplate(cliId, name.trim(), args, env, selectedGlobalVarIds, undefined, envMode);
+        await createTemplate(resolvedCliId, name.trim(), args, env, [], undefined, envMode);
       }
       onSave();
       onClose();
@@ -74,360 +255,300 @@ export function TemplateModal({
     }
   };
 
-  // Generate real-time execution preview
-  const getPreview = () => {
-    const selectedToolObj = tools.find(t => t.id === cliId);
-    const exeName = selectedToolObj ? selectedToolObj.name : 'cli-tool';
-    
-    const toolArgs = selectedToolObj?.custom_args ?? [];
-    const templateArgs = argsStr.trim() ? argsStr.trim().split(/\s+/) : [];
+  const preview = useMemo(() => {
+    const exeName =
+      !template && toolInputMode === 'manual'
+        ? (manualCommand.trim() || 'command')
+        : (selectedToolObj?.name || 'cli-tool');
+
+    const toolArgs = !template && toolInputMode === 'manual' ? [] : (selectedToolObj?.custom_args ?? []);
+    const templateArgs = argsStr.trim() ? splitCommandLine(argsStr.trim()) : [];
     const mergedArgs = mergeCliArgs(toolArgs, templateArgs);
     const finalArgs = mergedArgs.length > 0 ? ` ${mergedArgs.join(' ')}` : '';
-    
-    // Gather environments (both custom and active global env vars)
-    const activeGlobalVars = globalVars.filter(gv => selectedGlobalVarIds.includes(gv.id));
+
     const activeEnvs: string[] = [];
-    
-    activeGlobalVars.forEach(gv => {
-      activeEnvs.push(`${gv.key}=${gv.value}`);
-    });
-    
-    envPairs.forEach(pair => {
-      if (pair.k.trim()) {
-        activeEnvs.push(`${pair.k.trim()}=${pair.v}`);
+    for (const pair of envPairs) {
+      const k = pair.k.trim();
+      if (k) {
+        activeEnvs.push(`${k}=${maskSensitiveEnvValue(k, pair.v)}`);
       }
-    });
-    
-    return { pwd: '', envs: activeEnvs, exeName, finalArgs };
-  };
+    }
+
+    return { envs: activeEnvs, exeName, finalArgs };
+  }, [template, toolInputMode, manualCommand, selectedToolObj, argsStr, envPairs]);
 
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal template-modal" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
-          <div className="modal-title">{template ? t('temp.modal.editTitle') : t('temp.modal.newTitle')}</div>
-          <button className="btn-icon" onClick={onClose}>✕</button>
+          <div className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <AgentIcon
+              command={!template && toolInputMode === 'manual' ? manualCommand : selectedToolObj?.name}
+              cliPath={!template && toolInputMode === 'manual' ? manualCommand : selectedToolObj?.path}
+              name={name}
+              size={18}
+            />
+            <span>{template ? t('temp.modal.editTitle') : t('temp.modal.newTitle')}</span>
+          </div>
+          <button type="button" className="btn-icon" onClick={onClose} aria-label={t('cat.modal.btn.cancel')}>
+            ✕
+          </button>
         </div>
 
         <div className="modal-body">
-          {/* Single-layer bordered container holding unified general + env fields */}
           <div className="spec-bezel-inner">
-              {/* Row 1: CLI Tool + Template Name */}
-              <div className="template-modal-grid">
-                <div className="form-group">
-                  <label className="form-label">{t('temp.modal.tool')} <span style={{ color: 'var(--accent-red)' }}>*</span></label>
-                  <select className="input" value={cliId} onChange={e => setCliId(e.target.value)} disabled={!!template}>
-                    {tools.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                  </select>
-                </div>
-                <div className="form-group">
-                  <label className="form-label">{t('temp.modal.name')} <span style={{ color: 'var(--accent-red)' }}>*</span></label>
-                  <input className="input" placeholder={t('temp.modal.namePlaceholder')} value={name} onChange={e => setName(e.target.value)} autoFocus />
-                </div>
-              </div>
-
-              {/* Row 2: Run Arguments */}
+            {/* Row 1: CLI 工具选择 / 手动输入命令 + 模板名称 */}
+            <div className="template-modal-grid">
               <div className="form-group">
-                <label className="form-label">{t('temp.card.args')}</label>
-                <input className="input" placeholder={t('temp.modal.argsPlaceholder')} value={argsStr} onChange={e => setArgsStr(e.target.value)} />
-              </div>
-
-              {/* Environment Mode inline toggle */}
-              <div className="template-modal-section-header" style={{ marginTop: 4 }}>
-                <span className="form-label">{t('temp.modal.envTab')}</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{t('proj.launcher.envMode')}</span>
-                  <div className="template-modal-segmented" role="radiogroup" aria-label={t('proj.launcher.envMode')}>
-                    <button
-                      type="button"
-                      className={`template-modal-seg-btn ${envMode === 'inherit' ? 'active' : ''}`}
-                      onClick={() => setEnvMode('inherit')}
-                      title={t('proj.launcher.envMode.inherit')}
-                    >
-                      {t('temp.modal.envMode.inherit')}
-                    </button>
-                    <button
-                      type="button"
-                      className={`template-modal-seg-btn ${envMode === 'isolated' ? 'active' : ''}`}
-                      onClick={() => setEnvMode('isolated')}
-                      title={t('proj.launcher.envMode.isolated')}
-                    >
-                      {t('temp.modal.envMode.isolated')}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Global Env vars — grouped by KEY, mutually exclusive within each group */}
-              <div className="form-group">
-                <div className="template-modal-section-header">
-                  <label className="form-label" title={t('temp.modal.globalEnvsDesc')}>
-                    {t('temp.modal.globalEnvs')}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
+                  <label className="form-label" style={{ margin: 0 }}>
+                    {t('temp.modal.tool')} <span style={{ color: 'var(--accent-red)' }}>*</span>
                   </label>
-                  {globalVars.length > 0 && (
-                    <span style={{ fontSize: 10, color: 'var(--text-tertiary)' }}>
-                      {t('temp.modal.globalEnvsDesc')}
-                    </span>
+                  {!template && (
+                    <div className="template-modal-segmented">
+                      <button
+                        type="button"
+                        className={`template-modal-seg-btn ${toolInputMode === 'select' ? 'active' : ''}`}
+                        onClick={() => setToolInputMode('select')}
+                        disabled={availableTools.length === 0}
+                      >
+                        {t('temp.modal.toolMode.select')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`template-modal-seg-btn ${toolInputMode === 'manual' ? 'active' : ''}`}
+                        onClick={() => setToolInputMode('manual')}
+                      >
+                        {t('temp.modal.toolMode.manual')}
+                      </button>
+                    </div>
                   )}
                 </div>
-                {globalVars.length === 0 ? (
-                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', background: 'var(--bg-elevated)', padding: '7px 10px', borderRadius: 'var(--radius-md)', border: '1px dashed var(--border-subtle)' }}>
-                    {t('temp.modal.noGlobalEnvs')}
-                  </div>
-                ) : (() => {
-                  const grouped = new Map<string, GlobalEnvVar[]>();
-                  for (const gv of globalVars) {
-                    const arr = grouped.get(gv.key) ?? [];
-                    arr.push(gv);
-                    grouped.set(gv.key, arr);
-                  }
-                  return (
-                    <div className="template-modal-global-list">
-                      {Array.from(grouped.entries()).map(([key, values]) => {
-                        const selectedInGroup = values.find(v => selectedGlobalVarIds.includes(v.id));
-                        return (
-                          <div key={key} className="template-modal-env-group">
-                            <div className="template-modal-env-group-head">
-                              <span style={{ fontFamily: 'monospace', fontSize: 11, fontWeight: 700, color: 'var(--accent-purple)' }}>{key}</span>
-                              {values.length > 1 && (
-                                <span style={{ fontSize: 10, color: 'var(--text-tertiary)' }}>{t('env.group.selectOne')}</span>
-                              )}
-                              {selectedInGroup && (
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedGlobalVarIds(p => p.filter(id => id !== selectedInGroup.id))}
-                                  style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-tertiary)', background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px' }}
-                                >
-                                  ✕ {t('env.group.clear')}
-                                </button>
-                              )}
-                            </div>
-                            <div className="template-modal-env-group-chips">
-                              {values.map(gv => {
-                                const checked = selectedGlobalVarIds.includes(gv.id);
-                                return (
-                                  <div
-                                    key={gv.id}
-                                    className={`env-chip ${checked ? 'active' : ''}`}
-                                    onClick={() => {
-                                      setSelectedGlobalVarIds(p => {
-                                        const withoutGroup = p.filter(id => !values.some(v => v.id === id));
-                                        return checked ? withoutGroup : [...withoutGroup, gv.id];
-                                      });
-                                    }}
-                                    title={`${gv.key}=${gv.value}${gv.description ? ' — ' + gv.description : ''}`}
-                                    style={{ maxWidth: 200 }}
-                                  >
-                                    <span className="env-chip-check">✓</span>
-                                    <span style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                      {gv.value || <em style={{ color: 'var(--text-tertiary)' }}>(empty)</em>}
-                                    </span>
-                                    {gv.description && (
-                                      <span style={{ color: 'var(--text-tertiary)', fontSize: 10, marginLeft: 2 }}>
-                                        · {gv.description}
-                                      </span>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
-              </div>
 
-              {/* Custom Env vars key-values overrides */}
-              <div className="form-group">
-                <div className="template-modal-section-header">
-                  <label className="form-label" style={{ margin: 0 }}>{t('temp.card.envs')}</label>
-                  <button type="button" className="btn btn-ghost" onClick={addEnv} style={{ fontSize: 11, padding: '3px 10px' }}>＋ {t('temp.modal.btn.addVar')}</button>
-                </div>
-                {envPairs.length > 0 && (
-                  <div className="template-modal-custom-list">
-                    {envPairs.map((pair, i) => (
-                      <div key={i} className="form-row" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <input className="input" placeholder={t('env.placeholder.keyName')} value={pair.k} onChange={e => updateEnv(i, 'k', e.target.value)} style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }} />
-                        <span style={{ color: 'var(--text-tertiary)', fontSize: 14, flexShrink: 0 }}>=</span>
-                        <input className="input" placeholder={t('env.placeholder.keyValue')} value={pair.v} onChange={e => updateEnv(i, 'v', e.target.value)} style={{ flex: 1.5, fontFamily: 'monospace', fontSize: 12 }} />
-                        <button type="button" className="btn-icon" onClick={() => removeEnv(i)} style={{ color: 'var(--accent-red)', flexShrink: 0, border: 'none', background: 'transparent' }}>✕</button>
-                      </div>
-                    ))}
+                {toolInputMode === 'select' || !!template ? (
+                  <div className="template-tool-picker-row">
+                    <span className="template-tool-preview-badge">
+                      <AgentIcon
+                        command={selectedToolObj?.name}
+                        cliPath={selectedToolObj?.path}
+                        name={name}
+                        size={18}
+                      />
+                    </span>
+                    <select
+                      className="input"
+                      value={effectiveCliId}
+                      onChange={e => setCliId(e.target.value)}
+                      disabled={!!template}
+                      style={{ flex: 1 }}
+                    >
+                      {availableTools.map(toolItem => (
+                        <option key={toolItem.id} value={toolItem.id}>
+                          {toolItem.alias ? `${toolItem.name} (${toolItem.alias})` : toolItem.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div className="template-tool-picker-row">
+                      <span className="template-tool-preview-badge">
+                        <AgentIcon command={manualCommand} cliPath={manualCommand} name={name} size={18} />
+                      </span>
+                      <input
+                        className="input"
+                        style={{ flex: 1, fontFamily: 'monospace' }}
+                        placeholder={t('temp.modal.manualCmdPlaceholder')}
+                        value={manualCommand}
+                        onChange={e => setManualCommand(e.target.value)}
+                      />
+                    </div>
+                    <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
+                      {t('temp.modal.manualCmdHint')}
+                    </span>
                   </div>
                 )}
               </div>
+
+              <div className="form-group">
+                <label className="form-label">
+                  {t('temp.modal.name')} <span style={{ color: 'var(--accent-red)' }}>*</span>
+                </label>
+                <input
+                  className="input"
+                  placeholder={t('temp.modal.namePlaceholder')}
+                  value={name}
+                  onChange={e => setName(e.target.value)}
+                  autoFocus
+                />
+              </div>
+            </div>
+
+            {/* Row 2: Run Arguments */}
+            <div className="form-group">
+              <label className="form-label">{t('temp.card.args')}</label>
+              <input
+                className="input"
+                placeholder={t('temp.modal.argsPlaceholder')}
+                value={argsStr}
+                onChange={e => setArgsStr(e.target.value)}
+              />
+            </div>
+
+            {/* Environment Mode inline toggle */}
+            <div className="template-modal-section-header" style={{ marginTop: 4 }}>
+              <span className="form-label">{t('temp.modal.envTab')}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
+                  {t('proj.launcher.envMode')}
+                </span>
+                <div className="template-modal-segmented" role="radiogroup" aria-label={t('proj.launcher.envMode')}>
+                  <button
+                    type="button"
+                    className={`template-modal-seg-btn ${envMode === 'inherit' ? 'active' : ''}`}
+                    onClick={() => setEnvMode('inherit')}
+                    title={t('proj.launcher.envMode.inherit')}
+                  >
+                    {t('temp.modal.envMode.inherit')}
+                  </button>
+                  <button
+                    type="button"
+                    className={`template-modal-seg-btn ${envMode === 'isolated' ? 'active' : ''}`}
+                    onClick={() => setEnvMode('isolated')}
+                    title={t('proj.launcher.envMode.isolated')}
+                  >
+                    {t('temp.modal.envMode.isolated')}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Direct Env vars editing + bulk multi-line .env paste */}
+            <div className="form-group">
+              <div className="template-modal-section-header">
+                <label className="form-label" style={{ margin: 0 }}>
+                  {t('temp.card.envs')}
+                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setShowBulkPaste(v => !v)}
+                    style={{ fontSize: 11, padding: '3px 10px' }}
+                  >
+                    {t('temp.modal.btn.pasteEnv')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={addEnv}
+                    style={{ fontSize: 11, padding: '3px 10px' }}
+                  >
+                    + {t('temp.modal.btn.addVar')}
+                  </button>
+                </div>
+              </div>
+
+              {showBulkPaste && (
+                <div className="template-env-paste-box">
+                  <textarea
+                    className="input template-env-paste-textarea"
+                    placeholder={t('temp.modal.pasteEnvPlaceholder')}
+                    value={bulkEnvText}
+                    onChange={e => setBulkEnvText(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => setShowBulkPaste(false)}
+                      style={{ fontSize: 11, padding: '4px 10px' }}
+                    >
+                      {t('cat.modal.btn.cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={handleApplyBulkEnv}
+                      disabled={!bulkEnvText.trim()}
+                      style={{ fontSize: 11, padding: '4px 12px' }}
+                    >
+                      {t('temp.modal.btn.applyPaste')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {envPairs.length > 0 && (
+                <div className="template-modal-custom-list">
+                  {envPairs.map((pair, i) => (
+                    <div key={i} className="form-row" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <input
+                        className="input"
+                        placeholder={t('env.placeholder.keyName')}
+                        value={pair.k}
+                        onChange={e => updateEnv(i, 'k', e.target.value)}
+                        onPaste={e => handleEnvKeyPaste(i, e)}
+                        style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }}
+                      />
+                      <span style={{ color: 'var(--text-tertiary)', fontSize: 14, flexShrink: 0 }}>=</span>
+                      <input
+                        className="input"
+                        placeholder={t('env.placeholder.keyValue')}
+                        value={pair.v}
+                        onChange={e => updateEnv(i, 'v', e.target.value)}
+                        style={{ flex: 1.5, fontFamily: 'monospace', fontSize: 12 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        onClick={() => removeEnv(i)}
+                        style={{ color: 'var(--accent-red)', flexShrink: 0, border: 'none', background: 'transparent' }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Live Execution Preview Terminal */}
           <div className="spec-preview-terminal">
-              <div className="spec-preview-terminal-header">
-                <div className="spec-terminal-dot red" />
-                <div className="spec-terminal-dot yellow" />
-                <div className="spec-terminal-dot green" />
-                <div className="spec-preview-terminal-title">{t('temp.modal.preview')}</div>
-              </div>
-              <div className="spec-preview-cmd-line">
-                {(() => {
-                  const preview = getPreview();
-                  return (
-                    <>
-                      {preview.pwd && (
-                        <>
-                          <span className="spec-preview-dim">cd {preview.pwd} &&</span>{' '}
-                        </>
-                      )}
-                      {preview.envs.map(e => (
-                        <span key={e} className="spec-preview-env">{e}{' '}</span>
-                      ))}
-                      <span className="spec-preview-cmd">{preview.exeName}{preview.finalArgs}</span>
-                    </>
-                  );
-                })()}
-              </div>
+            <div className="spec-preview-terminal-header">
+              <div className="spec-terminal-dot red" />
+              <div className="spec-terminal-dot yellow" />
+              <div className="spec-terminal-dot green" />
+              <div className="spec-preview-terminal-title">{t('temp.modal.preview')}</div>
             </div>
+            <div className="spec-preview-cmd-line">
+              {preview.envs.map(e => (
+                <span key={e} className="spec-preview-env">
+                  {e}{' '}
+                </span>
+              ))}
+              <span className="spec-preview-cmd">
+                {preview.exeName}
+                {preview.finalArgs}
+              </span>
+            </div>
+          </div>
         </div>
 
         <div className="modal-footer">
-          <button className="btn btn-ghost" onClick={onClose}>{t('cat.modal.btn.cancel')}</button>
-          <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
-            {saving ? t('temp.modal.btn.saving') : template ? t('temp.modal.btn.save') : t('temp.modal.btn.creating')}
+          <button type="button" className="btn btn-ghost" onClick={onClose}>
+            {t('cat.modal.btn.cancel')}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saving}>
+            {saving
+              ? (template ? t('temp.modal.btn.saving') : t('temp.modal.btn.creating'))
+              : template
+                ? t('temp.modal.btn.save')
+                : t('temp.modal.btn.create')}
           </button>
         </div>
       </div>
-    </div>
-  );
-}
-
-export default function TemplatesPage({ tools, onInstanceLaunched }: Props) {
-  const { t } = useI18n();
-  const [templates, setTemplates] = useState<Template[]>([]);
-  const [showModal, setShowModal] = useState(false);
-  const [editingTemplate, setEditingTemplate] = useState<Template | undefined>();
-  const [launching, setLaunching] = useState<string | null>(null);
-  const toast = useToast();
-  const dialog = useDialog();
-
-  const load = useCallback(async () => {
-    try { setTemplates(await getTemplates()); } catch { toast.error(t('temp.toast.launchFailed')); }
-  }, [toast, t]);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    load();
-    window.addEventListener('loom-refresh-data', load);
-    return () => window.removeEventListener('loom-refresh-data', load);
-  }, [load]);
-
-  const handleDelete = async (id: string, name: string) => {
-    const ok = await dialog.confirm({ message: t('temp.confirm.delete', { name }), danger: true });
-    if (!ok) return;
-    try { await deleteTemplate(id); load(); toast.success(t('temp.toast.deleted')); } catch { toast.error(t('cat.toast.deleteFailed')); }
-  };
-
-  const handleRun = async (tpl: Template) => {
-    const tool = tools.find(t => t.id === tpl.cli_id);
-    if (!tool) { toast.error(t('temp.modal.selectTool')); return; }
-    setLaunching(tpl.id);
-    try {
-      const instanceId = await runCliTemplate(tpl.id);
-      onInstanceLaunched(instanceId, tpl, tool);
-      toast.success(t('temp.toast.launched') + ': ' + tpl.name);
-    } catch {
-      toast.error(t('temp.toast.launchFailed'));
-    } finally {
-      setLaunching(null);
-    }
-  };
-
-  const getToolName = (cliId: string) => tools.find(t => t.id === cliId)?.name ?? '?';
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="page-header">
-        <div>
-          <div className="page-title">{t('temp.title')}</div>
-          <div className="page-subtitle">{t('temp.desc')}</div>
-        </div>
-        <button className="btn btn-primary" onClick={() => { setEditingTemplate(undefined); setShowModal(true); }} style={{ fontSize: 12 }} disabled={tools.length === 0}>
-          <span>＋</span> {t('temp.btn.new')}
-        </button>
-      </div>
-
-      <div className="page-body">
-        {templates.length === 0 ? (
-          <div className="empty-state">
-            <div className="empty-state-icon">▶</div>
-            <div className="empty-state-title">{t('temp.empty.noTemps')}</div>
-            <div className="empty-state-desc">{t('temp.empty.desc')}</div>
-            <button className="btn btn-primary" onClick={() => setShowModal(true)} disabled={tools.length === 0}>＋ {t('temp.empty.btn.createFirst')}</button>
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {templates.map((tpl, i) => (
-              <div key={tpl.id} className="card-outer" style={{ animationDelay: `${i * 30}ms`, animation: 'fadeSlideIn 400ms cubic-bezier(0.16,1,0.3,1) both' }}>
-                <div className="card-inner" style={{ padding: '14px 18px' }}>
-                  <div className="flex items-center justify-between" style={{ marginBottom: 8 }}>
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>{tpl.name}</span>
-                      <span className="badge badge-purple" style={{ fontSize: 10 }}>{getToolName(tpl.cli_id)}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        className="btn btn-success"
-                        onClick={() => handleRun(tpl)}
-                        disabled={launching === tpl.id}
-                        style={{ fontSize: 12, padding: '5px 12px' }}
-                      >
-                        {launching === tpl.id ? <span className="scan-spinner" style={{ width: 12, height: 12 }} /> : '▶'}
-                        {launching === tpl.id ? t('temp.modal.btn.creating') : t('temp.card.btn.run')}
-                      </button>
-                      <button className="btn-icon" title={t('temp.card.btn.edit')} onClick={() => { setEditingTemplate(tpl); setShowModal(true); }}>✎</button>
-                      <button className="btn-icon" title={t('temp.card.btn.delete')} onClick={() => handleDelete(tpl.id, tpl.name)} style={{ color: 'var(--accent-red)', borderColor: 'rgba(239,68,68,0.2)', background: 'rgba(239,68,68,0.07)' }}>✕</button>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 20px', fontSize: 12, color: 'var(--text-tertiary)' }}>
-                    {tpl.args.length > 0 && (
-                      <span style={{ fontFamily: 'monospace', fontSize: 11 }}>
-                        <span style={{ color: 'var(--accent-emerald)', marginRight: 4 }}>{t('temp.card.args')}:</span>
-                        {tpl.args.join(' ')}
-                      </span>
-                    )}
-                    {tpl.pwd && (
-                      <span style={{ fontFamily: 'monospace', fontSize: 11 }}>
-                        <span style={{ color: 'var(--accent-amber)', marginRight: 4 }}>{t('temp.card.pwd')}:</span>
-                        {tpl.pwd}
-                      </span>
-                    )}
-                    {Object.keys(tpl.env).length > 0 && (
-                      <span style={{ fontSize: 11 }}>
-                        <span style={{ color: 'var(--accent-blue)', marginRight: 4 }}>{t('temp.card.envs')}:</span>
-                        {Object.keys(tpl.env).join(', ')}
-                      </span>
-                    )}
-                    {tpl.last_run && (
-                      <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-tertiary)' }}>
-                        {t('temp.card.lastRun')}: {new Date(parseInt(tpl.last_run) * 1000).toLocaleString()}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {showModal && (
-        <TemplateModal
-          tools={tools}
-          template={editingTemplate}
-          onClose={() => { setShowModal(false); setEditingTemplate(undefined); }}
-          onSave={load}
-        />
-      )}
     </div>
   );
 }

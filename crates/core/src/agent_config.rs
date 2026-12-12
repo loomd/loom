@@ -85,16 +85,19 @@ pub fn resolve_scoop_shim(path: &str) -> String {
     path.to_string()
 }
 
-fn check_executable(name: &str) -> Option<String> {
-    // Windows 上优先匹配带可执行扩展名的 shim（npm 生成的 opencode.cmd / opencode.ps1），
-    // 无扩展名的 bash 脚本无法直接运行且通不过 import_cli_tool 的校验，仅作最后回退。
+pub fn check_executable(name: &str) -> Option<String> {
+    // 仅探测已知命令名在 PATH 中的可执行文件（静态存在性检查，绝不执行外部二进制）。
+    // Windows 上仅匹配可被 import_cli_tool 接受的扩展名，避免误命中无扩展名 bash shim；
+    // macOS / Linux 上优先匹配无扩展名二进制，同时兼容 .sh 脚本。
+    #[cfg(target_os = "windows")]
     let candidates = [
         format!("{}.exe", name),
         format!("{}.cmd", name),
         format!("{}.bat", name),
         format!("{}.ps1", name),
-        name.to_string(),
     ];
+    #[cfg(not(target_os = "windows"))]
+    let candidates = [name.to_string(), format!("{}.sh", name)];
 
     for dir in search_dirs() {
         for cand in &candidates {

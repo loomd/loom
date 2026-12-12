@@ -225,15 +225,52 @@ const KNOWN_AGENTS: &[&str] = &[
     "omp",
     "pi",
     "claude",
+    "mcode",
+    "zcode",
     "opencode",
     "codex",
     "gemini",
     "agy",
-    "zcode",
-    "grok",
+    "antigravity",
     "copilot",
     "kimi",
     "qwen",
+    "qoder",
+    "qodercli",
+    "trae",
+    "kiro",
+    "kiro-cli",
+    "cursor",
+    "cursor-agent",
+    "windsurf",
+    "cline",
+    "roo",
+    "roocode",
+    "amp",
+    "goose",
+    "openclaw",
+    "devin",
+    "deepseek",
+    "vibe",
+    "mistral",
+    "codebuddy",
+    "workbuddy",
+    "codegeex",
+    "doubao",
+    "perplexity",
+    "aider",
+    "droid",
+    "auggie",
+    "zed",
+    "crush",
+    "cn",
+    "continue",
+    "warp",
+    "hermes",
+    "manus",
+    "ollama",
+    "grok",
+    "ccr",
 ];
 
 fn is_likely_agent(name: &str) -> bool {
@@ -875,11 +912,18 @@ pub fn import_cli_tool(path: String) -> Result<CliTool> {
     }
 
     let is_exe = {
-        if let Some(ext) = p.extension() {
-            let ext = ext.to_string_lossy().to_lowercase();
-            ext == "exe" || ext == "cmd" || ext == "bat" || ext == "ps1"
-        } else {
-            false
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(ext) = p.extension() {
+                let ext = ext.to_string_lossy().to_lowercase();
+                ext == "exe" || ext == "cmd" || ext == "bat" || ext == "ps1"
+            } else {
+                false
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            true
         }
     };
     if !is_exe {
@@ -889,7 +933,7 @@ pub fn import_cli_tool(path: String) -> Result<CliTool> {
     let mut config = load_config()?;
     let path_buf = PathBuf::from(&path);
     if let Some(existing) = config.cli_tools.iter_mut().find(|t| t.path == path_buf) {
-        if !existing.is_agent && (existing.name.to_lowercase().contains("opencode") || existing.name.to_lowercase().contains("claude")) {
+        if !existing.is_agent && (is_likely_agent(&existing.name) || existing.name.to_lowercase().contains("opencode") || existing.name.to_lowercase().contains("claude")) {
             existing.is_agent = true;
             let cloned = existing.clone();
             save_config(&config)?;
@@ -921,6 +965,95 @@ pub fn import_cli_tool(path: String) -> Result<CliTool> {
     config.cli_tools.push(new_tool.clone());
     save_config(&config)?;
     Ok(new_tool)
+}
+
+/// 静态按 KNOWN_AGENTS 白名单无感同步已安装的常见 Agent 工具。
+/// 仅逐一检查固定白名单命令是否存在对应文件（不遍历未知目录、绝不执行外部二进制）。
+pub fn sync_known_agent_tools() -> Result<Vec<CliTool>> {
+    let mut config = load_config()?;
+    let mut dirty = false;
+
+    for &agent in KNOWN_AGENTS {
+        let Some(found_path) = crate::agent_config::check_executable(agent) else {
+            continue;
+        };
+        let resolved_path = PathBuf::from(&found_path);
+
+        if let Some(existing) = config.cli_tools.iter_mut().find(|t| {
+            t.path == resolved_path || t.name.eq_ignore_ascii_case(agent)
+        }) {
+            if !existing.is_agent {
+                existing.is_agent = true;
+                dirty = true;
+            }
+            continue;
+        }
+
+        let name = resolved_path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| agent.to_string());
+
+        config.cli_tools.push(CliTool {
+            id: uuid::Uuid::new_v4().to_string(),
+            name,
+            path: resolved_path,
+            version: String::new(),
+            category_id: None,
+            custom_env: HashMap::new(),
+            custom_args: Vec::new(),
+            is_agent: true,
+            alias: None,
+        });
+        dirty = true;
+    }
+
+    if dirty {
+        save_config(&config)?;
+    }
+
+    Ok(config.cli_tools)
+}
+
+/// 根据用户输入的可执行命令名或完整路径，匹配已有工具或在 PATH 中静态解析并自动注册。
+pub fn resolve_or_register_cli_tool(command_or_path: String) -> Result<CliTool> {
+    let trimmed = command_or_path.trim().trim_matches('"').trim_matches('\'').trim();
+    if trimmed.is_empty() {
+        return Err(StorageError::Validation(i18n::msg("storage.validation.command_empty")));
+    }
+
+    let config = load_config()?;
+    let input_path = PathBuf::from(trimmed);
+    if let Some(existing) = config.cli_tools.iter().find(|t| {
+        t.id == trimmed
+            || t.path == input_path
+            || t.name.eq_ignore_ascii_case(trimmed)
+            || t.alias.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(trimmed))
+    }) {
+        return Ok(existing.clone());
+    }
+
+    if trimmed.contains('/') || trimmed.contains('\\') || input_path.is_file() {
+        return import_cli_tool(trimmed.to_string());
+    }
+
+    let stem = input_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| trimmed.to_string());
+
+    if let Some(found) = crate::agent_config::check_executable(trimmed)
+        .or_else(|| crate::agent_config::check_executable(&stem))
+    {
+        return import_cli_tool(found);
+    }
+
+    Err(StorageError::Validation(i18n::msgf(
+        "storage.validation.command_not_found",
+        &[("command", trimmed)],
+    )))
 }
 
 #[cfg(target_os = "windows")]

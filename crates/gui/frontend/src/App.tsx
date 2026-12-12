@@ -386,8 +386,8 @@ function App() {
 		const handler = (e: Event) => {
 			const detail = (e as CustomEvent<{ target: string }>).detail;
 			if (!detail?.target) return;
-			if (detail.target === "env-vars-section" || detail.target === "templates-section") {
-				setPage("settings");
+			if (detail.target === "templates-section") {
+				setPage("agents");
 			} else if (detail.target === "run-btn") {
 				if (p.projects.length > 0) {
 					setPage("workspace");

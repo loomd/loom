@@ -176,7 +176,8 @@ describe("AgentManagementPage", () => {
     // 验证当前版本展示（opencode 当前版本与最新版本均为 v1.19.3）
     const opencodeVersions = await findAllByText("v1.19.3");
     expect(opencodeVersions.length).toBeGreaterThanOrEqual(1);
-    expect(await findByText("v0.6.10")).toBeDefined();
+    const mcodeVersions = await findAllByText("v0.6.10");
+    expect(mcodeVersions.length).toBeGreaterThanOrEqual(1);
 
     // 验证最新版本与对比结果
     await waitFor(() => {
@@ -648,21 +649,85 @@ describe("AgentManagementPage", () => {
       </TestWrapper>
     );
 
-    // 左侧卡片应同时显示 settings.gemini.json 路径与编辑按钮
-    expect(await findByText("C:\\Users\\test\\.gemini\\antigravity-cli\\settings.gemini.json")).toBeDefined();
-
-    // 选中右侧 Antigravity CLI，右上角应出现编辑 settings.gemini.json 按钮
+    // 当前聚焦 Antigravity CLI 后，左侧头部应展示 settings.gemini.json 编辑按钮
     const agyLabels = await findAllByText("Antigravity CLI");
     fireEvent.click(agyLabels[0]);
 
     const editGeminiBtns = await findAllByText("编辑 settings.gemini.json");
-    expect(editGeminiBtns.length).toBeGreaterThanOrEqual(2);
+    expect(editGeminiBtns.length).toBeGreaterThanOrEqual(1);
     fireEvent.click(editGeminiBtns[editGeminiBtns.length - 1]);
 
     expect(await findByText("编辑 Antigravity CLI (自定义 API) 配置文件")).toBeDefined();
     const editor = (await findByTestId("monaco-editor")) as HTMLTextAreaElement;
     expect(editor.value).toBe("{\"modelProvider\":\"gemini\"}");
     expect(editor.dataset.language).toBe("json");
+  });
+
+  it("选择器卡片展示内置 Agent 图标且右侧预览面板展示对应的模板指令与脱敏环境变量", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "get_agent_discovery_status") {
+        return {
+          agents: [
+            {
+              name: "agy",
+              installed: true,
+              version: "1.5.9",
+              executable_path: "C:\\bin\\agy.cmd",
+              config_path: "C:\\Users\\test\\.gemini\\antigravity-cli\\settings.json",
+              install_command: "irm https://antigravity.google/cli/install.ps1 | iex",
+              download_url: "https://antigravity.google/product/antigravity-cli",
+            },
+          ],
+          npm_installed: true,
+          npm_path: "C:\\bin\\npm.cmd",
+          node_install_command: "winget install NodeJS",
+          node_download_url: "https://nodejs.org",
+        };
+      }
+      if (cmd === "get_cli_tools") {
+        return [
+          {
+            id: "tool-agy",
+            name: "agy",
+            path: "C:\\bin\\agy.cmd",
+            custom_env: {},
+            custom_args: [],
+            is_agent: true,
+          },
+        ];
+      }
+      if (cmd === "get_templates") {
+        return [
+          {
+            id: "tpl-agy",
+            cli_id: "tool-agy",
+            name: "Antigravity 默认",
+            args: ["--dangerously-skip-permissions"],
+            env: {
+              GEMINI_API_KEY: "sk-1234567890abcdef",
+              HTTP_PROXY: "http://127.0.0.1:7890",
+            },
+            env_var_ids: [],
+          },
+        ];
+      }
+      if (cmd === "sync_known_agent_tools") return [];
+      if (cmd === "get_injected_skill_paths") return [];
+      if (cmd === "get_loom_skill_version") return "0.8.25";
+      if (cmd === "get_loom_cli_status") return { installed: true, version: "0.8.25" };
+      return null;
+    });
+
+    const { container, findByText } = render(
+      <TestWrapper>
+        <AgentManagementPage active={true} />
+      </TestWrapper>
+    );
+
+    expect(await findByText("Antigravity 默认")).toBeDefined();
+    expect(container.querySelector('.guide-agent-selector-grid [data-agent-brand="antigravity"]')).toBeTruthy();
+    expect(await findByText("HTTP_PROXY=http://127.0.0.1:7890")).toBeDefined();
+    expect(await findByText("GEMINI_API_KEY=sk-••••ef")).toBeDefined();
   });
 
   it("embedded 模式隐藏顶部窗口控制按钮与侧边栏开关，且内容区与弹窗仍正常工作", async () => {

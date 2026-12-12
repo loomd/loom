@@ -90,7 +90,7 @@ describe("App", () => {
     await vi.waitFor(() => {
       expect(screen.getByText("暂无项目")).toBeInTheDocument();
       expect(screen.getByText("注册新项目")).toBeInTheDocument();
-      expect(screen.getByText("模型配置")).toBeInTheDocument();
+      expect(screen.getByText("Agent 配置")).toBeInTheDocument();
     });
   });
 
@@ -118,16 +118,16 @@ describe("App", () => {
     await act(async () => {});
 
     await vi.waitFor(() => {
-      expect(screen.getByText("模型配置")).toBeInTheDocument();
+      expect(screen.getByText("Agent 配置")).toBeInTheDocument();
     });
 
-    // 侧边栏不应再包含模型配置入口
+    // 侧边栏不应再包含 Agent 配置入口
     const sidebar = container.querySelector("aside.sidebar");
     expect(sidebar).toBeTruthy();
-    expect(sidebar?.textContent).not.toContain("模型配置");
+    expect(sidebar?.textContent).not.toContain("Agent 配置");
 
-    // 点击空状态下的模型配置按钮进入独立模型配置页
-    fireEvent.click(screen.getByText("模型配置"));
+    // 点击空状态下的 Agent 配置按钮进入独立 Agent 配置页
+    fireEvent.click(screen.getByText("Agent 配置"));
 
     await vi.waitFor(() => {
       const agentPageWrapper = screen.getByTestId("agent-management-page").parentElement;

@@ -7,13 +7,11 @@ import { ToastProvider } from "../ToastContext";
 import { DialogProvider } from "../DialogContext";
 import WindowControlButtons from "../components/WindowControlButtons";
 import GeneralSettingsTab from "../pages/settings/GeneralSettingsTab";
-import CliToolsTab from "../pages/settings/CliToolsTab";
 import LibsTab from "../pages/settings/LibsTab";
-import CliToolConfigModal from "../components/CliToolConfigModal";
 import GlobalSkillModal from "../components/GlobalSkillModal";
 import GlobalDocModal from "../components/GlobalDocModal";
 import SettingsPage from "../pages/SettingsPage";
-import type { CliTool, GlobalSkillTemplate, GlobalDocTemplate } from "../types";
+import type { GlobalSkillTemplate, GlobalDocTemplate } from "../types";
 
 // Wrapper to provide i18n and toast context
 function TestWrapper({ children }: { children: React.ReactNode }) {
@@ -30,9 +28,6 @@ function TestWrapper({ children }: { children: React.ReactNode }) {
 function renderWithProviders(ui: React.ReactElement) {
   return render(ui, { wrapper: TestWrapper });
 }
-
-// Mock invoke for components that need it
-import { invoke } from "@tauri-apps/api/core";
 
 describe("WindowControlButtons", () => {
   it("renders maximize and close buttons", () => {
@@ -93,39 +88,6 @@ describe("GeneralSettingsTab", () => {
   });
 });
 
-describe("CliToolsTab", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    (invoke as ReturnType<typeof vi.fn>).mockImplementation(
-      (cmd: string) => {
-        if (cmd === "get_categories") return Promise.resolve([]);
-        return Promise.resolve([]);
-      }
-    );
-  });
-
-  it("renders scan and import buttons", async () => {
-    await act(async () => {
-      renderWithProviders(<CliToolsTab />);
-    });
-    expect(screen.getByText((c: string) => c.includes("刷新列表"))).toBeInTheDocument();
-    expect(screen.getByText((c: string) => c.includes("导入可执行文件"))).toBeInTheDocument();
-  });
-
-  it("refresh button invokes scan_path_env without auto-creating templates", async () => {
-    await act(async () => {
-      renderWithProviders(<CliToolsTab />);
-    });
-    const refreshBtn = screen.getByText((c: string) => c.includes("刷新列表"));
-    await act(async () => {
-      fireEvent.click(refreshBtn);
-    });
-    expect(invoke).toHaveBeenCalledWith("scan_path_env");
-    expect(invoke).not.toHaveBeenCalledWith("scan_path_env_auto_register");
-    expect(invoke).not.toHaveBeenCalledWith("create_agent_templates", expect.anything());
-  });
-});
-
 describe("LibsTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -139,39 +101,6 @@ describe("LibsTab", () => {
     expect(skills.length).toBeGreaterThanOrEqual(1);
     const docs = screen.getAllByText((c: string) => c.includes("规则文档"));
     expect(docs.length).toBeGreaterThanOrEqual(1);
-  });
-});
-
-describe("CliToolConfigModal", () => {
-  const mockTool: CliTool = {
-    id: "tool-1",
-    name: "test-tool",
-    path: "/usr/bin/test",
-    version: "1.0.0",
-    custom_env: {},
-    custom_args: [],
-    is_agent: false,
-  };
-
-  it("renders modal with tool info", async () => {
-    await act(async () => {
-      renderWithProviders(
-        <CliToolConfigModal tool={mockTool} onClose={vi.fn()} onSave={vi.fn()} />
-      );
-    });
-    expect(screen.getByText((c: string) => c.includes("配置"))).toBeInTheDocument();
-  });
-
-  it("calls onClose when overlay clicked", async () => {
-    const onClose = vi.fn();
-    const { container } = await act(async () => {
-      return renderWithProviders(
-        <CliToolConfigModal tool={mockTool} onClose={onClose} onSave={vi.fn()} />
-      );
-    });
-    const overlay = container.querySelector(".modal-overlay");
-    if (overlay) fireEvent.click(overlay);
-    expect(onClose).toHaveBeenCalled();
   });
 });
 
@@ -251,14 +180,14 @@ describe("SettingsPage", () => {
     expect(titles.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("renders all 4 tab buttons", async () => {
+  it("renders only general and libs tab buttons without tools or env tabs", async () => {
     await act(async () => {
       renderWithProviders(<SettingsPage {...defaultProps} />);
     });
     expect(screen.getByText((c: string) => c.includes("配置选项"))).toBeInTheDocument();
-    expect(screen.getByText((c: string) => c.includes("Agent 工具"))).toBeInTheDocument();
-    expect(screen.getByText((c: string) => c.includes("环境变量"))).toBeInTheDocument();
     expect(screen.getByText((c: string) => c.includes("模版库管理"))).toBeInTheDocument();
+    expect(screen.queryByText((c: string) => c.includes("Agent 工具"))).not.toBeInTheDocument();
+    expect(screen.queryByText((c: string) => c.includes("环境变量"))).not.toBeInTheDocument();
   });
 
   it("shows general tab by default", async () => {
@@ -266,24 +195,6 @@ describe("SettingsPage", () => {
       renderWithProviders(<SettingsPage {...defaultProps} />);
     });
     expect(screen.getByText("界面主题")).toBeInTheDocument();
-  });
-
-  it("switches to tools tab on click", async () => {
-    await act(async () => {
-      renderWithProviders(<SettingsPage {...defaultProps} />);
-    });
-    const toolsTab = screen.getByText((c: string) => c.includes("Agent 工具"));
-    await act(async () => { fireEvent.click(toolsTab); });
-    expect(screen.getByText((c: string) => c.includes("刷新列表"))).toBeInTheDocument();
-  });
-
-  it("switches to env tab on click", async () => {
-    await act(async () => {
-      renderWithProviders(<SettingsPage {...defaultProps} />);
-    });
-    const envTab = screen.getByText((c: string) => c.includes("环境变量"));
-    await act(async () => { fireEvent.click(envTab); });
-    expect(screen.getByText("全局环境变量")).toBeInTheDocument();
   });
 
   it("switches to libs tab on click", async () => {

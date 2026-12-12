@@ -101,6 +101,8 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ("storage.validation.file_not_exists", "文件不存在: {path}", "File does not exist: {path}"),
     ("storage.validation.path_not_file", "路径不是文件: {path}", "Path is not a file: {path}"),
     ("storage.validation.file_not_executable", "文件不可执行: {path}", "File is not executable: {path}"),
+    ("storage.validation.command_empty", "命令名称或路径不能为空", "Command name or path cannot be empty"),
+    ("storage.validation.command_not_found", "未在环境变量或指定路径找到可执行命令: {command}", "Executable command not found in PATH or specified path: {command}"),
     ("storage.validation.directory_not_exists", "目录不存在: {path}", "Directory does not exist: {path}"),
     ("storage.validation.category_name_empty", "分类名称不能为空", "Category name cannot be empty"),
     ("storage.validation.category_name_too_long", "分类名称过长", "Category name is too long"),

@@ -438,6 +438,12 @@ export function useWorkspaceData(
     };
   }, [templateContextMenu]);
 
+  const handleOpenCreateTemplate = () => {
+    setTemplateContextMenu(null);
+    setEditingTemplate(null);
+    setShowEditTemplateModal(true);
+  };
+
   const handleOpenEditTemplate = (tpl: Template) => {
     setTemplateContextMenu(null);
     setEditingTemplate(tpl);
@@ -627,6 +633,7 @@ export function useWorkspaceData(
     handleCloseContextMenu,
     handleTemplateContextMenu,
     handleCloseTemplateContextMenu,
+    handleOpenCreateTemplate,
     handleOpenEditTemplate,
     handleSetTemplateColor,
     handleDuplicateTemplate,

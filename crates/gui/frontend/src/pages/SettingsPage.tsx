@@ -1,10 +1,8 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { useI18n } from "../I18nContext";
 import WindowControlButtons from "../components/WindowControlButtons";
 import GeneralSettingsTab from "./settings/GeneralSettingsTab";
-import CliToolsTab from "./settings/CliToolsTab";
 import LibsTab from "./settings/LibsTab";
-import EnvVarsPage from "./EnvVarsPage";
 import type { DownloadProgress } from "../hooks/useUpdateChecker";
 interface Props {
 	theme: "day" | "gray";
@@ -60,7 +58,7 @@ interface Props {
 	onToggleSidebar?: () => void;
 }
 
-type Tab = "general" | "tools" | "env" | "libs";
+type Tab = "general" | "libs";
 
 export default function SettingsPage({
 	theme,
@@ -111,16 +109,6 @@ export default function SettingsPage({
 }: Props) {
 	const { t } = useI18n();
 	const [activeSubTab, setActiveSubTab] = useState<Tab>("general");
-
-	useEffect(() => {
-		const handler = (e: Event) => {
-			const detail = (e as CustomEvent<{ target: string }>).detail;
-			if (detail?.target === "env-vars-section") setActiveSubTab("env");
-			else if (detail?.target === "templates-section") setActiveSubTab("tools");
-		};
-		window.addEventListener("tour-navigate", handler);
-		return () => window.removeEventListener("tour-navigate", handler);
-	}, []);
 	return (
 		<div
 			style={{
@@ -169,33 +157,6 @@ export default function SettingsPage({
 						<button
 							type="button"
 							role="tab"
-							aria-selected={activeSubTab === "tools"}
-							className={`settings-nav-tab ${activeSubTab === "tools" ? "active" : ""}`}
-							onClick={() => setActiveSubTab("tools")}
-						>
-							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-								<polyline points="4 17 10 11 4 5" />
-								<line x1="12" y1="19" x2="20" y2="19" />
-							</svg>
-							<span>{t("settings.tab.tools")}</span>
-						</button>
-						<button
-							type="button"
-							role="tab"
-							aria-selected={activeSubTab === "env"}
-							data-tour-target="env-vars-section"
-							className={`settings-nav-tab ${activeSubTab === "env" ? "active" : ""}`}
-							onClick={() => setActiveSubTab("env")}
-						>
-							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-								<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1" />
-								<path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1" />
-							</svg>
-							<span>{t("settings.tab.env")}</span>
-						</button>
-						<button
-							type="button"
-							role="tab"
 							aria-selected={activeSubTab === "libs"}
 							className={`settings-nav-tab ${activeSubTab === "libs" ? "active" : ""}`}
 							onClick={() => setActiveSubTab("libs")}
@@ -221,7 +182,7 @@ export default function SettingsPage({
 				style={{
 					flexGrow: 1,
 					minHeight: 0,
-					overflowY: activeSubTab === "tools" || activeSubTab === "env" ? "hidden" : "auto",
+					overflowY: "auto",
 				}}
 			>
 				{activeSubTab === "general" && (
@@ -271,8 +232,6 @@ export default function SettingsPage({
 						onHermesEnabledChange={onHermesEnabledChange}
 					/>
 				)}
-				{activeSubTab === "tools" && <CliToolsTab />}
-				{activeSubTab === "env" && <EnvVarsPage />}
 				{activeSubTab === "libs" && <LibsTab />}
 			</div>
 		</div>

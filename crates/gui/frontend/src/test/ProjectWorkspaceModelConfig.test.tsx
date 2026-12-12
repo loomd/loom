@@ -113,17 +113,17 @@ describe("ProjectWorkspace 模型配置派生入口与单例 Tab", () => {
       b.textContent?.trim()
     );
     const blankIdx = launcherButtons.indexOf("空白终端");
-    const modelConfigIdx = launcherButtons.indexOf("模型配置");
+    const modelConfigIdx = launcherButtons.indexOf("Agent 配置");
     const skillsIdx = launcherButtons.indexOf("技能管理");
 
     expect(blankIdx).toBeGreaterThanOrEqual(0);
     expect(modelConfigIdx).toBe(blankIdx + 1);
     expect(skillsIdx).toBe(modelConfigIdx + 1);
 
-    // 初始未打开模型配置 Tab 时不挂载 AgentManagementPage
+    // 初始未打开 Agent 配置 Tab 时不挂载 AgentManagementPage
     expect(screen.queryByTestId("embedded-agent-management")).toBeNull();
 
-    // 点击派生列表中的“模型配置”
+    // 点击派生列表中的“Agent 配置”
     const modelConfigLauncherBtn = templatesSection.querySelectorAll("button")[modelConfigIdx];
     fireEvent.click(modelConfigLauncherBtn);
 
@@ -131,32 +131,32 @@ describe("ProjectWorkspace 模型配置派生入口与单例 Tab", () => {
     expect(agentPage.getAttribute("data-embedded")).toBe("true");
     expect(agentPage.getAttribute("data-active")).toBe("true");
 
-    // 顶部 Tab 栏应存在 1 个“模型配置”Tab
+    // 顶部 Tab 栏应存在 1 个“Agent 配置”Tab
     const tabItems = Array.from(container.querySelectorAll(".workspace-tab-item"));
-    const modelConfigTabs = tabItems.filter((el) => el.textContent?.includes("模型配置"));
+    const modelConfigTabs = tabItems.filter((el) => el.textContent?.includes("Agent 配置"));
     expect(modelConfigTabs.length).toBe(1);
     expect(modelConfigTabs[0].classList.contains("active")).toBe(true);
 
-    // 切回概览后再点“模型配置”，应复用同一 Tab 而非新建第二个
+    // 切回概览后再点“Agent 配置”，应复用同一 Tab 而非新建第二个
     const overviewTab = tabItems.find((el) => el.textContent?.includes("概览"))!;
     fireEvent.click(overviewTab);
     expect(agentPage.getAttribute("data-active")).toBe("false");
 
     fireEvent.click(modelConfigLauncherBtn);
     const tabsAfterSecondClick = Array.from(container.querySelectorAll(".workspace-tab-item")).filter(
-      (el) => el.textContent?.includes("模型配置")
+      (el) => el.textContent?.includes("Agent 配置")
     );
     expect(tabsAfterSecondClick.length).toBe(1);
     expect(tabsAfterSecondClick[0].classList.contains("active")).toBe(true);
     expect(agentPage.getAttribute("data-active")).toBe("true");
 
-    // 通过模型配置页触发安装命令，应在当前项目中新建终端
+    // 通过 Agent 配置页触发安装命令，应在当前项目中新建终端
     fireEvent.click(screen.getByText("trigger-install-cmd"));
     expect(screen.getByTestId("terminal-panel").getAttribute("data-count")).toBe("1");
 
-    // 关闭模型配置 Tab 后，AgentManagementPage 应卸载
+    // 关闭 Agent 配置 Tab 后，AgentManagementPage 应卸载
     const currentModelConfigTab = Array.from(container.querySelectorAll(".workspace-tab-item")).find(
-      (el) => el.textContent?.includes("模型配置")
+      (el) => el.textContent?.includes("Agent 配置")
     )!;
     const closeBtn = currentModelConfigTab.querySelector(".tab-close-icon")!;
     fireEvent.click(closeBtn);
