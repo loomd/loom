@@ -1,0 +1,195 @@
+import React from 'react';
+import { render, act } from '@testing-library/react';
+import { screen, fireEvent } from '@testing-library/dom';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
+import { I18nProvider } from '../I18nContext';
+import { ToastProvider } from '../ToastContext';
+import { DialogProvider } from '../DialogContext';
+import { TemplateModal } from '../pages/TemplatesPage';
+import type { CliTool, Template } from '../types';
+
+function TestWrapper({ children }: { children: React.ReactNode }) {
+  return (
+    <I18nProvider>
+      <ToastProvider>
+        <DialogProvider>{children}</DialogProvider>
+      </ToastProvider>
+    </I18nProvider>
+  );
+}
+
+describe('TemplateModal', () => {
+  const mockTool: CliTool = {
+    id: 'tool-claude',
+    name: 'claude',
+    path: 'C:\\bin\\claude.cmd',
+    version: '1.0.0',
+    custom_env: {},
+    custom_args: [],
+    is_agent: true,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('silently syncs known agent tools on open and removes global env picker', async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === 'sync_known_agent_tools') return [mockTool];
+      if (cmd === 'get_global_env_vars') return [];
+      return null;
+    });
+
+    await act(async () => {
+      render(
+        <TestWrapper>
+          <TemplateModal tools={[]} onSave={vi.fn()} onClose={vi.fn()} />
+        </TestWrapper>
+      );
+    });
+
+    expect(invoke).toHaveBeenCalledWith('sync_known_agent_tools');
+    expect(screen.queryByText('关联全局环境变量')).not.toBeInTheDocument();
+  });
+
+  it('merges legacy env_var_ids inline and saves cleared envVarIds', async () => {
+    const legacyTpl: Template = {
+      id: 'tpl-1',
+      name: 'Legacy Claude',
+      cli_id: 'tool-claude',
+      args: ['--verbose'],
+      env: { LOCAL_KEY: 'local-val' },
+      env_var_ids: ['gv-1'],
+    };
+
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === 'sync_known_agent_tools') return [mockTool];
+      if (cmd === 'get_global_env_vars') {
+        return [{ id: 'gv-1', key: 'LEGACY_TOKEN', value: 'legacy-secret', description: 'old' }];
+      }
+      if (cmd === 'update_template') return { ...legacyTpl, env_var_ids: [] };
+      return null;
+    });
+
+    const onSave = vi.fn();
+    await act(async () => {
+      render(
+        <TestWrapper>
+          <TemplateModal template={legacyTpl} tools={[mockTool]} onSave={onSave} onClose={vi.fn()} />
+        </TestWrapper>
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(screen.getByDisplayValue('LEGACY_TOKEN')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('legacy-secret')).toBeInTheDocument();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('保存'));
+    });
+
+    expect(invoke).toHaveBeenCalledWith('update_template', {
+      templateId: 'tpl-1',
+      name: 'Legacy Claude',
+      args: ['--verbose'],
+      env: {
+        LEGACY_TOKEN: 'legacy-secret',
+        LOCAL_KEY: 'local-val',
+      },
+      envVarIds: [],
+      pwd: undefined,
+      envMode: 'inherit',
+    });
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports manual command entry via resolve_or_register_cli_tool and bulk .env paste splitting', async () => {
+    const manualTool: CliTool = {
+      id: 'tool-custom',
+      name: 'custom-agent',
+      path: 'C:\\tools\\custom-agent.exe',
+      version: '1.0.0',
+      custom_env: {},
+      custom_args: [],
+      is_agent: false,
+    };
+
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === 'sync_known_agent_tools') return [mockTool];
+      if (cmd === 'resolve_or_register_cli_tool') return manualTool;
+      if (cmd === 'create_template') {
+        return {
+          id: 'tpl-new',
+          name: 'Custom Launch',
+          cli_id: 'tool-custom',
+          args: [],
+          env: {},
+          env_var_ids: [],
+        };
+      }
+      return null;
+    });
+
+    const onSave = vi.fn();
+    await act(async () => {
+      render(
+        <TestWrapper>
+          <TemplateModal tools={[mockTool]} onSave={onSave} onClose={vi.fn()} />
+        </TestWrapper>
+      );
+    });
+
+    // Toggle to manual command input
+    await act(async () => {
+      fireEvent.click(screen.getByText('手动输入'));
+    });
+
+    const cmdInput = screen.getByPlaceholderText('例如：claude、codex、C:\\path\\to\\tool.exe');
+    fireEvent.change(cmdInput, { target: { value: 'custom-agent' } });
+    fireEvent.change(screen.getByPlaceholderText('例如：Git Status'), {
+      target: { value: 'Custom Launch' },
+    });
+
+    // Open bulk paste box and paste multiline .env content
+    await act(async () => {
+      fireEvent.click(screen.getByText('批量粘贴 (.env)'));
+    });
+
+    const textarea = screen.getByPlaceholderText(/KEY=VALUE/);
+    fireEvent.change(textarea, {
+      target: {
+        value: 'export ANTHROPIC_API_KEY="sk-test-1"\nANTHROPIC_BASE_URL=https://api.example.com',
+      },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText('解析填入'));
+    });
+
+    expect(screen.getByDisplayValue('ANTHROPIC_API_KEY')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('sk-test-1')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('ANTHROPIC_BASE_URL')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('https://api.example.com')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('创建'));
+    });
+
+    expect(invoke).toHaveBeenCalledWith('resolve_or_register_cli_tool', {
+      command: 'custom-agent',
+    });
+    expect(invoke).toHaveBeenCalledWith('create_template', {
+      cliId: 'tool-custom',
+      name: 'Custom Launch',
+      args: [],
+      env: {
+        ANTHROPIC_API_KEY: 'sk-test-1',
+        ANTHROPIC_BASE_URL: 'https://api.example.com',
+      },
+      envVarIds: [],
+      pwd: undefined,
+      envMode: 'inherit',
+    });
+  });
+});

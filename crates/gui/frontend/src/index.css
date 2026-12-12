@@ -4259,6 +4259,194 @@ body.theme-day .ext-target-chip.active {
   cursor: pointer;
 }
 
+/* ─── Agent Icons & Refactored Agent Config Page ─────────── */
+.agent-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
+  user-select: none;
+}
+
+.agent-icon-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.agent-icon-mono {
+  filter: brightness(0) invert(0.92);
+}
+
+body.theme-day .agent-icon-mono {
+  filter: brightness(0);
+  opacity: 0.86;
+}
+
+.agent-icon-mono-svg {
+  color: var(--text-primary);
+  opacity: 0.88;
+}
+
+/* ─── Template Modal Tool Picker & Multi-line Env Box ─────── */
+.template-tool-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.template-tool-preview-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.template-env-paste-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 8px;
+}
+
+.template-env-paste-textarea {
+  width: 100%;
+  min-height: 82px;
+  resize: vertical;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+
+/* ─── Agent Config WYSIWYG Layout ─────────────────────────── */
+.agent-env-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.agent-env-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-env-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: var(--fs-11);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.agent-env-pill.ok {
+  background: var(--accent-emerald-dim);
+  color: var(--accent-emerald);
+}
+
+.agent-env-pill.warn {
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--accent-amber);
+}
+
+.agent-selector-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 160ms var(--ease-spring), border-color 160ms var(--ease-spring), box-shadow 160ms var(--ease-spring);
+}
+
+.agent-selector-card:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-mid);
+}
+
+.agent-selector-card.active {
+  background: var(--accent-purple-dim);
+  border-color: var(--accent-purple);
+}
+
+.agent-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.agent-preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.agent-preview-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.agent-preview-cmd {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: var(--fs-11);
+  color: var(--text-secondary);
+  background: var(--bg-base);
+  padding: 6px 9px;
+  border-radius: 6px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.agent-preview-env-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agent-preview-env-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ext-tpl-card,
   .ext-seg-btn,

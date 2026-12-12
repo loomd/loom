@@ -119,7 +119,7 @@ describe("RightSidebar", () => {
       hermesEnabled: false,
     });
     expect(screen.queryByText("Hermes")).not.toBeInTheDocument();
-    expect(screen.queryByText("模型配置")).not.toBeInTheDocument();
+    expect(screen.queryByText("Agent 配置")).not.toBeInTheDocument();
     expect(screen.queryByText("配置引导")).not.toBeInTheDocument();
   });
 

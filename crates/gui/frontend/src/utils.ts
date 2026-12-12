@@ -772,3 +772,64 @@ export function formatCommandLine(parts: string[]): string {
     .join(' ');
 }
 
+/**
+ * 解析多行环境变量文本（支持 .env / export / $env: / set 前缀、注释、引号与首个等号拆分）。
+ * 同名键后者覆盖前者，并保留首次出现的键顺序。
+ */
+export function parseEnvText(raw: string): Array<{ k: string; v: string }> {
+  if (!raw) return [];
+  const lines = raw.split(/\r?\n/);
+  const map = new Map<string, string>();
+  const order: string[] = [];
+
+  for (const rawLine of lines) {
+    let line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith('//')) {
+      continue;
+    }
+
+    line = line.replace(/^(?:export\s+|\$env:|set\s+)/i, '').trim();
+    const eqIdx = line.indexOf('=');
+    if (eqIdx <= 0) {
+      continue;
+    }
+
+    const key = line.slice(0, eqIdx).trim();
+    if (!key) {
+      continue;
+    }
+
+    let val = line.slice(eqIdx + 1).trim();
+    if (
+      val.length >= 2 &&
+      ((val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'")))
+    ) {
+      val = val.slice(1, -1);
+    }
+
+    if (!map.has(key)) {
+      order.push(key);
+    }
+    map.set(key, val);
+  }
+
+  return order.map((k) => ({ k, v: map.get(k) ?? '' }));
+}
+
+const SENSITIVE_ENV_KEY_RE = /(?:key|token|secret|password)/i;
+
+/**
+ * 对含敏感关键字（KEY / TOKEN / SECRET / PASSWORD）的环境变量值做脱敏展示。
+ */
+export function maskSensitiveEnvValue(key: string, value: string): string {
+  if (!value) return '';
+  if (!SENSITIVE_ENV_KEY_RE.test(key)) {
+    return value;
+  }
+  if (value.length <= 6) {
+    return '••••••';
+  }
+  return `${value.slice(0, 3)}••••${value.slice(-2)}`;
+}
+

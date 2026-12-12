@@ -10,6 +10,7 @@ import { useToast } from '../ToastContext';
 import { useI18n } from '../I18nContext';
 import { TemplateModal } from './TemplatesPage';
 import { AgentManagementPage } from './AgentManagementPage';
+import { AgentIcon } from '../components/AgentIcon';
 
 const TEMPLATE_PRESET_COLORS = [
   '#3b82f6', // 蓝
@@ -868,8 +869,21 @@ const closeActiveByShortcut = useCallback(() => {
         )}
         <div style={{ flexGrow: 1, minHeight: 0, display: activeTabId === 'overview' && !showGrid ? 'flex' : 'none', flexDirection: 'row', gap: '24px', padding: '12px 24px', position: 'relative', overflow: 'hidden' }}>
 <div data-tour-target="templates-section" style={{ flex: 1, minWidth: '180px', display: 'flex', flexDirection: 'column', gap: '16px', paddingTop: '2px', paddingBottom: '10px', overflowY: 'auto', scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
-				<h3 style={{ margin: 0, fontSize: '1.0rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-					{t('proj.launcher.title')}
+				<h3 style={{ margin: 0, fontSize: '1.0rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+					<span>{t('proj.launcher.title')}</span>
+					<button
+						type="button"
+						className="btn-icon-ghost"
+						onClick={data.handleOpenCreateTemplate}
+						title={t('temp.btn.new')}
+						aria-label={t('temp.btn.new')}
+						style={{ padding: '4px', width: '24px', height: '24px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }}
+					>
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+							<line x1="12" y1="5" x2="12" y2="19" />
+							<line x1="5" y1="12" x2="19" y2="12" />
+						</svg>
+					</button>
               </h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%', paddingBottom: '10px' }}>
                  <button type="button"
@@ -883,6 +897,10 @@ const closeActiveByShortcut = useCallback(() => {
                      minWidth: 0, overflow: 'hidden', textAlign: 'left', justifyContent: 'flex-start',
                      transition: 'background-color 0.2s, border-color 0.2s',
                    }}>
+                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, opacity: 0.78 }}>
+                     <polyline points="4 17 10 11 4 5" />
+                     <line x1="12" y1="19" x2="20" y2="19" />
+                   </svg>
                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexGrow: 1 }}>
                      {t('proj.launcher.blankTerminal')}
                    </span>
@@ -898,6 +916,12 @@ const closeActiveByShortcut = useCallback(() => {
                       minWidth: 0, overflow: 'hidden', textAlign: 'left', justifyContent: 'flex-start',
                       transition: 'background-color 0.2s, border-color 0.2s',
                     }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, opacity: 0.78 }}>
+                      <rect x="4" y="4" width="16" height="16" rx="3" />
+                      <circle cx="9" cy="10" r="1" />
+                      <circle cx="15" cy="10" r="1" />
+                      <path d="M9 15h6" />
+                    </svg>
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexGrow: 1 }}>
                       {t('proj.launcher.modelConfig')}
                     </span>
@@ -913,6 +937,11 @@ const closeActiveByShortcut = useCallback(() => {
                       minWidth: 0, overflow: 'hidden', textAlign: 'left', justifyContent: 'flex-start',
                       transition: 'background-color 0.2s, border-color 0.2s',
                     }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, opacity: 0.78 }}>
+                      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                      <polyline points="2 17 12 22 22 17" />
+                      <polyline points="2 12 12 17 22 12" />
+                    </svg>
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexGrow: 1 }}>
                       {t('proj.launcher.skills')}
                     </span>
@@ -923,6 +952,7 @@ const closeActiveByShortcut = useCallback(() => {
                   const showTopLine = isDragOver && data.draggedIndex !== null && data.draggedIndex > i;
                   const showBottomLine = isDragOver && data.draggedIndex !== null && data.draggedIndex < i;
                   const customColor = tpl.color;
+                  const tool = (data.cliTools || []).find((item) => item.id === tpl.cli_id);
                   return (
                     <button key={tpl.id} draggable={true}
                       data-tour-target="run-btn"
@@ -959,7 +989,11 @@ const closeActiveByShortcut = useCallback(() => {
                         transform: isDragging ? 'scale(0.96)' : 'none',
                         transition: 'opacity 0.2s ease, transform 0.2s ease, border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.1s ease',
                       }}>
-                      {data.templateLaunching === tpl.id ? '⏳' : null}
+                      {data.templateLaunching === tpl.id ? (
+                        <span className="scan-spinner" style={{ width: 14, height: 14, flexShrink: 0 }} aria-hidden="true" />
+                      ) : (
+                        <AgentIcon command={tool?.name} cliPath={tool?.path} name={tpl.name} size={16} />
+                      )}
                       <span style={{
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
@@ -1129,6 +1163,7 @@ const closeActiveByShortcut = useCallback(() => {
                             transition: 'none',
                           }}
                         >
+                          <AgentIcon command={isAgy ? 'agy' : isZcode ? 'zcode' : isMcode ? 'mcode' : 'opencode'} name={entry.title} size={18} />
                           <span style={{ flex: 1, minWidth: 0 }}>
                             <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500, color: 'var(--text-primary)' }}>
                               {displayTitle}
@@ -1604,10 +1639,10 @@ const closeActiveByShortcut = useCallback(() => {
         </div>
       )}
 
-      {/* 模板编辑弹窗 */}
-      {data.showEditTemplateModal && data.editingTemplate && (
+      {/* 模板创建/编辑弹窗 */}
+      {data.showEditTemplateModal && (
         <TemplateModal
-          template={data.editingTemplate}
+          template={data.editingTemplate ?? undefined}
           tools={data.cliTools}
           onSave={data.handleSaveTemplate}
           onClose={() => {

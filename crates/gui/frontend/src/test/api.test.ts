@@ -24,6 +24,22 @@ describe("api - CLI Tools", () => {
     expect(result.name).toBe("git");
   });
 
+  it("syncKnownAgentTools calls invoke", async () => {
+    mockInvoke.mockResolvedValueOnce([]);
+    const { syncKnownAgentTools } = await import("../api");
+    const result = await syncKnownAgentTools();
+    expect(mockInvoke).toHaveBeenCalledWith("sync_known_agent_tools");
+    expect(result).toEqual([]);
+  });
+
+  it("resolveOrRegisterCliTool calls invoke with command", async () => {
+    mockInvoke.mockResolvedValueOnce({ id: "2", name: "claude" });
+    const { resolveOrRegisterCliTool } = await import("../api");
+    const result = await resolveOrRegisterCliTool("claude");
+    expect(mockInvoke).toHaveBeenCalledWith("resolve_or_register_cli_tool", { command: "claude" });
+    expect(result.name).toBe("claude");
+  });
+
   it("scanPathEnv calls invoke", async () => {
     mockInvoke.mockResolvedValueOnce([]);
     const { scanPathEnv } = await import("../api");

@@ -39,6 +39,7 @@ import {
 import { formatCommandLine, mergeCliArgs, splitCommandLine } from '../utils';
 import { TerminalTab } from '../components/TerminalTab';
 import AgentConfigEditorModal from '../components/AgentConfigEditorModal';
+import { AgentIcon } from '../components/AgentIcon';
 import type {
   AgentMcpStatus,
   AgentSkillStatus,
@@ -1321,7 +1322,10 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
                       onClick={() => launch(tpl)}
                     >
                       <span className="ext-tpl-top">
-                        <span className="ext-tpl-name">{tpl.name}</span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                          <AgentIcon command={tool?.name} cliPath={tool?.path} name={tpl.name} size={15} />
+                          <span className="ext-tpl-name">{tpl.name}</span>
+                        </span>
                         {tool && <span className="ext-tpl-tool">{tool.name}</span>}
                       </span>
                       {tpl.args.length > 0 && (

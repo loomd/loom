@@ -7,19 +7,9 @@ export function useProjectTour(): { startTour: () => void } {
 
   const buildSteps = (): TourStep[] => [
     {
-      target: "scan-agents-btn",
-      title: t("tour.step.scan.title"),
-      description: t("tour.step.scan.desc"),
-    },
-    {
       target: "new-project-btn",
       title: t("tour.step.project.title"),
       description: t("tour.step.project.desc"),
-    },
-    {
-      target: "env-vars-section",
-      title: t("tour.step.env.title"),
-      description: t("tour.step.env.desc"),
     },
     {
       target: "templates-section",

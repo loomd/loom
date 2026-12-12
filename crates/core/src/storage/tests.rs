@@ -783,3 +783,96 @@ fn test_default_language_override_and_persistence() {
         }
     });
 }
+
+#[test]
+fn test_sync_known_agent_tools_is_idempotent() {
+    run_test_with_temp_config(|_| {
+        use std::env;
+        use super::manager::{get_cli_tools, sync_known_agent_tools};
+
+        let bin_dir = tempfile::tempdir().unwrap();
+        #[cfg(target_os = "windows")]
+        let agent_bin = bin_dir.path().join("roocode.cmd");
+        #[cfg(not(target_os = "windows"))]
+        let agent_bin = bin_dir.path().join("roocode");
+        fs::write(&agent_bin, "echo roocode").unwrap();
+
+        let prev_path = env::var_os("PATH");
+        let joined = match &prev_path {
+            Some(old) => {
+                let mut paths: Vec<PathBuf> = env::split_paths(old).collect();
+                paths.push(bin_dir.path().to_path_buf());
+                env::join_paths(paths).unwrap()
+            }
+            None => env::join_paths([bin_dir.path()]).unwrap(),
+        };
+        env::set_var("PATH", &joined);
+
+        let first = sync_known_agent_tools().unwrap();
+        assert!(first
+            .iter()
+            .any(|t| t.name.eq_ignore_ascii_case("roocode") && t.is_agent));
+
+        let second = sync_known_agent_tools().unwrap();
+        assert_eq!(second.len(), first.len());
+        assert_eq!(get_cli_tools().unwrap().len(), first.len());
+
+        if let Some(val) = prev_path {
+            env::set_var("PATH", val);
+        } else {
+            env::remove_var("PATH");
+        }
+    });
+}
+
+#[test]
+fn test_resolve_or_register_cli_tool_variants() {
+    run_test_with_temp_config(|_| {
+        use std::env;
+        use super::manager::{get_cli_tools, resolve_or_register_cli_tool};
+
+        // 1. 空命令返回校验错误
+        let err = resolve_or_register_cli_tool("   ".to_string()).unwrap_err();
+        assert!(matches!(err, StorageError::Validation(_)));
+
+        let bin_dir = tempfile::tempdir().unwrap();
+        #[cfg(target_os = "windows")]
+        let cmd_file = bin_dir.path().join("my_custom_cli_test_99123.cmd");
+        #[cfg(not(target_os = "windows"))]
+        let cmd_file = bin_dir.path().join("my_custom_cli_test_99123");
+        fs::write(&cmd_file, "echo custom").unwrap();
+
+        #[cfg(target_os = "windows")]
+        let direct_file = bin_dir.path().join("direct_cli_test.bat");
+        #[cfg(not(target_os = "windows"))]
+        let direct_file = bin_dir.path().join("direct_cli_test.sh");
+        fs::write(&direct_file, "echo direct").unwrap();
+
+        let prev_path = env::var_os("PATH");
+        let joined = env::join_paths([bin_dir.path()]).unwrap();
+        env::set_var("PATH", &joined);
+
+        // 2. 通过命令名从 PATH 自动解析并注册
+        let tool1 = resolve_or_register_cli_tool("my_custom_cli_test_99123".to_string()).unwrap();
+        assert_eq!(tool1.name, "my_custom_cli_test_99123");
+
+        // 3. 再次传入同一命令名直接命中已注册工具（幂等）
+        let tool1_again = resolve_or_register_cli_tool("my_custom_cli_test_99123".to_string()).unwrap();
+        assert_eq!(tool1.id, tool1_again.id);
+
+        // 4. 直接传入可执行文件完整路径
+        let direct_tool = resolve_or_register_cli_tool(direct_file.to_string_lossy().to_string()).unwrap();
+        assert_eq!(direct_tool.name, "direct_cli_test");
+        assert_eq!(get_cli_tools().unwrap().len(), 2);
+
+        // 5. 不存在的命令名返回校验错误
+        let missing = resolve_or_register_cli_tool("nonexistent_tool_xyz_99123".to_string()).unwrap_err();
+        assert!(matches!(missing, StorageError::Validation(_)));
+
+        if let Some(val) = prev_path {
+            env::set_var("PATH", val);
+        } else {
+            env::remove_var("PATH");
+        }
+    });
+}

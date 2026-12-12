@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { getTemplates } from "../api";
+import { getCliTools, getTemplates } from "../api";
 import { useI18n } from "../I18nContext";
-import type { Template } from "../types";
+import { AgentIcon } from "./AgentIcon";
+import type { CliTool, Template } from "../types";
 
 interface Props {
   onSpawn: (template: Template) => void;
@@ -14,6 +15,7 @@ type Item = { kind: "blank" } | { kind: "template"; tpl: Template };
 export default function SpawnAgentPanel({ onSpawn, onSpawnBlank, onClose }: Props) {
   const { t } = useI18n();
   const [templates, setTemplates] = useState<Template[]>([]);
+  const [tools, setTools] = useState<CliTool[]>([]);
   const [search, setSearch] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -22,8 +24,11 @@ export default function SpawnAgentPanel({ onSpawn, onSpawnBlank, onClose }: Prop
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    getTemplates()
-      .then((data) => setTemplates(data))
+    Promise.all([getTemplates(), getCliTools().catch(() => [])])
+      .then(([tplData, toolData]) => {
+        setTemplates(Array.isArray(tplData) ? tplData : []);
+        setTools(Array.isArray(toolData) ? toolData : []);
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
@@ -136,6 +141,7 @@ export default function SpawnAgentPanel({ onSpawn, onSpawnBlank, onClose }: Prop
           ) : (
             filtered.map((tpl, i) => {
               const idx = i + 1;
+              const tool = tools.find((item) => item.id === tpl.cli_id);
               return (
                 <div
                   key={tpl.id}
@@ -144,13 +150,7 @@ export default function SpawnAgentPanel({ onSpawn, onSpawnBlank, onClose }: Prop
                   onMouseEnter={() => setSelectedIndex(idx)}
                 >
                   <div className="spawn-agent-item-icon">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="16 3 21 3 21 8" />
-                      <line x1="4" y1="20" x2="21" y2="3" />
-                      <polyline points="21 16 21 21 16 21" />
-                      <line x1="15" y1="15" x2="21" y2="21" />
-                      <line x1="4" y1="4" x2="9" y2="9" />
-                    </svg>
+                    <AgentIcon command={tool?.name} cliPath={tool?.path} name={tpl.name} size={18} />
                   </div>
                   <div className="spawn-agent-item-info">
                     <div className="spawn-agent-item-name">{tpl.name}</div>

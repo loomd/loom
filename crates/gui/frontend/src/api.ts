@@ -26,6 +26,12 @@ export const getCliTools = (): Promise<CliTool[]> => invoke("get_cli_tools");
 export const importCliTool = (path: string): Promise<CliTool> =>
 	invoke("import_cli_tool", { path });
 
+export const syncKnownAgentTools = (): Promise<CliTool[]> =>
+	invoke("sync_known_agent_tools");
+
+export const resolveOrRegisterCliTool = (command: string): Promise<CliTool> =>
+	invoke("resolve_or_register_cli_tool", { command });
+
 export const scanPathEnv = (): Promise<CliTool[]> => invoke("scan_path_env");
 
 export const scanDirectory = (path: string): Promise<CliTool[]> =>

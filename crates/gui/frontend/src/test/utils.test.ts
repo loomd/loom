@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, formatCommandLine, isUuidFormat, mergeCliArgs, projectPathKey, splitCommandLine } from "../utils";
+import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, formatCommandLine, isUuidFormat, maskSensitiveEnvValue, mergeCliArgs, parseEnvText, projectPathKey, splitCommandLine } from "../utils";
 
 describe("mergeCliArgs", () => {
   it("merges empty arrays", () => {
@@ -287,5 +287,33 @@ describe("splitCommandLine & formatCommandLine", () => {
     const text = formatCommandLine(raw);
     expect(text).toBe('"C:\\Program Files\\Tool\\app.exe" --name "hello world" -y');
     expect(splitCommandLine(text)).toEqual(raw);
+  });
+});
+
+describe("parseEnvText & maskSensitiveEnvValue", () => {
+  it("解析多行环境变量并支持注释、export/$env:/set 前缀与引号剥离", () => {
+    const input = [
+      "# comment line",
+      "// another comment",
+      "",
+      "export ANTHROPIC_API_KEY=\"sk-ant-123456\"",
+      "$env:GOOGLE_GEMINI_BASE_URL='https://example.com/v1beta?foo=bar&baz=1'",
+      "set CUSTOM_TOKEN=abc==def",
+      "NO_EQUALS_LINE",
+      "   =missing_key",
+      "ANTHROPIC_API_KEY=sk-ant-override",
+    ].join("\n");
+
+    expect(parseEnvText(input)).toEqual([
+      { k: "ANTHROPIC_API_KEY", v: "sk-ant-override" },
+      { k: "GOOGLE_GEMINI_BASE_URL", v: "https://example.com/v1beta?foo=bar&baz=1" },
+      { k: "CUSTOM_TOKEN", v: "abc==def" },
+    ]);
+  });
+
+  it("敏感环境变量值自动脱敏，非敏感值原样显示", () => {
+    expect(maskSensitiveEnvValue("OPENAI_API_KEY", "sk-1234567890")).toBe("sk-••••90");
+    expect(maskSensitiveEnvValue("AUTH_TOKEN", "abc")).toBe("••••••");
+    expect(maskSensitiveEnvValue("BASE_URL", "https://api.example.com")).toBe("https://api.example.com");
   });
 });

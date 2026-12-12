@@ -34,7 +34,7 @@ pub use manager::{
     get_project_terminals, save_project_terminals, clear_project_terminals,
     get_project_layout, save_project_layout,
     get_project_agent_history, get_project_agent_history_page, save_project_agent_history, delete_project_agent_history, MAX_PROJECT_AGENT_HISTORY,
-    import_cli_tool, import_global_doc_to_project,
+    import_cli_tool, import_global_doc_to_project, resolve_or_register_cli_tool, sync_known_agent_tools,
     import_global_skill_to_project, kill_cli_instance, parse_local_skill_dir, read_agent_logs,
     reorder_cli_tools, reorder_projects, reorder_templates, run_cli_template, scan_and_classify_agents, create_agent_templates, scan_directory, toggle_cli_tool_agent,
     scan_path_env, scan_project_agent_docs, set_agent_skill_map,
