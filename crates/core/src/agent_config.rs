@@ -43,10 +43,46 @@ pub struct ModelsResponse {
     pub data: Vec<FetchedModel>,
 }
 
+fn dedup_search_dirs(raw_dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut dirs = Vec::with_capacity(raw_dirs.len());
+    let mut seen = std::collections::HashSet::new();
+
+    for dir in raw_dirs {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        #[cfg(target_os = "windows")]
+        let key = {
+            let raw = dir.to_string_lossy();
+            let trimmed = raw.trim_end_matches(['\\', '/']);
+            if trimmed.is_empty() {
+                raw.to_lowercase()
+            } else {
+                trimmed.to_lowercase()
+            }
+        };
+        #[cfg(not(target_os = "windows"))]
+        let key = {
+            let raw = dir.to_string_lossy();
+            let trimmed = raw.trim_end_matches('/');
+            if trimmed.is_empty() {
+                raw.into_owned()
+            } else {
+                trimmed.to_string()
+            }
+        };
+        if seen.insert(key) {
+            dirs.push(dir);
+        }
+    }
+
+    dirs
+}
+
 /// 收集需要搜索可执行文件的目录。
 /// 进程启动时捕获的 `PATH` 可能已过期（例如刚通过 winget 安装 Node.js 后），
-/// 因此 Windows 上额外从注册表实时读取持久化的 PATH，保证能发现新安装的工具。
-fn search_dirs() -> Vec<PathBuf> {
+/// 因此 Windows 上额外从注册表实时读取持久化的 PATH，并去重避免重复探测同一目录。
+pub(crate) fn search_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
 
     #[cfg(target_os = "windows")]
@@ -60,7 +96,7 @@ fn search_dirs() -> Vec<PathBuf> {
         dirs.extend(std::env::split_paths(&path_val));
     }
 
-    dirs
+    dedup_search_dirs(dirs)
 }
 
 /// 若指定路径为 Windows Scoop shim（例如 `...\scoop\shims\agy.exe` 配合 `agy.shim`），
@@ -85,8 +121,8 @@ pub fn resolve_scoop_shim(path: &str) -> String {
     path.to_string()
 }
 
-pub fn check_executable(name: &str) -> Option<String> {
-    // 仅探测已知命令名在 PATH 中的可执行文件（静态存在性检查，绝不执行外部二进制）。
+pub(crate) fn check_executable_in_dirs(name: &str, dirs: &[PathBuf]) -> Option<String> {
+    // 仅探测已知命令名在指定目录列表中的可执行文件（静态存在性检查，绝不执行外部二进制）。
     // Windows 上仅匹配可被 import_cli_tool 接受的扩展名，避免误命中无扩展名 bash shim；
     // macOS / Linux 上优先匹配无扩展名二进制，同时兼容 .sh 脚本。
     #[cfg(target_os = "windows")]
@@ -99,7 +135,7 @@ pub fn check_executable(name: &str) -> Option<String> {
     #[cfg(not(target_os = "windows"))]
     let candidates = [name.to_string(), format!("{}.sh", name)];
 
-    for dir in search_dirs() {
+    for dir in dirs {
         for cand in &candidates {
             let path = dir.join(cand);
             if path.is_file() {
@@ -108,6 +144,11 @@ pub fn check_executable(name: &str) -> Option<String> {
         }
     }
     None
+}
+
+pub fn check_executable(name: &str) -> Option<String> {
+    let dirs = search_dirs();
+    check_executable_in_dirs(name, &dirs)
 }
 
 /// 剥离终端输出中的 ANSI CSI 控制序列（如颜色码）。
@@ -2454,5 +2495,38 @@ mod tests {
             detect_cli_version_by_command(&script_subcmd.to_string_lossy()),
             Some("3.18.2-48".to_string())
         );
+    }
+
+    #[test]
+    fn test_search_dirs_deduplicates_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir_a = tmp.path().join("bin_a");
+        let dir_b = tmp.path().join("bin_b");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+
+        #[cfg(target_os = "windows")]
+        let bin_file = dir_a.join("my_tool.cmd");
+        #[cfg(not(target_os = "windows"))]
+        let bin_file = dir_a.join("my_tool");
+        fs::write(&bin_file, "echo ok").unwrap();
+
+        let dir_a_with_slash = PathBuf::from(format!("{}/", dir_a.to_string_lossy()));
+        let mut raw = vec![
+            PathBuf::new(),
+            dir_a.clone(),
+            dir_a_with_slash,
+            dir_b.clone(),
+        ];
+        #[cfg(target_os = "windows")]
+        raw.push(PathBuf::from(format!("{}\\", dir_a.to_string_lossy().to_uppercase())));
+
+        let deduped = dedup_search_dirs(raw);
+        assert_eq!(deduped.len(), 2);
+        assert_eq!(deduped[0], dir_a);
+        assert_eq!(deduped[1], dir_b);
+
+        let found = check_executable_in_dirs("my_tool", &deduped);
+        assert_eq!(found, Some(bin_file.to_string_lossy().to_string()));
     }
 }

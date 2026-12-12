@@ -110,8 +110,11 @@ fn update_ime_position(
 }
 
 #[tauri::command]
-fn get_cli_tools() -> Result<Vec<CliTool>, String> {
-    cstore::get_cli_tools().map_err(|e| e.to_string())
+async fn get_cli_tools() -> Result<Vec<CliTool>, String> {
+    tauri::async_runtime::spawn_blocking(cstore::get_cli_tools)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -125,13 +128,19 @@ fn import_cli_tool(path: String) -> Result<CliTool, String> {
 }
 
 #[tauri::command]
-fn sync_known_agent_tools() -> Result<Vec<CliTool>, String> {
-    cstore::sync_known_agent_tools().map_err(|e| e.to_string())
+async fn sync_known_agent_tools() -> Result<Vec<CliTool>, String> {
+    tauri::async_runtime::spawn_blocking(cstore::sync_known_agent_tools)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn resolve_or_register_cli_tool(command: String) -> Result<CliTool, String> {
-    cstore::resolve_or_register_cli_tool(command).map_err(|e| e.to_string())
+async fn resolve_or_register_cli_tool(command: String) -> Result<CliTool, String> {
+    tauri::async_runtime::spawn_blocking(move || cstore::resolve_or_register_cli_tool(command))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1409,7 +1418,7 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
 
     match cmd {
         "get_cli_tools" => {
-            let res = get_cli_tools()?;
+            let res = cstore::get_cli_tools().map_err(|e| e.to_string())?;
             serde_json::to_string(&res).map_err(|e| e.to_string())
         }
         "import_cli_tool" => {
@@ -1420,14 +1429,15 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
             serde_json::to_string(&res).map_err(|e| e.to_string())
         }
         "sync_known_agent_tools" => {
-            let res = sync_known_agent_tools()?;
+            let res = cstore::sync_known_agent_tools().map_err(|e| e.to_string())?;
             serde_json::to_string(&res).map_err(|e| e.to_string())
         }
         "resolve_or_register_cli_tool" => {
             let command = args["command"]
                 .as_str()
                 .ok_or_else(|| "Missing argument 'command'".to_string())?;
-            let res = resolve_or_register_cli_tool(command.to_string())?;
+            let res = cstore::resolve_or_register_cli_tool(command.to_string())
+                .map_err(|e| e.to_string())?;
             serde_json::to_string(&res).map_err(|e| e.to_string())
         }
         "scan_path_env" => {

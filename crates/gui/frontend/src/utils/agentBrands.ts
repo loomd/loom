@@ -265,6 +265,9 @@ function extractTokenCandidates(raw?: string): string[] {
   return out;
 }
 
+const MAX_BRAND_CACHE_SIZE = 4096;
+const brandCache = new Map<string, AgentBrandInfo>();
+
 /**
  * 根据命令名、可执行路径、模板名或别名解析内置 Agent 品牌图标信息。
  */
@@ -274,6 +277,20 @@ export function resolveAgentBrand(input: {
   name?: string;
   alias?: string;
 }): AgentBrandInfo {
+  const cacheKey = `${input.command ?? ''}\0${input.cliPath ?? ''}\0${input.alias ?? ''}\0${input.name ?? ''}`;
+  const cached = brandCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const writeCache = (info: AgentBrandInfo): AgentBrandInfo => {
+    if (brandCache.size >= MAX_BRAND_CACHE_SIZE) {
+      brandCache.clear();
+    }
+    brandCache.set(cacheKey, info);
+    return info;
+  };
+
   const candidates = [
     ...extractTokenCandidates(input.cliPath),
     ...extractTokenCandidates(input.command),
@@ -287,7 +304,7 @@ export function resolveAgentBrand(input: {
     }
     const exact = EXACT_ALIAS_MAP[token];
     if (exact) {
-      return { id: exact, ...BRAND_CATALOG[exact] };
+      return writeCache({ id: exact, ...BRAND_CATALOG[exact] });
     }
   }
 
@@ -298,14 +315,14 @@ export function resolveAgentBrand(input: {
 
   for (const [pattern, key] of SUBSTRING_RULES) {
     if (pattern.test(joined)) {
-      return { id: key, ...BRAND_CATALOG[key] };
+      return writeCache({ id: key, ...BRAND_CATALOG[key] });
     }
   }
 
-  return {
+  return writeCache({
     id: 'terminal',
     label: input.name || input.command || 'Terminal',
     inline: 'terminal',
     mono: true,
-  };
+  });
 }

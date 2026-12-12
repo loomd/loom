@@ -48,15 +48,36 @@ function mergeEnvPairLists(existing: EnvPair[], incoming: EnvPair[], replaceInde
   return next;
 }
 
+const TOOL_OPTION_ROW_HEIGHT = 32;
+const TOOL_LIST_MAX_HEIGHT = 164;
+const TOOL_VIRTUAL_OVERSCAN = 6;
+
 function mergeToolLists(primary: CliTool[], fallback: CliTool[]): CliTool[] {
+  if (primary.length === 0) return fallback;
+  if (fallback.length === 0) return primary;
   const seen = new Set<string>();
   const out: CliTool[] = [];
-  for (const item of [...primary, ...fallback]) {
+  for (const item of primary) {
+    if (!item || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  for (const item of fallback) {
     if (!item || !item.id || seen.has(item.id)) continue;
     seen.add(item.id);
     out.push(item);
   }
   return out;
+}
+
+function hasSameToolList(a: CliTool[], b: CliTool[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]?.id !== b[i]?.id || a[i]?.is_agent !== b[i]?.is_agent) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function TemplateModal({
@@ -101,31 +122,64 @@ export function TemplateModal({
   const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
   const [toolSearch, setToolSearch] = useState('');
   const [toolActiveIndex, setToolActiveIndex] = useState(-1);
+  const [toolScrollTop, setToolScrollTop] = useState(0);
 
   const toolPickerRef = useRef<HTMLDivElement>(null);
   const toolSearchInputRef = useRef<HTMLInputElement>(null);
   const toolListRef = useRef<HTMLDivElement>(null);
+  const pendingScrollTopRef = useRef<number | null>(null);
+  const toolsRef = useRef<CliTool[]>(tools);
+
+  useEffect(() => {
+    toolsRef.current = tools;
+  }, [tools]);
 
   const availableTools = useMemo(
     () => mergeToolLists(syncedTools, Array.isArray(tools) ? tools : []),
     [syncedTools, tools]
   );
 
+  const toolSearchIndex = useMemo(() => {
+    if (!toolDropdownOpen && !toolSearch.trim()) return null;
+    return availableTools.map(item =>
+      `${item.name} ${item.alias ?? ''} ${item.path}`.toLowerCase()
+    );
+  }, [availableTools, toolDropdownOpen, toolSearch]);
+
   const filteredTools = useMemo(() => {
     const q = toolSearch.trim().toLowerCase();
-    if (!q) return availableTools;
-    return availableTools.filter(
-      item =>
-        item.name.toLowerCase().includes(q) ||
-        (item.alias?.toLowerCase().includes(q) ?? false) ||
-        item.path.toLowerCase().includes(q)
-    );
-  }, [availableTools, toolSearch]);
+    if (!q || !toolSearchIndex) return availableTools;
+    const matched: CliTool[] = [];
+    for (let i = 0; i < availableTools.length; i++) {
+      if (toolSearchIndex[i].includes(q)) {
+        matched.push(availableTools[i]);
+      }
+    }
+    return matched;
+  }, [availableTools, toolSearchIndex, toolSearch]);
 
   const clampedToolActiveIndex =
     filteredTools.length === 0
       ? -1
       : Math.min(Math.max(toolActiveIndex, 0), filteredTools.length - 1);
+
+  const maxToolScrollTop = Math.max(
+    0,
+    filteredTools.length * TOOL_OPTION_ROW_HEIGHT - TOOL_LIST_MAX_HEIGHT
+  );
+  const effectiveToolScrollTop = Math.min(Math.max(toolScrollTop, 0), maxToolScrollTop);
+  const toolStartIndex = Math.max(
+    0,
+    Math.floor(effectiveToolScrollTop / TOOL_OPTION_ROW_HEIGHT) - TOOL_VIRTUAL_OVERSCAN
+  );
+  const toolEndIndex = Math.min(
+    filteredTools.length,
+    Math.ceil((effectiveToolScrollTop + TOOL_LIST_MAX_HEIGHT) / TOOL_OPTION_ROW_HEIGHT) +
+      TOOL_VIRTUAL_OVERSCAN
+  );
+  const visibleTools = toolDropdownOpen ? filteredTools.slice(toolStartIndex, toolEndIndex) : [];
+  const toolPaddingTop = toolStartIndex * TOOL_OPTION_ROW_HEIGHT;
+  const toolPaddingBottom = Math.max(0, (filteredTools.length - toolEndIndex) * TOOL_OPTION_ROW_HEIGHT);
 
   // 挂载时无感同步内置常见 Agent 工具列表
   useEffect(() => {
@@ -134,7 +188,10 @@ export function TemplateModal({
       try {
         const synced = await syncKnownAgentTools();
         if (cancelled || !Array.isArray(synced)) return;
-        setSyncedTools(synced);
+        const propTools = Array.isArray(toolsRef.current) ? toolsRef.current : [];
+        if (!hasSameToolList(synced, propTools)) {
+          setSyncedTools(synced);
+        }
         if (!template && synced.length > 0) {
           setCliId(prev => prev || defaultCliId || synced[0].id);
         }
@@ -142,7 +199,10 @@ export function TemplateModal({
         try {
           const existing = await getCliTools();
           if (cancelled || !Array.isArray(existing)) return;
-          setSyncedTools(existing);
+          const propTools = Array.isArray(toolsRef.current) ? toolsRef.current : [];
+          if (!hasSameToolList(existing, propTools)) {
+            setSyncedTools(existing);
+          }
           if (!template && existing.length > 0) {
             setCliId(prev => prev || defaultCliId || existing[0].id);
           }
@@ -197,13 +257,19 @@ export function TemplateModal({
   const openToolDropdown = useCallback(() => {
     if (template || availableTools.length === 0) return;
     const selectedIdx = availableTools.findIndex(item => item.id === effectiveCliId);
+    const initialTop =
+      selectedIdx > 2 ? Math.max(0, (selectedIdx - 2) * TOOL_OPTION_ROW_HEIGHT) : 0;
+    pendingScrollTopRef.current = initialTop;
+    setToolScrollTop(initialTop);
     setToolSearch('');
     setToolActiveIndex(selectedIdx >= 0 ? selectedIdx : 0);
     setToolDropdownOpen(true);
   }, [template, availableTools, effectiveCliId]);
 
   const closeToolDropdown = useCallback(() => {
+    pendingScrollTopRef.current = null;
     setToolDropdownOpen(false);
+    setToolScrollTop(0);
     setToolSearch('');
     setToolActiveIndex(-1);
   }, []);
@@ -211,7 +277,14 @@ export function TemplateModal({
   useEffect(() => {
     if (!toolDropdownOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
-      if (toolPickerRef.current && !toolPickerRef.current.contains(e.target as Node)) {
+      const target = e.target as Element | null;
+      if (
+        target &&
+        (target.classList?.contains('modal-overlay') || target.closest('[data-modal-close="true"]'))
+      ) {
+        return;
+      }
+      if (toolPickerRef.current && (!target || !toolPickerRef.current.contains(target))) {
         closeToolDropdown();
       }
     };
@@ -221,18 +294,12 @@ export function TemplateModal({
 
   useEffect(() => {
     if (!toolDropdownOpen) return;
+    if (pendingScrollTopRef.current !== null && toolListRef.current) {
+      toolListRef.current.scrollTop = pendingScrollTopRef.current;
+      pendingScrollTopRef.current = null;
+    }
     toolSearchInputRef.current?.focus();
   }, [toolDropdownOpen]);
-
-  useEffect(() => {
-    if (!toolDropdownOpen || clampedToolActiveIndex < 0 || !toolListRef.current) return;
-    const el = toolListRef.current.querySelector<HTMLElement>(
-      `[data-tool-index="${clampedToolActiveIndex}"]`
-    );
-    if (el && typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ block: 'nearest' });
-    }
-  }, [toolDropdownOpen, clampedToolActiveIndex]);
 
   const handleToolDropdownKeyDown = (e: React.KeyboardEvent) => {
     if (template || availableTools.length === 0) return;
@@ -260,6 +327,21 @@ export function TemplateModal({
           ? 0
           : (clampedToolActiveIndex + delta + filteredTools.length) % filteredTools.length;
       setToolActiveIndex(next);
+      const listEl = toolListRef.current;
+      const viewHeight = listEl?.clientHeight || TOOL_LIST_MAX_HEIGHT;
+      const currentTop = listEl ? listEl.scrollTop : effectiveToolScrollTop;
+      const itemTop = next * TOOL_OPTION_ROW_HEIGHT;
+      const itemBottom = itemTop + TOOL_OPTION_ROW_HEIGHT;
+      let nextScrollTop = currentTop;
+      if (itemTop < currentTop) {
+        nextScrollTop = itemTop;
+      } else if (itemBottom > currentTop + viewHeight) {
+        nextScrollTop = itemBottom - viewHeight;
+      }
+      if (nextScrollTop !== currentTop) {
+        if (listEl) listEl.scrollTop = nextScrollTop;
+        setToolScrollTop(nextScrollTop);
+      }
       return;
     }
 
@@ -392,7 +474,7 @@ export function TemplateModal({
             />
             <span>{template ? t('temp.modal.editTitle') : t('temp.modal.newTitle')}</span>
           </div>
-          <button type="button" className="btn-icon" onClick={onClose} aria-label={t('cat.modal.btn.cancel')}>
+          <button type="button" className="btn-icon" onClick={onClose} data-modal-close="true" aria-label={t('cat.modal.btn.cancel')}>
             ✕
           </button>
         </div>
@@ -492,6 +574,8 @@ export function TemplateModal({
                             onChange={e => {
                               setToolSearch(e.target.value);
                               setToolActiveIndex(0);
+                              setToolScrollTop(0);
+                              if (toolListRef.current) toolListRef.current.scrollTop = 0;
                             }}
                             onKeyDown={handleToolDropdownKeyDown}
                           />
@@ -504,6 +588,8 @@ export function TemplateModal({
                               onClick={() => {
                                 setToolSearch('');
                                 setToolActiveIndex(0);
+                                setToolScrollTop(0);
+                                if (toolListRef.current) toolListRef.current.scrollTop = 0;
                                 toolSearchInputRef.current?.focus();
                               }}
                             >
@@ -516,52 +602,60 @@ export function TemplateModal({
                           role="listbox"
                           ref={toolListRef}
                           aria-label={t('temp.modal.tool')}
+                          onScroll={e => setToolScrollTop(e.currentTarget.scrollTop)}
                         >
                           {filteredTools.length === 0 ? (
                             <div className="template-tool-select-empty">
                               {t('temp.modal.toolSearchEmpty')}
                             </div>
                           ) : (
-                            filteredTools.map((toolItem, idx) => {
-                              const isSelected = toolItem.id === effectiveCliId;
-                              const isActive = idx === clampedToolActiveIndex;
-                              const label = toolItem.alias
-                                ? `${toolItem.name} (${toolItem.alias})`
-                                : toolItem.name;
-                              return (
-                                <div
-                                  key={toolItem.id}
-                                  role="option"
-                                  aria-selected={isSelected}
-                                  data-tool-index={idx}
-                                  className={`template-tool-select-option${isActive ? ' active' : ''}${isSelected ? ' selected' : ''}`}
-                                  onMouseEnter={() => setToolActiveIndex(idx)}
-                                  onMouseDown={e => e.preventDefault()}
-                                  onClick={() => {
-                                    setCliId(toolItem.id);
-                                    closeToolDropdown();
-                                  }}
-                                >
-                                  <span className="template-tool-select-option-icon">
-                                    <AgentIcon
-                                      command={toolItem.name}
-                                      cliPath={toolItem.path}
-                                      size={16}
-                                    />
-                                  </span>
-                                  <span className="template-tool-select-option-label" title={label}>
-                                    {label}
-                                  </span>
-                                  {isSelected && (
-                                    <span className="template-tool-select-check" aria-hidden="true">
-                                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                                        <path d="M20 6L9 17l-5-5" />
-                                      </svg>
+                            <div style={{ paddingTop: toolPaddingTop, paddingBottom: toolPaddingBottom }}>
+                              {visibleTools.map((toolItem, offsetIdx) => {
+                                const idx = toolStartIndex + offsetIdx;
+                                const isSelected = toolItem.id === effectiveCliId;
+                                const isActive = idx === clampedToolActiveIndex;
+                                const label = toolItem.alias
+                                  ? `${toolItem.name} (${toolItem.alias})`
+                                  : toolItem.name;
+                                return (
+                                  <div
+                                    key={toolItem.id}
+                                    role="option"
+                                    aria-selected={isSelected}
+                                    data-tool-index={idx}
+                                    className={`template-tool-select-option${isActive ? ' active' : ''}${isSelected ? ' selected' : ''}`}
+                                    onMouseEnter={() => {
+                                      if (toolActiveIndex !== idx) {
+                                        setToolActiveIndex(idx);
+                                      }
+                                    }}
+                                    onMouseDown={e => e.preventDefault()}
+                                    onClick={() => {
+                                      setCliId(toolItem.id);
+                                      closeToolDropdown();
+                                    }}
+                                  >
+                                    <span className="template-tool-select-option-icon">
+                                      <AgentIcon
+                                        command={toolItem.name}
+                                        cliPath={toolItem.path}
+                                        size={16}
+                                      />
                                     </span>
-                                  )}
-                                </div>
-                              );
-                            })
+                                    <span className="template-tool-select-option-label" title={label}>
+                                      {label}
+                                    </span>
+                                    {isSelected && (
+                                      <span className="template-tool-select-check" aria-hidden="true">
+                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                                          <path d="M20 6L9 17l-5-5" />
+                                        </svg>
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
                           )}
                         </div>
                       </div>
@@ -757,7 +851,7 @@ export function TemplateModal({
         </div>
 
         <div className="modal-footer">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>
+          <button type="button" className="btn btn-ghost" onClick={onClose} data-modal-close="true">
             {t('cat.modal.btn.cancel')}
           </button>
           <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saving}>

@@ -1743,6 +1743,7 @@ body.theme-day .settings-nav-tab.active {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  contain: layout style;
 }
 
 .template-modal .modal-header {
@@ -4428,21 +4429,21 @@ body.theme-day .agent-icon-mono {
 }
 
 .template-tool-select-list {
+  display: block;
   max-height: 164px;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  contain: content;
 }
 
 .template-tool-select-option {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 8px;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: background-color 150ms ease;
 }
 
 .template-tool-select-option.active {

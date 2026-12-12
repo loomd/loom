@@ -972,9 +972,25 @@ pub fn import_cli_tool(path: String) -> Result<CliTool> {
 pub fn sync_known_agent_tools() -> Result<Vec<CliTool>> {
     let mut config = load_config()?;
     let mut dirty = false;
+    let dirs: Vec<PathBuf> = crate::agent_config::search_dirs()
+        .into_iter()
+        .filter(|d| d.is_dir())
+        .collect();
 
     for &agent in KNOWN_AGENTS {
-        let Some(found_path) = crate::agent_config::check_executable(agent) else {
+        if let Some(existing) = config
+            .cli_tools
+            .iter_mut()
+            .find(|t| t.name.eq_ignore_ascii_case(agent) && t.path.is_file())
+        {
+            if !existing.is_agent {
+                existing.is_agent = true;
+                dirty = true;
+            }
+            continue;
+        }
+
+        let Some(found_path) = crate::agent_config::check_executable_in_dirs(agent, &dirs) else {
             continue;
         };
         let resolved_path = PathBuf::from(&found_path);

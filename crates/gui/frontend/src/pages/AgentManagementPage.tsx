@@ -713,22 +713,25 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
     }
   };
 
-  const handleDeleteTemplate = async (tpl: Template) => {
-    const ok = await dialog.confirm({
-      message: t('agents.preview.deleteConfirm', { name: tpl.name }),
-      danger: true,
-      confirmText: t('agents.preview.delete'),
-    });
-    if (!ok) return;
-    try {
-      await deleteTemplate(tpl.id);
-      toast.success(t('agents.preview.deleted', { name: tpl.name }));
-      await loadPreviewData();
-      window.dispatchEvent(new Event('loom-refresh-data'));
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
-    }
-  };
+  const handleDeleteTemplate = useCallback(
+    async (tpl: Template) => {
+      const ok = await dialog.confirm({
+        message: t('agents.preview.deleteConfirm', { name: tpl.name }),
+        danger: true,
+        confirmText: t('agents.preview.delete'),
+      });
+      if (!ok) return;
+      try {
+        await deleteTemplate(tpl.id);
+        toast.success(t('agents.preview.deleted', { name: tpl.name }));
+        await loadPreviewData();
+        window.dispatchEvent(new Event('loom-refresh-data'));
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [dialog, t, toast, loadPreviewData]
+  );
 
   const selectedAgentDiscovery = useMemo(
     () => discovery?.agents.find(a => a.name.toLowerCase() === targetAgent),
@@ -753,13 +756,97 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
     [cliTools, targetAgent, selectedAgentDiscovery]
   );
 
+  const cliToolById = useMemo(
+    () => new Map(cliTools.map(item => [item.id, item])),
+    [cliTools]
+  );
+
   const filteredPreviewTemplates = useMemo(() => {
     if (previewScope === 'all') return templates;
     return templates.filter(tpl => {
-      const tool = cliTools.find(item => item.id === tpl.cli_id);
+      const tool = cliToolById.get(tpl.cli_id);
       return matchesAgentTool(tool, tpl, targetAgent);
     });
-  }, [templates, cliTools, previewScope, targetAgent]);
+  }, [templates, cliToolById, previewScope, targetAgent]);
+
+  const previewTemplateList = useMemo(() => {
+    if (filteredPreviewTemplates.length === 0) return null;
+    return (
+      <div className="agent-preview-list">
+        {filteredPreviewTemplates.map(tpl => {
+          const tool = cliToolById.get(tpl.cli_id);
+          const mergedArgs = mergeCliArgs(tool?.custom_args || [], tpl.args || []);
+          const fullCmd = formatCommandLine([tool?.name || targetAgent, ...mergedArgs]);
+          const envEntries = Object.entries(tpl.env || {});
+
+          return (
+            <div key={tpl.id} className="agent-preview-card">
+              <div className="agent-preview-card-top">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+                  <AgentIcon
+                    command={tool?.name || targetAgent}
+                    cliPath={tool?.path}
+                    name={tpl.name}
+                    size={18}
+                  />
+                  <span
+                    style={{
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      color: 'var(--text-primary)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {tpl.name}
+                  </span>
+                  {tool && (
+                    <span className="badge badge-purple" style={{ fontSize: '10px', flexShrink: 0 }}>
+                      {tool.name}
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ fontSize: '11px', padding: '3px 8px' }}
+                    onClick={() => setTemplateModalState({ open: true, template: tpl })}
+                  >
+                    {t('agents.preview.edit')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ fontSize: '11px', padding: '3px 8px', color: 'var(--accent-red)' }}
+                    onClick={() => handleDeleteTemplate(tpl)}
+                  >
+                    {t('agents.preview.delete')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="agent-preview-cmd" title={fullCmd}>
+                {fullCmd}
+              </div>
+
+              {envEntries.length > 0 && (
+                <div className="agent-preview-env-row">
+                  {envEntries.map(([k, v]) => (
+                    <span key={k} className="agent-preview-env-badge">
+                      {k}={maskSensitiveEnvValue(k, v)}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }, [filteredPreviewTemplates, cliToolById, targetAgent, t, handleDeleteTemplate]);
 
   return (
     <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, minHeight: 0, overflow: 'hidden' }}>
@@ -1482,79 +1569,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
               {filteredPreviewTemplates.length === 0 ? (
                 <div className="ext-empty-card">{t('agents.preview.empty')}</div>
               ) : (
-                <div className="agent-preview-list">
-                  {filteredPreviewTemplates.map(tpl => {
-                    const tool = cliTools.find(item => item.id === tpl.cli_id);
-                    const mergedArgs = mergeCliArgs(tool?.custom_args || [], tpl.args || []);
-                    const fullCmd = formatCommandLine([tool?.name || targetAgent, ...mergedArgs]);
-                    const envEntries = Object.entries(tpl.env || {});
-
-                    return (
-                      <div key={tpl.id} className="agent-preview-card">
-                        <div className="agent-preview-card-top">
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
-                            <AgentIcon
-                              command={tool?.name || targetAgent}
-                              cliPath={tool?.path}
-                              name={tpl.name}
-                              size={18}
-                            />
-                            <span
-                              style={{
-                                fontSize: '13px',
-                                fontWeight: 600,
-                                color: 'var(--text-primary)',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              {tpl.name}
-                            </span>
-                            {tool && (
-                              <span className="badge badge-purple" style={{ fontSize: '10px', flexShrink: 0 }}>
-                                {tool.name}
-                              </span>
-                            )}
-                          </div>
-
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                            <button
-                              type="button"
-                              className="btn btn-ghost"
-                              style={{ fontSize: '11px', padding: '3px 8px' }}
-                              onClick={() => setTemplateModalState({ open: true, template: tpl })}
-                            >
-                              {t('agents.preview.edit')}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-ghost"
-                              style={{ fontSize: '11px', padding: '3px 8px', color: 'var(--accent-red)' }}
-                              onClick={() => handleDeleteTemplate(tpl)}
-                            >
-                              {t('agents.preview.delete')}
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="agent-preview-cmd" title={fullCmd}>
-                          {fullCmd}
-                        </div>
-
-                        {envEntries.length > 0 && (
-                          <div className="agent-preview-env-row">
-                            {envEntries.map(([k, v]) => (
-                              <span key={k} className="agent-preview-env-badge">
-                                {k}={maskSensitiveEnvValue(k, v)}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                previewTemplateList
               )}
             </section>
           </div>

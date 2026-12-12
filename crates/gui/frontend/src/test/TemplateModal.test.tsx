@@ -289,4 +289,67 @@ describe('TemplateModal', () => {
     });
     expect(onSave).toHaveBeenCalledTimes(1);
   });
+
+  it('virtualizes large CLI tool dropdowns, supports scrolling/searching deep items, and closes cleanly while open', async () => {
+    const manyTools: CliTool[] = Array.from({ length: 1500 }, (_, i) => ({
+      id: `id-tool-${i}`,
+      name: `tool-${String(i).padStart(4, '0')}`,
+      path: `C:\\bin\\tool-${i}.exe`,
+      version: '1.0.0',
+      custom_env: {},
+      custom_args: [],
+      is_agent: false,
+    }));
+
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === 'sync_known_agent_tools') return manyTools;
+      return null;
+    });
+
+    const onClose = vi.fn();
+    await act(async () => {
+      render(
+        <TestWrapper>
+          <TemplateModal tools={manyTools} onSave={vi.fn()} onClose={onClose} />
+        </TestWrapper>
+      );
+    });
+
+    const trigger = screen.getByRole('combobox', { name: 'CLI 工具' });
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+
+    const listbox = screen.getByRole('listbox', { name: 'CLI 工具' });
+    const renderedOptions = screen.getAllByRole('option');
+    expect(renderedOptions.length).toBeGreaterThan(0);
+    expect(renderedOptions.length).toBeLessThan(30);
+    expect(screen.queryByRole('option', { name: 'tool-0600' })).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.scroll(listbox, { target: { scrollTop: 32 * 600 } });
+    });
+
+    const deepOption = screen.getByRole('option', { name: 'tool-0600' });
+    expect(deepOption).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(deepOption);
+    });
+    expect(trigger).toHaveTextContent('tool-0600');
+
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+    const searchInput = screen.getByPlaceholderText('搜索或过滤 CLI 工具...');
+    fireEvent.change(searchInput, { target: { value: 'tool-1499' } });
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(screen.getByRole('option', { name: 'tool-1499' })).toBeInTheDocument();
+
+    const cancelBtn = screen.getByText('取消');
+    await act(async () => {
+      fireEvent.mouseDown(cancelBtn);
+      fireEvent.click(cancelBtn);
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

@@ -86,7 +86,7 @@ export interface AgentIconProps {
   title?: string;
 }
 
-export const AgentIcon: React.FC<AgentIconProps> = ({
+export const AgentIcon: React.FC<AgentIconProps> = React.memo(({
   command,
   cliPath,
   name,
@@ -131,6 +131,8 @@ export const AgentIcon: React.FC<AgentIconProps> = ({
       {renderInlineSvg(brand.inline || 'terminal', size)}
     </span>
   );
-};
+});
+
+AgentIcon.displayName = 'AgentIcon';
 
 export default AgentIcon;
