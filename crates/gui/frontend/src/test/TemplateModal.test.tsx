@@ -192,4 +192,101 @@ describe('TemplateModal', () => {
       envMode: 'inherit',
     });
   });
+
+  it('opens searchable tool dropdown, filters tools, and selects filtered tool for creation', async () => {
+    const codexTool: CliTool = {
+      id: 'tool-codex',
+      name: 'codex',
+      path: 'C:\\bin\\codex.cmd',
+      version: '1.0.0',
+      custom_env: {},
+      custom_args: [],
+      is_agent: true,
+      alias: 'my-codex',
+    };
+    const geminiTool: CliTool = {
+      id: 'tool-gemini',
+      name: 'gemini',
+      path: 'C:\\bin\\gemini.cmd',
+      version: '1.0.0',
+      custom_env: {},
+      custom_args: [],
+      is_agent: true,
+    };
+
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === 'sync_known_agent_tools') return [mockTool, codexTool, geminiTool];
+      if (cmd === 'create_template') {
+        return {
+          id: 'tpl-codex',
+          name: 'Codex Task',
+          cli_id: 'tool-codex',
+          args: [],
+          env: {},
+          env_var_ids: [],
+        };
+      }
+      return null;
+    });
+
+    const onSave = vi.fn();
+    await act(async () => {
+      render(
+        <TestWrapper>
+          <TemplateModal tools={[mockTool, codexTool, geminiTool]} onSave={onSave} onClose={vi.fn()} />
+        </TestWrapper>
+      );
+    });
+
+    const trigger = screen.getByRole('combobox', { name: 'CLI 工具' });
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+
+    const searchInput = screen.getByPlaceholderText('搜索或过滤 CLI 工具...');
+    expect(searchInput).toBeInTheDocument();
+    expect(screen.getAllByRole('option')).toHaveLength(3);
+
+    // Filter by alias
+    fireEvent.change(searchInput, { target: { value: 'my-codex' } });
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(screen.getByRole('option', { name: /codex \(my-codex\)/ })).toBeInTheDocument();
+
+    // No match state
+    fireEvent.change(searchInput, { target: { value: 'nonexistent-tool' } });
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+    expect(screen.getByText('未找到匹配的 CLI 工具')).toBeInTheDocument();
+
+    // Clear and re-filter by name
+    fireEvent.click(screen.getByRole('button', { name: '清空搜索' }));
+    expect(screen.getAllByRole('option')).toHaveLength(3);
+
+    fireEvent.change(searchInput, { target: { value: 'codex' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('option', { name: /codex \(my-codex\)/ }));
+    });
+
+    // Dropdown closes and selected tool updates
+    expect(screen.queryByPlaceholderText('搜索或过滤 CLI 工具...')).not.toBeInTheDocument();
+    expect(trigger).toHaveTextContent('codex (my-codex)');
+
+    fireEvent.change(screen.getByPlaceholderText('例如：Git Status'), {
+      target: { value: 'Codex Task' },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('创建'));
+    });
+
+    expect(invoke).toHaveBeenCalledWith('create_template', {
+      cliId: 'tool-codex',
+      name: 'Codex Task',
+      args: [],
+      env: {},
+      envVarIds: [],
+      pwd: undefined,
+      envMode: 'inherit',
+    });
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
 });

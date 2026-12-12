@@ -110,7 +110,262 @@ pub fn check_executable(name: &str) -> Option<String> {
     None
 }
 
-/// 静态探测 mcode 当前安装版本（读取 current 文件或 package.json，严禁执行外部二进制）
+/// 剥离终端输出中的 ANSI CSI 控制序列（如颜色码）。
+fn strip_ansi_codes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next_ch in chars.by_ref() {
+                if ('@'..='~').contains(&next_ch) {
+                    break;
+                }
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// 从 CLI `--version` / `version` 输出中提取首个合法版本号。
+/// 匹配形如 `MAJOR.MINOR.PATCH[.BUILD][-PRERELEASE]` 的版本号，忽略 `+build` 元数据与日期等非版本数字。
+pub(crate) fn parse_version_from_output(raw: &str) -> Option<String> {
+    let cleaned = strip_ansi_codes(raw);
+    for line in cleaned.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let bytes = line.as_bytes();
+        for i in 0..bytes.len() {
+            if !bytes[i].is_ascii_digit() {
+                continue;
+            }
+            let boundary_ok = if i == 0 {
+                true
+            } else {
+                let prev = bytes[i - 1];
+                if !prev.is_ascii_alphanumeric() && prev != b'.' {
+                    true
+                } else if prev == b'v' || prev == b'V' {
+                    i == 1 || (!bytes[i - 2].is_ascii_alphanumeric() && bytes[i - 2] != b'.')
+                } else {
+                    false
+                }
+            };
+            if !boundary_ok {
+                continue;
+            }
+
+            let mut j = i;
+            let mut dot_parts = 0usize;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            while dot_parts < 3
+                && j + 1 < bytes.len()
+                && bytes[j] == b'.'
+                && bytes[j + 1].is_ascii_digit()
+            {
+                dot_parts += 1;
+                j += 1;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+            }
+
+            // 至少需要 3 段点分数字（MAJOR.MINOR.PATCH）
+            if dot_parts < 2 {
+                continue;
+            }
+            if j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'.') {
+                continue;
+            }
+
+            let mut end = j;
+            if j < bytes.len() && bytes[j] == b'-' {
+                let mut k = j + 1;
+                while k < bytes.len()
+                    && (bytes[k].is_ascii_alphanumeric() || bytes[k] == b'.' || bytes[k] == b'-')
+                {
+                    k += 1;
+                }
+                if k > j + 1 {
+                    end = k;
+                }
+            }
+
+            let candidate = line[i..end].trim_end_matches(['.', '-']);
+            if !candidate.is_empty() {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// 在无窗口、带超时的子进程中执行版本探测指令。
+/// 返回 `(timed_out, Option<(success, stdout, stderr)>)`。
+fn run_version_command(
+    executable_path: &str,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> (bool, Option<(bool, String, String)>) {
+    #[cfg(target_os = "windows")]
+    let (mut cmd, wrapped) = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let path = Path::new(executable_path);
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let (mut c, is_wrapped) = if ext == "cmd" || ext == "bat" {
+            let mut c = std::process::Command::new("cmd");
+            c.arg("/C").arg(path).args(args);
+            (c, true)
+        } else if ext == "ps1" {
+            let mut c = std::process::Command::new("powershell");
+            c.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(path)
+            .args(args);
+            (c, true)
+        } else {
+            let mut c = std::process::Command::new(path);
+            c.args(args);
+            (c, false)
+        };
+        c.creation_flags(CREATE_NO_WINDOW);
+        (c, is_wrapped)
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    let mut cmd = {
+        let mut c = std::process::Command::new(executable_path);
+        c.args(args);
+        c
+    };
+
+    if let Ok(path_val) = std::env::join_paths(search_dirs()) {
+        cmd.env("PATH", path_val);
+    }
+    cmd.env("NO_COLOR", "1")
+        .env("CI", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+
+    let Ok(mut child) = cmd.spawn() else {
+        return (false, None);
+    };
+
+    let stdout_handle = child.stdout.take().map(|out| {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            let _ = out.take(16 * 1024).read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|err| {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            let _ = err.take(16 * 1024).read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
+
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = stdout_handle
+                    .and_then(|h| h.join().ok())
+                    .unwrap_or_default();
+                let stderr = stderr_handle
+                    .and_then(|h| h.join().ok())
+                    .unwrap_or_default();
+                return (false, Some((status.success(), stdout, stderr)));
+            }
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    #[cfg(target_os = "windows")]
+                    if wrapped {
+                        use std::os::windows::process::CommandExt;
+                        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                        let pid_str = child.id().to_string();
+                        let _ = std::process::Command::new("taskkill")
+                            .args(["/F", "/T", "/PID", &pid_str])
+                            .creation_flags(CREATE_NO_WINDOW)
+                            .output();
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    if let Some(h) = stdout_handle {
+                        let _ = h.join();
+                    }
+                    if let Some(h) = stderr_handle {
+                        let _ = h.join();
+                    }
+                    return (true, None);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Some(h) = stdout_handle {
+                    let _ = h.join();
+                }
+                if let Some(h) = stderr_handle {
+                    let _ = h.join();
+                }
+                return (false, None);
+            }
+        }
+    }
+}
+
+/// 通过直接执行内置白名单 Agent 的 `--version` / `version` 指令探测真实版本。
+fn detect_cli_version_by_command(executable_path: &str) -> Option<String> {
+    let (timed_out, first) =
+        run_version_command(executable_path, &["--version"], std::time::Duration::from_secs(4));
+    if let Some((true, stdout, stderr)) = first {
+        if let Some(ver) =
+            parse_version_from_output(&stdout).or_else(|| parse_version_from_output(&stderr))
+        {
+            return Some(ver);
+        }
+    }
+
+    if timed_out {
+        return None;
+    }
+
+    let (_, second) =
+        run_version_command(executable_path, &["version"], std::time::Duration::from_secs(3));
+    if let Some((true, stdout, stderr)) = second {
+        if let Some(ver) =
+            parse_version_from_output(&stdout).or_else(|| parse_version_from_output(&stderr))
+        {
+            return Some(ver);
+        }
+    }
+
+    None
+}
+
+/// 静态探测兜底：读取 mcode current 文件
 fn detect_mcode_version(executable_path: Option<&str>) -> Option<String> {
     // 1. 尝试从可执行文件所在目录及其父级查找 current
     if let Some(path_str) = executable_path {
@@ -140,7 +395,7 @@ fn detect_mcode_version(executable_path: Option<&str>) -> Option<String> {
     None
 }
 
-/// 静态探测 opencode 当前安装版本（读取 node_modules/opencode-ai/package.json，严禁执行外部二进制）
+/// 静态探测兜底：读取 opencode node_modules/opencode-ai/package.json
 fn detect_opencode_version(executable_path: Option<&str>) -> Option<String> {
     let mut candidate_package_jsons: Vec<PathBuf> = Vec::new();
 
@@ -189,7 +444,7 @@ fn detect_opencode_version(executable_path: Option<&str>) -> Option<String> {
     None
 }
 
-/// 静态探测 agy 当前安装版本（读取 package.json、scoop manifest、version 文件或最新运行日志，严禁执行外部二进制）
+/// 静态探测兜底：读取 agy 运行日志、version 文件、scoop manifest 或 package.json
 fn detect_agy_version(executable_path: Option<&str>) -> Option<String> {
     let mut candidate_package_jsons: Vec<PathBuf> = Vec::new();
     let mut candidate_manifest_jsons: Vec<PathBuf> = Vec::new();
@@ -336,10 +591,7 @@ fn detect_agy_version(executable_path: Option<&str>) -> Option<String> {
     None
 }
 
-/// 静态探测 zcode 当前安装版本（读取 `~/.zcode/cli/version.json` 或 npm package.json，严禁执行外部二进制）
-///
-/// `zcode-app-cli` 每次启动会把自己的版本号写进 `~/.zcode/cli/version.json` 的 `checkedVersion`，
-/// 这是最准确的来源；找不到时回退到 npm 全局安装包的 `package.json`。
+/// 静态探测兜底：读取 `~/.zcode/cli/version.json` 或 npm package.json
 fn detect_zcode_version(executable_path: Option<&str>) -> Option<String> {
     // 1. 优先读取运行时自报的已安装版本
     if let Some(home) = dirs::home_dir() {
@@ -507,18 +759,79 @@ pub fn discover_agents() -> DiscoveryOverview {
     let npm_path = check_executable("npm");
     let npm_installed = npm_path.is_some();
 
-    // 1. Mcode
+    // 解析内置白名单 Agent 可执行文件路径
     let mcode_path = check_executable("mcode");
-    let mcode_installed = mcode_path.is_some();
-    let mcode_version = if mcode_installed {
-        detect_mcode_version(mcode_path.as_deref())
-    } else {
-        None
-    };
+    let zcode_path = check_executable("zcode");
+    let agy_path = check_executable("agy")
+        .or_else(|| {
+            #[cfg(target_os = "windows")]
+            if let Some(local_appdata) = dirs::data_local_dir() {
+                let winget_agy = local_appdata
+                    .join("Microsoft")
+                    .join("WinGet")
+                    .join("Links")
+                    .join("agy.exe");
+                if winget_agy.is_file() {
+                    return Some(winget_agy.to_string_lossy().to_string());
+                }
+            }
 
+            if let Some(home) = dirs::home_dir() {
+                let candidates = [
+                    home.join(".gemini").join("antigravity-cli").join("bin").join("agy.cmd"),
+                    home.join(".gemini").join("antigravity-cli").join("bin").join("agy.exe"),
+                    home.join(".gemini").join("antigravity-cli").join("bin").join("agy"),
+                    home.join("scoop").join("shims").join("agy.exe"),
+                    home.join(".scoop").join("shims").join("agy.exe"),
+                    home.join(".antigravity").join("bin").join("agy.cmd"),
+                    home.join(".antigravity").join("bin").join("agy.exe"),
+                    home.join(".antigravity").join("bin").join("agy"),
+                ];
+                for cand in candidates {
+                    if cand.is_file() {
+                        return Some(cand.to_string_lossy().to_string());
+                    }
+                }
+            }
+            None
+        })
+        .map(|p| resolve_scoop_shim(&p));
+    let opencode_path = check_executable("opencode");
+
+    // 对内置白名单 Agent 并发执行 `--version`（失败回退 `version` 与静态文件探测），避免串行阻塞耗时。
+    let (mcode_version, zcode_version, agy_version, opencode_version) = std::thread::scope(|s| {
+        let mcode_h = s.spawn(|| {
+            mcode_path.as_deref().and_then(|p| {
+                detect_cli_version_by_command(p).or_else(|| detect_mcode_version(Some(p)))
+            })
+        });
+        let zcode_h = s.spawn(|| {
+            zcode_path.as_deref().and_then(|p| {
+                detect_cli_version_by_command(p).or_else(|| detect_zcode_version(Some(p)))
+            })
+        });
+        let agy_h = s.spawn(|| {
+            agy_path.as_deref().and_then(|p| {
+                detect_cli_version_by_command(p).or_else(|| detect_agy_version(Some(p)))
+            })
+        });
+        let opencode_h = s.spawn(|| {
+            opencode_path.as_deref().and_then(|p| {
+                detect_cli_version_by_command(p).or_else(|| detect_opencode_version(Some(p)))
+            })
+        });
+        (
+            mcode_h.join().ok().flatten(),
+            zcode_h.join().ok().flatten(),
+            agy_h.join().ok().flatten(),
+            opencode_h.join().ok().flatten(),
+        )
+    });
+
+    // 1. Mcode
     agents.push(AgentDiscoveryStatus {
         name: "mcode".to_string(),
-        installed: mcode_installed,
+        installed: mcode_path.is_some(),
         version: mcode_version,
         executable_path: mcode_path,
         config_path: mcode_config_path().ok().map(|p| p.to_string_lossy().to_string()),
@@ -528,18 +841,9 @@ pub fn discover_agents() -> DiscoveryOverview {
     });
 
     // 2. ZCode CLI (zcode-app-cli)
-    // 与 mcode / agy 一样，仅探测可执行文件是否存在并静态读取版本文件，绝不执行 `--version`。
-    let zcode_path = check_executable("zcode");
-    let zcode_installed = zcode_path.is_some();
-    let zcode_version = if zcode_installed {
-        detect_zcode_version(zcode_path.as_deref())
-    } else {
-        None
-    };
-
     agents.push(AgentDiscoveryStatus {
         name: "zcode".to_string(),
-        installed: zcode_installed,
+        installed: zcode_path.is_some(),
         version: zcode_version,
         executable_path: zcode_path,
         config_path: zcode_config_path().ok().map(|p| p.to_string_lossy().to_string()),
@@ -549,44 +853,9 @@ pub fn discover_agents() -> DiscoveryOverview {
     });
 
     // 3. Antigravity CLI (agy)
-    let agy_path = check_executable("agy").or_else(|| {
-        #[cfg(target_os = "windows")]
-        if let Some(local_appdata) = dirs::data_local_dir() {
-            let winget_agy = local_appdata.join("Microsoft").join("WinGet").join("Links").join("agy.exe");
-            if winget_agy.is_file() {
-                return Some(winget_agy.to_string_lossy().to_string());
-            }
-        }
-
-        if let Some(home) = dirs::home_dir() {
-            let candidates = [
-                home.join(".gemini").join("antigravity-cli").join("bin").join("agy.cmd"),
-                home.join(".gemini").join("antigravity-cli").join("bin").join("agy.exe"),
-                home.join(".gemini").join("antigravity-cli").join("bin").join("agy"),
-                home.join("scoop").join("shims").join("agy.exe"),
-                home.join(".scoop").join("shims").join("agy.exe"),
-                home.join(".antigravity").join("bin").join("agy.cmd"),
-                home.join(".antigravity").join("bin").join("agy.exe"),
-                home.join(".antigravity").join("bin").join("agy"),
-            ];
-            for cand in candidates {
-                if cand.is_file() {
-                    return Some(cand.to_string_lossy().to_string());
-                }
-            }
-        }
-        None
-    }).map(|p| resolve_scoop_shim(&p));
-    let agy_installed = agy_path.is_some();
-    let agy_version = if agy_installed {
-        detect_agy_version(agy_path.as_deref())
-    } else {
-        None
-    };
-
     agents.push(AgentDiscoveryStatus {
         name: "agy".to_string(),
-        installed: agy_installed,
+        installed: agy_path.is_some(),
         version: agy_version,
         executable_path: agy_path,
         config_path: agy_config_path().ok().map(|p| p.to_string_lossy().to_string()),
@@ -606,20 +875,9 @@ pub fn discover_agents() -> DiscoveryOverview {
     });
 
     // 4. OpenCode
-    // 仅探测可执行文件是否存在与读取静态 package.json，绝不执行 `--version` 等子命令：
-    // 1) 严格遵守安全规则（禁止执行 PATH 扫描发现的 CLI 工具）；
-    // 2) 避免启动外部进程阻塞 IPC 线程导致切页卡顿。
-    let opencode_path = check_executable("opencode");
-    let opencode_installed = opencode_path.is_some();
-    let opencode_version = if opencode_installed {
-        detect_opencode_version(opencode_path.as_deref())
-    } else {
-        None
-    };
-
     agents.push(AgentDiscoveryStatus {
         name: "opencode".to_string(),
-        installed: opencode_installed,
+        installed: opencode_path.is_some(),
         version: opencode_version,
         executable_path: opencode_path,
         config_path: opencode_config_path().ok().map(|p| p.to_string_lossy().to_string()),
@@ -2135,5 +2393,66 @@ mod tests {
         assert_eq!(overview.agents[2].extra_config_paths.len(), 1);
         assert!(overview.agents[2].extra_config_paths[0].path.ends_with("settings.gemini.json"));
         assert!(overview.agents[3].config_path.as_ref().unwrap().ends_with("opencode.json"));
+    }
+
+    #[test]
+    fn test_parse_version_from_output() {
+        assert_eq!(parse_version_from_output("1.2.3\n"), Some("1.2.3".to_string()));
+        assert_eq!(parse_version_from_output("v1.19.3\r\n"), Some("1.19.3".to_string()));
+        assert_eq!(
+            parse_version_from_output("zcode-app-cli/3.18.2-47 win32-x64 node-v22.14.0"),
+            Some("3.18.2-47".to_string())
+        );
+        assert_eq!(
+            parse_version_from_output("agy version 1.5.9 (2026-12-12)"),
+            Some("1.5.9".to_string())
+        );
+        assert_eq!(
+            parse_version_from_output("\x1b[32mv2.4.1-beta.1+build.99\x1b[0m"),
+            Some("2.4.1-beta.1".to_string())
+        );
+        assert_eq!(
+            parse_version_from_output("Checking updates...\nopencode 1.20.0\n"),
+            Some("1.20.0".to_string())
+        );
+        assert_eq!(parse_version_from_output("2026-12-12 no version here"), None);
+        assert_eq!(parse_version_from_output("v1.2"), None);
+    }
+
+    #[test]
+    fn test_detect_cli_version_by_command_script() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        #[cfg(target_os = "windows")]
+        let (script_flag, script_subcmd) = {
+            let p1 = tmp.path().join("mock-agent-flag.cmd");
+            fs::write(&p1, "@echo off\r\nif \"%1\"==\"--version\" (\r\n  echo v2.3.4\r\n  exit /b 0\r\n)\r\nexit /b 1\r\n").unwrap();
+
+            let p2 = tmp.path().join("mock-agent-subcmd.cmd");
+            fs::write(&p2, "@echo off\r\nif \"%1\"==\"--version\" exit /b 1\r\nif \"%1\"==\"version\" (\r\n  echo agent version 3.18.2-48\r\n  exit /b 0\r\n)\r\nexit /b 1\r\n").unwrap();
+            (p1, p2)
+        };
+
+        #[cfg(not(target_os = "windows"))]
+        let (script_flag, script_subcmd) = {
+            use std::os::unix::fs::PermissionsExt;
+            let p1 = tmp.path().join("mock-agent-flag.sh");
+            fs::write(&p1, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo \"v2.3.4\"\n  exit 0\nfi\nexit 1\n").unwrap();
+            fs::set_permissions(&p1, fs::Permissions::from_mode(0o755)).unwrap();
+
+            let p2 = tmp.path().join("mock-agent-subcmd.sh");
+            fs::write(&p2, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  exit 1\nfi\nif [ \"$1\" = \"version\" ]; then\n  echo \"agent version 3.18.2-48\"\n  exit 0\nfi\nexit 1\n").unwrap();
+            fs::set_permissions(&p2, fs::Permissions::from_mode(0o755)).unwrap();
+            (p1, p2)
+        };
+
+        assert_eq!(
+            detect_cli_version_by_command(&script_flag.to_string_lossy()),
+            Some("2.3.4".to_string())
+        );
+        assert_eq!(
+            detect_cli_version_by_command(&script_subcmd.to_string_lossy()),
+            Some("3.18.2-48".to_string())
+        );
     }
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   createTemplate,
   updateTemplate,
@@ -98,11 +98,34 @@ export function TemplateModal({
   const [showBulkPaste, setShowBulkPaste] = useState(false);
   const [bulkEnvText, setBulkEnvText] = useState('');
   const [saving, setSaving] = useState(false);
+  const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
+  const [toolSearch, setToolSearch] = useState('');
+  const [toolActiveIndex, setToolActiveIndex] = useState(-1);
+
+  const toolPickerRef = useRef<HTMLDivElement>(null);
+  const toolSearchInputRef = useRef<HTMLInputElement>(null);
+  const toolListRef = useRef<HTMLDivElement>(null);
 
   const availableTools = useMemo(
     () => mergeToolLists(syncedTools, Array.isArray(tools) ? tools : []),
     [syncedTools, tools]
   );
+
+  const filteredTools = useMemo(() => {
+    const q = toolSearch.trim().toLowerCase();
+    if (!q) return availableTools;
+    return availableTools.filter(
+      item =>
+        item.name.toLowerCase().includes(q) ||
+        (item.alias?.toLowerCase().includes(q) ?? false) ||
+        item.path.toLowerCase().includes(q)
+    );
+  }, [availableTools, toolSearch]);
+
+  const clampedToolActiveIndex =
+    filteredTools.length === 0
+      ? -1
+      : Math.min(Math.max(toolActiveIndex, 0), filteredTools.length - 1);
 
   // 挂载时无感同步内置常见 Agent 工具列表
   useEffect(() => {
@@ -170,6 +193,85 @@ export function TemplateModal({
     () => availableTools.find(item => item.id === effectiveCliId),
     [availableTools, effectiveCliId]
   );
+
+  const openToolDropdown = useCallback(() => {
+    if (template || availableTools.length === 0) return;
+    const selectedIdx = availableTools.findIndex(item => item.id === effectiveCliId);
+    setToolSearch('');
+    setToolActiveIndex(selectedIdx >= 0 ? selectedIdx : 0);
+    setToolDropdownOpen(true);
+  }, [template, availableTools, effectiveCliId]);
+
+  const closeToolDropdown = useCallback(() => {
+    setToolDropdownOpen(false);
+    setToolSearch('');
+    setToolActiveIndex(-1);
+  }, []);
+
+  useEffect(() => {
+    if (!toolDropdownOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (toolPickerRef.current && !toolPickerRef.current.contains(e.target as Node)) {
+        closeToolDropdown();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [toolDropdownOpen, closeToolDropdown]);
+
+  useEffect(() => {
+    if (!toolDropdownOpen) return;
+    toolSearchInputRef.current?.focus();
+  }, [toolDropdownOpen]);
+
+  useEffect(() => {
+    if (!toolDropdownOpen || clampedToolActiveIndex < 0 || !toolListRef.current) return;
+    const el = toolListRef.current.querySelector<HTMLElement>(
+      `[data-tool-index="${clampedToolActiveIndex}"]`
+    );
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  }, [toolDropdownOpen, clampedToolActiveIndex]);
+
+  const handleToolDropdownKeyDown = (e: React.KeyboardEvent) => {
+    if (template || availableTools.length === 0) return;
+    if (!toolDropdownOpen) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openToolDropdown();
+      }
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeToolDropdown();
+      return;
+    }
+
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (filteredTools.length === 0) return;
+      const delta = e.key === 'ArrowDown' ? 1 : -1;
+      const next =
+        clampedToolActiveIndex < 0
+          ? 0
+          : (clampedToolActiveIndex + delta + filteredTools.length) % filteredTools.length;
+      setToolActiveIndex(next);
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const target = filteredTools[clampedToolActiveIndex];
+      if (target) {
+        setCliId(target.id);
+        closeToolDropdown();
+      }
+    }
+  };
 
   const addEnv = () => setEnvPairs(p => [...p, { k: '', v: '' }]);
   const removeEnv = (i: number) => setEnvPairs(p => p.filter((_, idx) => idx !== i));
@@ -300,8 +402,8 @@ export function TemplateModal({
             {/* Row 1: CLI 工具选择 / 手动输入命令 + 模板名称 */}
             <div className="template-modal-grid">
               <div className="form-group">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
-                  <label className="form-label" style={{ margin: 0 }}>
+                <div className="template-modal-field-head">
+                  <label className="form-label" style={{ margin: 0, whiteSpace: 'nowrap', flexShrink: 0 }}>
                     {t('temp.modal.tool')} <span style={{ color: 'var(--accent-red)' }}>*</span>
                   </label>
                   {!template && (
@@ -317,7 +419,10 @@ export function TemplateModal({
                       <button
                         type="button"
                         className={`template-modal-seg-btn ${toolInputMode === 'manual' ? 'active' : ''}`}
-                        onClick={() => setToolInputMode('manual')}
+                        onClick={() => {
+                          closeToolDropdown();
+                          setToolInputMode('manual');
+                        }}
                       >
                         {t('temp.modal.toolMode.manual')}
                       </button>
@@ -326,7 +431,7 @@ export function TemplateModal({
                 </div>
 
                 {toolInputMode === 'select' || !!template ? (
-                  <div className="template-tool-picker-row">
+                  <div className="template-tool-picker-row" ref={toolPickerRef}>
                     <span className="template-tool-preview-badge">
                       <AgentIcon
                         command={selectedToolObj?.name}
@@ -335,19 +440,132 @@ export function TemplateModal({
                         size={18}
                       />
                     </span>
-                    <select
-                      className="input"
-                      value={effectiveCliId}
-                      onChange={e => setCliId(e.target.value)}
+                    <button
+                      type="button"
+                      className={`input template-tool-select-trigger${toolDropdownOpen ? ' open' : ''}`}
+                      onClick={() => (toolDropdownOpen ? closeToolDropdown() : openToolDropdown())}
+                      onKeyDown={handleToolDropdownKeyDown}
                       disabled={!!template}
-                      style={{ flex: 1 }}
+                      role="combobox"
+                      aria-haspopup="listbox"
+                      aria-expanded={toolDropdownOpen}
+                      aria-label={t('temp.modal.tool')}
                     >
-                      {availableTools.map(toolItem => (
-                        <option key={toolItem.id} value={toolItem.id}>
-                          {toolItem.alias ? `${toolItem.name} (${toolItem.alias})` : toolItem.name}
-                        </option>
-                      ))}
-                    </select>
+                      <span className={`template-tool-select-label${selectedToolObj ? '' : ' muted'}`}>
+                        {selectedToolObj
+                          ? (selectedToolObj.alias
+                              ? `${selectedToolObj.name} (${selectedToolObj.alias})`
+                              : selectedToolObj.name)
+                          : t('temp.modal.selectTool')}
+                      </span>
+                      <span className="template-tool-select-caret" aria-hidden="true">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M6 9l6 6 6-6" />
+                        </svg>
+                      </span>
+                    </button>
+
+                    {toolDropdownOpen && !template && (
+                      <div className="template-tool-select-menu">
+                        <div className="template-tool-select-search">
+                          <svg
+                            className="template-tool-select-search-icon"
+                            width="13"
+                            height="13"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <circle cx="11" cy="11" r="8" />
+                            <path d="m21 21-4.35-4.35" />
+                          </svg>
+                          <input
+                            ref={toolSearchInputRef}
+                            type="text"
+                            className="template-tool-select-search-input"
+                            placeholder={t('temp.modal.toolSearchPlaceholder')}
+                            value={toolSearch}
+                            onChange={e => {
+                              setToolSearch(e.target.value);
+                              setToolActiveIndex(0);
+                            }}
+                            onKeyDown={handleToolDropdownKeyDown}
+                          />
+                          {toolSearch && (
+                            <button
+                              type="button"
+                              className="template-tool-select-search-clear"
+                              aria-label={t('temp.modal.toolSearchClear')}
+                              onMouseDown={e => e.preventDefault()}
+                              onClick={() => {
+                                setToolSearch('');
+                                setToolActiveIndex(0);
+                                toolSearchInputRef.current?.focus();
+                              }}
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
+                        <div
+                          className="template-tool-select-list"
+                          role="listbox"
+                          ref={toolListRef}
+                          aria-label={t('temp.modal.tool')}
+                        >
+                          {filteredTools.length === 0 ? (
+                            <div className="template-tool-select-empty">
+                              {t('temp.modal.toolSearchEmpty')}
+                            </div>
+                          ) : (
+                            filteredTools.map((toolItem, idx) => {
+                              const isSelected = toolItem.id === effectiveCliId;
+                              const isActive = idx === clampedToolActiveIndex;
+                              const label = toolItem.alias
+                                ? `${toolItem.name} (${toolItem.alias})`
+                                : toolItem.name;
+                              return (
+                                <div
+                                  key={toolItem.id}
+                                  role="option"
+                                  aria-selected={isSelected}
+                                  data-tool-index={idx}
+                                  className={`template-tool-select-option${isActive ? ' active' : ''}${isSelected ? ' selected' : ''}`}
+                                  onMouseEnter={() => setToolActiveIndex(idx)}
+                                  onMouseDown={e => e.preventDefault()}
+                                  onClick={() => {
+                                    setCliId(toolItem.id);
+                                    closeToolDropdown();
+                                  }}
+                                >
+                                  <span className="template-tool-select-option-icon">
+                                    <AgentIcon
+                                      command={toolItem.name}
+                                      cliPath={toolItem.path}
+                                      size={16}
+                                    />
+                                  </span>
+                                  <span className="template-tool-select-option-label" title={label}>
+                                    {label}
+                                  </span>
+                                  {isSelected && (
+                                    <span className="template-tool-select-check" aria-hidden="true">
+                                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M20 6L9 17l-5-5" />
+                                      </svg>
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -371,9 +589,11 @@ export function TemplateModal({
               </div>
 
               <div className="form-group">
-                <label className="form-label">
-                  {t('temp.modal.name')} <span style={{ color: 'var(--accent-red)' }}>*</span>
-                </label>
+                <div className="template-modal-field-head">
+                  <label className="form-label" style={{ margin: 0, whiteSpace: 'nowrap' }}>
+                    {t('temp.modal.name')} <span style={{ color: 'var(--accent-red)' }}>*</span>
+                  </label>
+                </div>
                 <input
                   className="input"
                   placeholder={t('temp.modal.namePlaceholder')}

@@ -136,6 +136,10 @@ describe("ProjectWorkspace 模型配置派生入口与单例 Tab", () => {
     const modelConfigTabs = tabItems.filter((el) => el.textContent?.includes("Agent 配置"));
     expect(modelConfigTabs.length).toBe(1);
     expect(modelConfigTabs[0].classList.contains("active")).toBe(true);
+    const titleSpan = Array.from(modelConfigTabs[0].querySelectorAll("span")).find(
+      (el) => el.textContent === "Agent 配置"
+    );
+    expect(titleSpan?.style.maxWidth).toBe("none");
 
     // 切回概览后再点“Agent 配置”，应复用同一 Tab 而非新建第二个
     const overviewTab = tabItems.find((el) => el.textContent?.includes("概览"))!;

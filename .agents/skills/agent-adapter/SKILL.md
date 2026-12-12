@@ -25,7 +25,7 @@ description: 适配新 CLI Agent 接入 Loom 时的全链路开发与排错指�
 ```mermaid
 flowchart TD
     subgraph Discovery ["1. 发现与配置"]
-        A[静态扫描 PATH / 安装目录] -->|严禁运行外部进程| B[读取 package.json/current/version]
+        A[静态扫描 PATH / 安装目录] -->|内置白名单静默执行 --version| B[失败时回退 package.json/current/version]
         B --> C[配置引导页写入 provider_config / yaml]
     end
 
@@ -51,12 +51,12 @@ flowchart TD
 
 每次新增或适配新 Agent（假设代号为 `<agent>`）时，必须按顺序检查并完成以下清单：
 
-### 1. 静态发现与版本探测 (`crates/core/src/agent_config.rs`)
+### 1. 发现与版本探测 (`crates/core/src/agent_config.rs`)
 > [!CAUTION]
-> **安全绝对红线**：严禁对扫描或探测到的 CLI 工具执行任何命令（包括 `--version`、`-v`、`help`）。运行未信任的二进制可能触发勒索、病毒或破坏性脚本。
+> **安全边界**：未知任意 CLI 工具的通用 PATH 目录扫描仍严禁执行任何命令（包括 `--version`、`-v`、`help`）。仅允许针对 Loom 内置固定白名单 Agent，通过无窗口、带超时的子进程静默执行 `--version` / `version` 获取真实运行版本，静态文件读取作为兜底回退。
 
 - [ ] **路径发现**：在 `check_executable` 或通过固定已知安装目录寻找二进制路径。
-- [ ] **版本检测**：编写静态版本探测函数 `detect_<agent>_version`，仅通过读取安装目录下的 `package.json`、`current`、`version.txt` 或二进制元数据获取版本。
+- [ ] **版本检测**：优先使用 `detect_cli_version_by_command` 静默执行 `--version`（失败回退 `version`），同时编写静态版本探测兜底函数 `detect_<agent>_version`（读取安装目录下的 `package.json`、`current`、`version.txt` 等）。
 - [ ] **顺序规范**：更新 `discover_agents()` 列表，并根据项目规划统一 Agent 排序（例如 `mcode` → `zcode` → `agy` → `opencode`）。
 
 ### 2. 配置引导与模板自动生成 (`agent_config.rs` & `AgentManagementPage.tsx`)
