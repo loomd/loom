@@ -651,8 +651,26 @@ export const pullGitProject = (
 	invoke("pull_git_project", { projectPath });
 
 
-// ─── MCP / Skill 控制台 (spec 088/090/091/106) ──────────────────────────
-import type { AgentMcpStatus, AgentSkillStatus, HubCollectReport, HubOverview, HubServer, HubServerDiff, HubSyncReport, McpProbeResult, RegistryPage, RegistrySettings, RegistrySource, SkillHubOverview } from "./types";
+// ─── MCP / Skill / Plugin 控制台 (spec 088/090/091/106/107) ──────────────────────────
+import type {
+	AgentMcpStatus,
+	AgentSkillStatus,
+	HubCollectReport,
+	HubOverview,
+	HubPlugin,
+	HubServer,
+	HubServerDiff,
+	HubSyncReport,
+	McpProbeResult,
+	PluginDeleteReport,
+	PluginHubOverview,
+	PluginImportReport,
+	PluginSyncReport,
+	RegistryPage,
+	RegistrySettings,
+	RegistrySource,
+	SkillHubOverview,
+} from "./types";
 
 export const mcpOverview = (): Promise<AgentMcpStatus[]> =>
 	invoke("mcp_overview");
@@ -780,3 +798,38 @@ export const skillHubSync = (
 
 export const skillHubCollect = (): Promise<HubCollectReport> =>
 	invoke("skill_hub_collect");
+
+// ─── Plugin 中转站 (spec 107) ──────────────────────────
+
+export const pluginHubOverview = (): Promise<PluginHubOverview> =>
+	invoke("plugin_hub_overview");
+
+export const pluginHubGet = (name: string): Promise<HubPlugin> =>
+	invoke("plugin_hub_get", { name });
+
+export const pluginHubUpsert = (name: string, plugin: HubPlugin): Promise<void> =>
+	invoke("plugin_hub_upsert", { name, plugin });
+
+export const pluginHubDelete = (
+	name: string,
+	purgeExclusive: boolean = false,
+): Promise<PluginDeleteReport> =>
+	invoke("plugin_hub_delete", { name, purgeExclusive });
+
+export const pluginHubImportDir = (
+	dir: string,
+	name: string | null = null,
+	targets: string[] = ["all"],
+	enabled: boolean = true,
+): Promise<PluginImportReport> =>
+	invoke("plugin_hub_import_dir", { dir, name, targets, enabled });
+
+export const pluginHubDiff = (): Promise<HubServerDiff[]> =>
+	invoke("plugin_hub_diff");
+
+export const pluginHubSync = (
+	agent: string | null = null,
+	force: boolean = false,
+	plugin: string | null = null,
+): Promise<PluginSyncReport> =>
+	invoke("plugin_hub_sync", { agent, plugin, force });

@@ -7,6 +7,7 @@ use std::process;
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use loom_core::mcp_hub::{self, HubServer};
 use loom_core::mcp_registry;
+use loom_core::plugin_hub::{self, HubPlugin};
 use loom_core::skill_hub;
 use loom_core::storage::{
     create_global_env_var, create_project, create_template, delete_global_env_var, delete_project,
@@ -40,6 +41,8 @@ enum AppCommand {
     McpHub(McpHubArgs),
     /// 管理 Skill 中转站（hub，spec 095）
     SkillHub(SkillHubArgs),
+    /// 管理 Plugin 插件中转站（hub，spec 107）
+    PluginHub(PluginHubArgs),
     #[cfg(debug_assertions)]
     #[command(hide = true)]
     MockRun(MockRunArgs),
@@ -381,6 +384,80 @@ struct SkillHubSyncArgs {
     agent: Option<String>,
     #[arg(long, help = "仅同步指定 Skill 名称")]
     skill: Option<String>,
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct PluginHubArgs {
+    #[command(subcommand)]
+    command: Option<PluginHubCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+enum PluginHubCommand {
+    /// 列出 Plugin 中转站条目与各 Agent 聚合扇出状态
+    List(McpHubJsonArgs),
+    /// 组合已有 MCP 与 Skill 创建或更新 Plugin
+    Add(PluginHubAddArgs),
+    /// 导入本地 Plugin 目录（兼容 plugin.json / .mcp.json / skills/）
+    Import(PluginHubImportArgs),
+    /// 从 Plugin 中转站移除插件
+    Rm(PluginHubRmArgs),
+    /// 逐 Plugin × Agent 展示聚合扇出差异
+    Diff(McpHubJsonArgs),
+    /// 将 Plugin 关联的 MCP 与 Skill 成套扇出同步到目标 Agent
+    Sync(PluginHubSyncArgs),
+}
+
+#[derive(Debug, Args)]
+struct PluginHubAddArgs {
+    /// Plugin 名称
+    name: String,
+    #[arg(long, action = clap::ArgAction::Append, value_name = "MCP", help = "关联的 MCP 名称（可多次或逗号分隔）")]
+    mcp: Vec<String>,
+    #[arg(long, action = clap::ArgAction::Append, value_name = "SKILL", help = "关联的 Skill 名称（可多次或逗号分隔）")]
+    skill: Vec<String>,
+    #[arg(long, help = "Plugin 简短描述")]
+    description: Option<String>,
+    #[arg(long, help = "Plugin 版本号")]
+    version: Option<String>,
+    #[arg(long, action = clap::ArgAction::Append, value_name = "AGENT", help = "目标 Agent（可多次或逗号分隔；all 表示全部，缺省 all）")]
+    target: Vec<String>,
+    #[arg(long, help = "创建为停用状态（不参与投递）")]
+    disabled: bool,
+}
+
+#[derive(Debug, Args)]
+struct PluginHubImportArgs {
+    /// 本地 Plugin 目录路径
+    dir: PathBuf,
+    #[arg(long, help = "覆盖插件名称（缺省读取 manifest 或目录名）")]
+    name: Option<String>,
+    #[arg(long, action = clap::ArgAction::Append, value_name = "AGENT", help = "目标 Agent（可多次或逗号分隔；all 表示全部，缺省 all）")]
+    target: Vec<String>,
+    #[arg(long, help = "导入为停用状态")]
+    disabled: bool,
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct PluginHubRmArgs {
+    /// Plugin 名称
+    name: String,
+    #[arg(long, help = "同时移除不再被其他插件引用的独占 MCP 与 Skill")]
+    purge_exclusive: bool,
+}
+
+#[derive(Debug, Args)]
+struct PluginHubSyncArgs {
+    #[arg(long, help = "强制覆盖 Agent 侧漂移/冲突条目")]
+    force: bool,
+    #[arg(long, help = "仅同步指定 Agent")]
+    agent: Option<String>,
+    #[arg(long, help = "仅同步指定 Plugin 名称")]
+    plugin: Option<String>,
     #[arg(long, help = "输出 JSON 格式")]
     json: bool,
 }
@@ -1321,6 +1398,180 @@ fn skill_hub_collect(args: &McpHubJsonArgs) -> Result<(), CliError> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// plugin-hub: Plugin 中转站（spec 107）
+// ---------------------------------------------------------------------------
+
+fn cmd_plugin_hub(args: &PluginHubArgs) -> Result<(), CliError> {
+    match args.command.as_ref() {
+        Some(PluginHubCommand::List(a)) => plugin_hub_list(a),
+        Some(PluginHubCommand::Add(a)) => plugin_hub_add(a),
+        Some(PluginHubCommand::Import(a)) => plugin_hub_import(a),
+        Some(PluginHubCommand::Rm(a)) => plugin_hub_rm(a),
+        Some(PluginHubCommand::Diff(a)) => plugin_hub_diff(a),
+        Some(PluginHubCommand::Sync(a)) => plugin_hub_sync(a),
+        None => Err(CliError::InvalidInput(
+            "usage: loom plugin-hub <list|add|import|rm|diff|sync>".into(),
+        )),
+    }
+}
+
+fn parse_comma_list(raw: &[String]) -> Vec<String> {
+    raw.iter()
+        .flat_map(|t| t.split(','))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn plugin_hub_list(args: &McpHubJsonArgs) -> Result<(), CliError> {
+    let overview = plugin_hub::plugin_hub_overview().map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&overview).unwrap());
+        return Ok(());
+    }
+    println!("Plugin hub file: {}", overview.hub_file);
+    if overview.plugins.is_empty() {
+        println!("(empty)");
+        return Ok(());
+    }
+    println!("{:<20} {:<16} {:<16} {:<16} {:<8} Sync", "Name", "MCPs", "Skills", "Targets", "Enabled");
+    println!("{}", "-".repeat(104));
+    for p in &overview.plugins {
+        let sync = p
+            .states
+            .iter()
+            .map(|st| format!("{}:{}", st.agent, st.state))
+            .collect::<Vec<_>>()
+            .join(" ");
+        println!(
+            "{:<20} {:<16} {:<16} {:<16} {:<8} {}",
+            p.name,
+            if p.mcps.is_empty() { "-".to_string() } else { p.mcps.join(",") },
+            if p.skills.is_empty() { "-".to_string() } else { p.skills.join(",") },
+            p.targets.join(","),
+            if p.enabled { "yes" } else { "no" },
+            sync
+        );
+    }
+    Ok(())
+}
+
+fn plugin_hub_add(args: &PluginHubAddArgs) -> Result<(), CliError> {
+    let plugin = HubPlugin {
+        description: args.description.clone(),
+        version: args.version.clone(),
+        mcps: parse_comma_list(&args.mcp),
+        skills: parse_comma_list(&args.skill),
+        enabled: !args.disabled,
+        targets: parse_targets_flag(&args.target),
+    };
+    plugin_hub::plugin_hub_upsert(&args.name, plugin).map_err(CliError::ToolExecFailed)?;
+    println!(
+        "Plugin '{}' saved (run `loom plugin-hub sync --plugin {}` to fan out)",
+        args.name.trim(),
+        args.name.trim()
+    );
+    Ok(())
+}
+
+fn plugin_hub_import(args: &PluginHubImportArgs) -> Result<(), CliError> {
+    let targets = parse_targets_flag(&args.target);
+    let report = plugin_hub::plugin_hub_import_dir(
+        &args.dir,
+        args.name.as_deref(),
+        targets,
+        !args.disabled,
+    )
+    .map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+        return Ok(());
+    }
+    println!(
+        "Plugin '{}' imported ({} MCPs, {} Skills; run `loom plugin-hub sync --plugin {}` to fan out)",
+        report.name,
+        report.imported_mcps.len(),
+        report.imported_skills.len(),
+        report.name
+    );
+    Ok(())
+}
+
+fn plugin_hub_rm(args: &PluginHubRmArgs) -> Result<(), CliError> {
+    let report = plugin_hub::plugin_hub_delete(&args.name, args.purge_exclusive)
+        .map_err(CliError::ToolExecFailed)?;
+    if !report.removed {
+        return Err(CliError::InvalidInput(format!("plugin hub entry not found: {}", args.name)));
+    }
+    if args.purge_exclusive {
+        println!(
+            "Plugin '{}' removed (purged {} MCPs, {} Skills; run `loom plugin-hub sync` to reclaim agent-side copies)",
+            args.name.trim(),
+            report.purged_mcps.len(),
+            report.purged_skills.len()
+        );
+    } else {
+        println!("Plugin '{}' dissolved (underlying MCPs & Skills preserved in hub)", args.name.trim());
+    }
+    Ok(())
+}
+
+fn plugin_hub_diff(args: &McpHubJsonArgs) -> Result<(), CliError> {
+    let diff = plugin_hub::plugin_hub_diff().map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&diff).unwrap());
+        return Ok(());
+    }
+    let mut lines = 0usize;
+    for entry in &diff {
+        for st in &entry.states {
+            if st.state == "synced" || st.state == "clean" {
+                continue;
+            }
+            let detail = if st.detail.is_empty() { String::new() } else { format!(" — {}", st.detail) };
+            println!("{} → {}: {}{}", entry.name, st.agent, st.state, detail);
+            lines += 1;
+        }
+    }
+    if lines == 0 {
+        println!("All plugin hub entries are in sync.");
+    }
+    Ok(())
+}
+
+fn plugin_hub_sync(args: &PluginHubSyncArgs) -> Result<(), CliError> {
+    let report = plugin_hub::plugin_hub_sync_filtered(
+        args.agent.as_deref(),
+        args.plugin.as_deref(),
+        args.force,
+    )
+    .map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    } else {
+        for a in &report.mcp.actions {
+            let detail = if a.detail.is_empty() { String::new() } else { format!(" — {}", a.detail) };
+            println!("[MCP] {} → {}: {}{}", a.server, a.agent, a.action, detail);
+        }
+        for a in &report.skill.actions {
+            let detail = if a.detail.is_empty() { String::new() } else { format!(" — {}", a.detail) };
+            println!("[Skill] {} → {}: {}{}", a.server, a.agent, a.action, detail);
+        }
+        println!(
+            "Sync done: {} written, {} removed, {} skipped, {} failed",
+            report.written, report.removed, report.skipped, report.failed
+        );
+    }
+    if report.failed > 0 {
+        process::exit(3);
+    }
+    if report.skipped > 0 {
+        process::exit(2);
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -1338,6 +1589,7 @@ fn main() {
                 Some(AppCommand::Template(a)) => cmd_template(&a),
                 Some(AppCommand::McpHub(a)) => cmd_mcp_hub(&a),
                 Some(AppCommand::SkillHub(a)) => cmd_skill_hub(&a),
+                Some(AppCommand::PluginHub(a)) => cmd_plugin_hub(&a),
                 #[cfg(debug_assertions)]
                 Some(AppCommand::MockRun(a)) => cmd_mock_run(&a).map(|_| ()),
                 None => {
@@ -1359,7 +1611,7 @@ fn main() {
                 process::exit(0);
             }
             // 如果第一个参数是已知子命令（但参数解析失败，例如缺少必填参数），直接打印错误信息
-            let known_subcommands = ["list", "search", "tool", "project", "env", "template", "mcp-hub", "skill-hub"];
+            let known_subcommands = ["list", "search", "tool", "project", "env", "template", "mcp-hub", "skill-hub", "plugin-hub"];
             if known_subcommands.contains(&args[1].as_str()) {
                 eprintln!("{}", e.render());
                 process::exit(1);

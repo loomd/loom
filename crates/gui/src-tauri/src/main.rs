@@ -2858,6 +2858,102 @@ async fn skill_hub_collect() -> Result<loom_core::mcp_hub::HubCollectReport, Str
         .map_err(|e| e.to_string())?
 }
 
+// ─── Plugin 中转站 (plugin_hub, spec 107) ──────────────────────────
+
+#[tauri::command]
+async fn plugin_hub_overview() -> Result<loom_core::plugin_hub::PluginHubOverview, String> {
+    tauri::async_runtime::spawn_blocking(loom_core::plugin_hub::plugin_hub_overview)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn plugin_hub_get(name: Option<String>) -> Result<loom_core::plugin_hub::HubPlugin, String> {
+    let name = name.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || loom_core::plugin_hub::plugin_hub_get(&name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn plugin_hub_upsert(
+    name: Option<String>,
+    plugin: Option<loom_core::plugin_hub::HubPlugin>,
+) -> Result<(), String> {
+    let name = name.unwrap_or_default();
+    let plugin = plugin.ok_or_else(|| "missing plugin".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        loom_core::plugin_hub::plugin_hub_upsert(&name, plugin).map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn plugin_hub_delete(
+    name: Option<String>,
+    purgeExclusive: Option<bool>,
+) -> Result<loom_core::plugin_hub::PluginDeleteReport, String> {
+    let name = name.unwrap_or_default();
+    let purge = purgeExclusive.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        loom_core::plugin_hub::plugin_hub_delete(&name, purge)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn plugin_hub_import_dir(
+    dir: Option<String>,
+    name: Option<String>,
+    targets: Option<Vec<String>>,
+    enabled: Option<bool>,
+) -> Result<loom_core::plugin_hub::PluginImportReport, String> {
+    let dir = dir.ok_or_else(|| "missing directory path".to_string())?;
+    let targets = targets.unwrap_or_else(|| vec!["all".to_string()]);
+    let enabled = enabled.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || {
+        loom_core::plugin_hub::plugin_hub_import_dir(
+            std::path::Path::new(&dir),
+            name.as_deref(),
+            targets,
+            enabled,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn plugin_hub_diff() -> Result<Vec<loom_core::mcp_hub::HubServerDiff>, String> {
+    tauri::async_runtime::spawn_blocking(loom_core::plugin_hub::plugin_hub_diff)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn plugin_hub_sync(
+    agent: Option<String>,
+    plugin: Option<String>,
+    force: bool,
+) -> Result<loom_core::plugin_hub::PluginSyncReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        loom_core::plugin_hub::plugin_hub_sync_filtered(
+            agent.as_deref(),
+            plugin.as_deref(),
+            force,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Watch loom.json for external changes (e.g. the `loom` CLI adding/removing
 /// templates) and emit a `config-changed` event so the frontend can refresh
 /// the derive panel in real time. Uses OS-level file events (notify), no polling.
@@ -2950,7 +3046,7 @@ fn spawn_loom_hub_watcher(app_handle: tauri::AppHandle) {
                     let is_hub_file = p.parent() == Some(hub_dir.as_path())
                         && matches!(
                             name,
-                            "mcp.json" | "mcp-ledger.json" | "skill-hub.json" | "skill-ledger.json"
+                            "mcp.json" | "mcp-ledger.json" | "skill-hub.json" | "skill-ledger.json" | "plugins.json"
                         );
                     is_hub_file || p.starts_with(&skills_root)
                 }),
@@ -3459,6 +3555,13 @@ fn main() {
             skill_hub_diff,
             skill_hub_sync,
             skill_hub_collect,
+            plugin_hub_overview,
+            plugin_hub_get,
+            plugin_hub_upsert,
+            plugin_hub_delete,
+            plugin_hub_import_dir,
+            plugin_hub_diff,
+            plugin_hub_sync,
             check_agent_latest_version,
             fetch_provider_models,
             configure_opencode_provider,

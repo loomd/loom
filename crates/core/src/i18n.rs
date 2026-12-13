@@ -222,6 +222,13 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ("skill.shadow_detail", "同名 Skill 由外部创建且内容不同", "A same-named skill exists externally with different content"),
     ("skill.skip_unmanaged", "Skill 非台账托管，跳过删除", "Skill is not ledger-managed; deletion skipped"),
     ("skill.toggle_failed", "切换 Skill 状态失败: {detail}", "Failed to toggle skill state: {detail}"),
+    // ---- Plugin 中转站 (plugin_hub) ----
+    ("plugin.name_invalid", "Plugin 名称非法", "Invalid plugin name"),
+    ("plugin.not_found", "未找到插件: {name}", "Plugin not found: {name}"),
+    ("plugin.empty_components", "插件至少需包含一个 MCP 或 Skill", "Plugin must include at least one MCP or Skill"),
+    ("plugin.import_empty", "目录中未发现 plugin.json、skills/ 或 MCP 配置: {path}", "No plugin.json, skills/, or MCP config found in directory: {path}"),
+    ("plugin.missing_mcp", "缺少中转站 MCP: {names}", "Missing hub MCP: {names}"),
+    ("plugin.missing_skill", "缺少中转站 Skill: {names}", "Missing hub Skill: {names}"),
     ("agent.extra_config_label", "自定义 API 配置", "Custom API Configuration"),
     ("agent.fetch_thread_panic", "拉取线程执行异常", "Model fetch thread panicked"),
     ("agent.write_thread_panic", "写入线程执行异常", "Config write thread panicked"),

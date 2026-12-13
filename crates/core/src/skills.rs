@@ -54,9 +54,10 @@ Templates define how to launch an agent/tool in the Loom workspace (parameters, 
 - List registered CLI tools: `loom tool list [--json]` (or `loom list [--json]`)
 - Search registered CLI tools: `loom tool search <query> [--json]` (or `loom search <query> [--json]`)
 
-### 5. Cross-Agent MCP & Skill Hub
+### 5. Cross-Agent MCP, Skill & Plugin Hub
 - Manage MCP hub (`~/.loom/mcp.json`): `loom mcp-hub <list|add|rm|diff|sync|collect|probe>`
 - Manage Skill hub (`~/.loom/skills/`): `loom skill-hub <list|add|rm|diff|sync|collect>`
+- Manage Plugin hub (`~/.loom/plugins.json`): `loom plugin-hub <list|add|import|rm|diff|sync>`
 "#,
         LOOM_SKILL_VERSION
     )
@@ -138,6 +139,18 @@ Skill 中转站真身目录位于 `./skills/<skill-name>/`，分发配置为 `./
 - 同步全部或指定条目：`loom skill-hub sync [--skill <name>] [--agent <agent>] --json`
 - 确认覆盖外部改动：`loom skill-hub sync --skill <name> --force`
 - 删除并从各 Agent 精确回收：`loom skill-hub rm <name>` 后执行 `loom skill-hub sync --skill <name>`
+
+---
+
+## 三、Plugin 中转站全流程 SOP（MCP + Skill 组合扇出）
+
+Plugin 将强关联的 MCP 与 Skill 组织为统一能力包（`./plugins.json`），跨 Agent 自动降维扇出为各端原生 MCP + Skill，并对多插件共享组件自动按并集协调保护。
+
+- 查看插件列表与聚合扇出态：`loom plugin-hub list --json`
+- 组合现有 MCP 与 Skill 为插件：`loom plugin-hub add <name> --mcp <mcp1> --skill <skill1> --target all`
+- 导入本地插件目录（含 `plugin.json` / `.mcp.json` / `skills/`）：`loom plugin-hub import <dir> --target all`
+- 同步指定插件或全部插件：`loom plugin-hub sync [--plugin <name>] [--agent <agent>] [--force] --json`
+- 移除插件（默认保留底层 MCP/Skill；加 `--purge-exclusive` 一并移除独占组件）：`loom plugin-hub rm <name> [--purge-exclusive]`
 "#,
         ver = LOOM_SKILL_VERSION
     )
@@ -151,7 +164,7 @@ pub fn get_loom_hub_agents_md_content() -> String {
 
 本目录是 Loom 的跨 Agent MCP 与全局 Skill 中转站工作区。
 
-- 当用户要求新增、修改、排查、测活、收集或同步 **MCP 服务** 或 **全局 Skill** 时，**请先阅读 `./.agents/skills/loom-hub/SKILL.md`** 并严格按其中的 `loom mcp-hub` / `loom skill-hub` SOP 执行。
+- 当用户要求新增、修改、排查、测活、收集或同步 **MCP 服务**、**全局 Skill** 或 **Plugin 组合插件** 时，**请先阅读 `./.agents/skills/loom-hub/SKILL.md`** 并严格按其中的 `loom mcp-hub` / `loom skill-hub` / `loom plugin-hub` SOP 执行。
 - 严禁直接修改各 Agent 的原生配置文件（如 `opencode.json`、`setting.json`、`mcp_config.json`、`mcp.json`）或手改 `*-ledger.json` 台账文件。
 - 涉及密钥或敏感环境变量时，优先使用 `loom env list --json` / `loom env set` 收纳，并在中转站以 `'$LOOM:VAR_NAME'` 引用（PowerShell 中务必使用单引号包裹）。
 "#,

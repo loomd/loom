@@ -37,6 +37,12 @@ import {
   skillHubDelete,
   skillHubSync,
   skillHubCollect,
+  pluginHubOverview,
+  pluginHubGet,
+  pluginHubUpsert,
+  pluginHubDelete,
+  pluginHubImportDir,
+  pluginHubSync,
   selectDirectory,
 } from '../api';
 import { formatCommandLine, mergeCliArgs, splitCommandLine } from '../utils';
@@ -52,11 +58,14 @@ import type {
   CliTool,
   GlobalEnvVar,
   HubOverview,
+  HubPlugin,
+  HubPluginView,
   HubServer,
   HubServerView,
   HubSkillView,
   McpEntryView,
   McpProbeResult,
+  PluginHubOverview,
   Project,
   RegistrySettings,
   SkillHubOverview,
@@ -697,6 +706,261 @@ function HubSkillModal({
   );
 }
 
+interface PluginHubDraft {
+  mode: 'add' | 'edit';
+  name?: string;
+  plugin?: HubPlugin;
+}
+
+/** Plugin 中转站组合与配置弹窗（spec 107）：支持把 Hub 现有 MCP 与 Skill 打组并配置跨端扇出目标。 */
+function HubPluginModal({
+  draft,
+  agents,
+  availableMcps,
+  availableSkills,
+  onClose,
+  onSaved,
+}: {
+  draft: PluginHubDraft;
+  agents: string[];
+  availableMcps: string[];
+  availableSkills: string[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [name, setName] = useState(draft.name ?? '');
+  const [version, setVersion] = useState(draft.plugin?.version ?? '');
+  const [description, setDescription] = useState(draft.plugin?.description ?? '');
+  const [selectedMcps, setSelectedMcps] = useState<string[]>(draft.plugin?.mcps ?? []);
+  const [selectedSkills, setSelectedSkills] = useState<string[]>(draft.plugin?.skills ?? []);
+  const [extraMcps, setExtraMcps] = useState('');
+  const [extraSkills, setExtraSkills] = useState('');
+  const [targets, setTargets] = useState<string[]>(draft.plugin ? draft.plugin.targets : ['all']);
+  const [enabled, setEnabled] = useState(draft.plugin?.enabled ?? true);
+  const [saving, setSaving] = useState(false);
+
+  const mcpOptions = useMemo(() => {
+    const set = new Set(availableMcps);
+    for (const m of selectedMcps) set.add(m);
+    return Array.from(set);
+  }, [availableMcps, selectedMcps]);
+
+  const skillOptions = useMemo(() => {
+    const set = new Set(availableSkills);
+    for (const s of selectedSkills) set.add(s);
+    return Array.from(set);
+  }, [availableSkills, selectedSkills]);
+
+  const toggleItem = (item: string, setter: React.Dispatch<React.SetStateAction<string[]>>) => {
+    setter((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]));
+  };
+
+  const toggleTarget = (agent: string) => {
+    setTargets((prev) => {
+      if (agent === 'all') return ['all'];
+      if (prev.includes(agent)) return prev.filter((p) => p !== agent);
+      return [...prev.filter((p) => p !== 'all'), agent];
+    });
+  };
+
+  const parseExtra = (text: string) =>
+    text
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const submit = async () => {
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      toast.error(t('plugin.name_invalid'));
+      return;
+    }
+    const mcps = Array.from(new Set([...selectedMcps, ...parseExtra(extraMcps)]));
+    const skills = Array.from(new Set([...selectedSkills, ...parseExtra(extraSkills)]));
+    if (mcps.length === 0 && skills.length === 0) {
+      toast.error(t('console.pluginHub.emptyComponents'));
+      return;
+    }
+    setSaving(true);
+    try {
+      await pluginHubUpsert(trimmedName, {
+        description: description.trim() || null,
+        version: version.trim() || null,
+        mcps,
+        skills,
+        enabled,
+        targets,
+      });
+      onSaved();
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ConsoleModalShell
+      title={t(draft.mode === 'add' ? 'console.pluginHub.modal.addTitle' : 'console.pluginHub.modal.editTitle')}
+      saving={saving}
+      onClose={onClose}
+      onSubmit={submit}
+    >
+      <div className="form-group">
+        <label className="form-label">{t('console.modal.name')}</label>
+        <input
+          className="input ext-mono-input"
+          value={name}
+          disabled={draft.mode === 'edit'}
+          placeholder="zcode-async-dispatch"
+          onChange={(e) => setName(e.target.value)}
+        />
+      </div>
+      <div className="form-group">
+        <label className="form-label">{t('console.pluginHub.version')}</label>
+        <input
+          className="input ext-mono-input"
+          value={version}
+          placeholder="1.0.0"
+          onChange={(e) => setVersion(e.target.value)}
+        />
+      </div>
+      <div className="form-group">
+        <label className="form-label">{t('console.pluginHub.description')}</label>
+        <input
+          className="input"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </div>
+      <div className="form-group">
+        <div className="form-label">{t('console.pluginHub.selectMcps')}</div>
+        {mcpOptions.length === 0 ? (
+          <div className="ext-modal-hint">{t('console.pluginHub.noHubMcps')}</div>
+        ) : (
+          <div className="ext-chip-wrap">
+            {mcpOptions.map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`ext-target-chip ${selectedMcps.includes(m) ? 'active' : ''}`}
+                onClick={() => toggleItem(m, setSelectedMcps)}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        )}
+        <input
+          className="input ext-mono-input"
+          style={{ marginTop: 6 }}
+          value={extraMcps}
+          placeholder={t('console.pluginHub.customMcps')}
+          onChange={(e) => setExtraMcps(e.target.value)}
+        />
+      </div>
+      <div className="form-group">
+        <div className="form-label">{t('console.pluginHub.selectSkills')}</div>
+        {skillOptions.length === 0 ? (
+          <div className="ext-modal-hint">{t('console.pluginHub.noHubSkills')}</div>
+        ) : (
+          <div className="ext-chip-wrap">
+            {skillOptions.map((s) => (
+              <button
+                key={s}
+                type="button"
+                className={`ext-target-chip ${selectedSkills.includes(s) ? 'active' : ''}`}
+                onClick={() => toggleItem(s, setSelectedSkills)}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
+        <input
+          className="input ext-mono-input"
+          style={{ marginTop: 6 }}
+          value={extraSkills}
+          placeholder={t('console.pluginHub.customSkills')}
+          onChange={(e) => setExtraSkills(e.target.value)}
+        />
+      </div>
+      <HubTargetChips agents={agents} targets={targets} onToggle={toggleTarget} />
+      <label className="ext-toggle-row">
+        <span>{t('console.hub.enabledLabel')}</span>
+        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+      </label>
+    </ConsoleModalShell>
+  );
+}
+
+function PluginDeleteModal({
+  plugin,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  plugin: HubPluginView;
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: (purgeExclusive: boolean) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      className="modal-overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
+      <div className="modal ext-console-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <div className="modal-title">{t('console.pluginHub.deleteModal.title', { name: plugin.name })}</div>
+          <button
+            type="button"
+            className="btn-icon"
+            disabled={busy}
+            onClick={onClose}
+            aria-label={t('console.modal.cancel')}
+          >
+            <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M2 2 L10 10 M10 2 L2 10" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" fill="none" />
+            </svg>
+          </button>
+        </div>
+        <div className="modal-body">
+          <div className="ext-desc-text">{t('console.pluginHub.deleteModal.hint')}</div>
+          <div className="ext-plugin-comp-row" style={{ marginTop: 10 }}>
+            {plugin.mcps.map((m) => (
+              <span key={`mcp:${m}`} className="ext-badge purple">
+                MCP: {m}
+              </span>
+            ))}
+            {plugin.skills.map((s) => (
+              <span key={`skill:${s}`} className="ext-badge sky">
+                Skill: {s}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="modal-footer ext-delete-choice-footer">
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={onClose}>
+            {t('console.modal.cancel')}
+          </button>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => onConfirm(false)}>
+            {t('console.pluginHub.deleteModal.dissolveBtn')}
+          </button>
+          <button type="button" className="btn btn-danger" disabled={busy} onClick={() => onConfirm(true)}>
+            {t('console.pluginHub.deleteModal.purgeBtn')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function HubCommandBar({
   kind,
   items,
@@ -708,25 +972,31 @@ function HubCommandBar({
   onCollect,
   onSync,
 }: {
-  kind: 'mcp' | 'skill';
+  kind: 'mcp' | 'skill' | 'plugin';
   items: { states: AgentSyncState[] }[];
   syncing: boolean;
-  collecting: boolean;
-  collectTitle: string;
+  collecting?: boolean;
+  collectTitle?: string;
   refreshTitle?: string;
   onReload: () => void;
-  onCollect: () => void;
+  onCollect?: () => void;
   onSync: () => void;
 }) {
   const { t } = useI18n();
   const stats = useMemo(() => summarizeHubStates(items), [items]);
+  const titleKey =
+    kind === 'mcp'
+      ? 'console.hub.bannerTitle.mcp'
+      : kind === 'skill'
+        ? 'console.hub.bannerTitle.skill'
+        : 'console.hub.bannerTitle.plugin';
 
   return (
     <div className="ext-hub-banner">
       <div className="ext-hub-summary">
         <div className="ext-hub-title-group">
           <span className="ext-hub-title">
-            {t(kind === 'mcp' ? 'console.hub.bannerTitle.mcp' : 'console.hub.bannerTitle.skill')}
+            {t(titleKey)}
           </span>
           <span className="ext-stat-pill">{t('console.hub.stat.managed', { count: String(stats.total) })}</span>
           {stats.total > 0 && stats.conflicts === 0 && stats.pending === 0 && (
@@ -754,15 +1024,17 @@ function HubCommandBar({
         >
           {t('console.reload')}
         </button>
-        <button
-          type="button"
-          className="ext-btn-tool"
-          disabled={collecting}
-          title={collectTitle}
-          onClick={onCollect}
-        >
-          {collecting ? t('console.hub.collecting') : t('console.hub.collect')}
-        </button>
+        {onCollect && (
+          <button
+            type="button"
+            className="ext-btn-tool"
+            disabled={collecting}
+            title={collectTitle}
+            onClick={onCollect}
+          >
+            {collecting ? t('console.hub.collecting') : t('console.hub.collect')}
+          </button>
+        )}
         <button
           type="button"
           className="ext-btn-sync"
@@ -822,7 +1094,7 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
   const [session, setSession] = useState<ConsoleSession | null>(null);
   const [mcp, setMcp] = useState<AgentMcpStatus[] | null>(null);
   const [skills, setSkills] = useState<AgentSkillStatus[] | null>(null);
-  const [tab, setTab] = useState<'mcp' | 'skill'>('mcp');
+  const [tab, setTab] = useState<'mcp' | 'skill' | 'plugin'>('mcp');
   const [mcpAgent, setMcpAgent] = useState<string>('hub');
   const [skillAgent, setSkillAgent] = useState<string>('hub');
   const [draft, setDraft] = useState<EntryDraft | null>(null);
@@ -847,6 +1119,13 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
   const [skillHubSyncing, setSkillHubSyncing] = useState(false);
   const [skillHubCollecting, setSkillHubCollecting] = useState(false);
   const [armedSkillHub, setArmedSkillHub] = useState<string | null>(null);
+  // Plugin 中转站（spec 107）
+  const [pluginHub, setPluginHub] = useState<PluginHubOverview | null>(null);
+  const [pluginHubDraft, setPluginHubDraft] = useState<PluginHubDraft | null>(null);
+  const [pluginDeleteTarget, setPluginDeleteTarget] = useState<HubPluginView | null>(null);
+  const [pluginDeleting, setPluginDeleting] = useState(false);
+  const [pluginHubSyncing, setPluginHubSyncing] = useState(false);
+  const [armedPluginHub, setArmedPluginHub] = useState<string | null>(null);
   // 右栏推进式导航状态（spec 106）：控制台 <-> 商店页面（不弹窗）
   const [rightView, setRightView] = useState<'console' | 'store'>('console');
   const [rightNavDir, setRightNavDir] = useState<'idle' | 'push' | 'pop'>('idle');
@@ -937,6 +1216,14 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
     }
   }, [toast, t]);
 
+  const loadPluginHub = useCallback(async () => {
+    try {
+      setPluginHub(await pluginHubOverview());
+    } catch (e) {
+      toast.error(t('console.msg.loadFailed') + `: ${String(e)}`);
+    }
+  }, [toast, t]);
+
   useEffect(() => {
     (async () => {
       try {
@@ -999,12 +1286,17 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
         if (!cancelled) setSkillHub(rows);
       })
       .catch(() => {});
+    pluginHubOverview()
+      .then((rows) => {
+        if (!cancelled) setPluginHub(rows);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [active, toast, t]);
 
-  // 订阅后端 ~/.loom 文件变更事件：左栏终端跑完 loom mcp-hub / skill-hub 后右侧无感自动刷新。
+  // 订阅后端 ~/.loom 文件变更事件：左栏终端跑完 loom mcp-hub / skill-hub / plugin-hub 后右侧无感自动刷新。
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     listen('hub-changed', () => {
@@ -1013,6 +1305,7 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
       hubOverview().then(setHub).catch(() => {});
       skillsOverview().then(setSkills).catch(() => {});
       skillHubOverview().then(setSkillHub).catch(() => {});
+      pluginHubOverview().then(setPluginHub).catch(() => {});
     })
       .then((fn) => {
         unlisten = fn;
@@ -1278,16 +1571,82 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
     await handleSkillHubSync(true, null, view.name);
   };
 
+  // ---- Plugin 中转站操作 ----
+  const handlePluginHubSync = async (force: boolean, agent: string | null, pluginName: string | null = null) => {
+    if (pluginHubSyncing) return;
+    setPluginHubSyncing(true);
+    try {
+      const report = await pluginHubSync(agent, force, pluginName);
+      const text = t('console.hub.result', {
+        written: String(report.written),
+        removed: String(report.removed),
+        skipped: String(report.skipped),
+        failed: String(report.failed),
+      });
+      if (report.failed > 0) toast.error(text);
+      else toast.success(text);
+      await Promise.all([loadPluginHub(), loadHub(), loadMcp(), loadSkillHub(), loadSkills()]);
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setPluginHubSyncing(false);
+    }
+  };
+
+  const handlePluginHubForce = async (view: HubPluginView) => {
+    const key = `force:${view.name}`;
+    if (armedPluginHub !== key) {
+      setArmedPluginHub(key);
+      return;
+    }
+    setArmedPluginHub(null);
+    await handlePluginHubSync(true, null, view.name);
+  };
+
+  const openPluginEdit = async (view: HubPluginView) => {
+    try {
+      const plugin = await pluginHubGet(view.name);
+      setPluginHubDraft({ mode: 'edit', name: view.name, plugin });
+    } catch (e) {
+      toast.error(String(e));
+    }
+  };
+
+  const handleConfirmPluginDelete = async (purgeExclusive: boolean) => {
+    if (!pluginDeleteTarget || pluginDeleting) return;
+    setPluginDeleting(true);
+    try {
+      const rep = await pluginHubDelete(pluginDeleteTarget.name, purgeExclusive);
+      setPluginDeleteTarget(null);
+      if (purgeExclusive) {
+        toast.success(
+          t('console.pluginHub.msg.purged', {
+            mcps: String(rep.purged_mcps.length),
+            skills: String(rep.purged_skills.length),
+          }),
+        );
+      } else {
+        toast.success(t('console.pluginHub.msg.dissolved'));
+      }
+      await Promise.all([loadPluginHub(), loadHub(), loadSkillHub()]);
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setPluginDeleting(false);
+    }
+  };
+
   // 确认态 3 秒自动解除；解除只靠超时或再次点击，不再用 onMouseLeave（误触来源）。
   useEffect(() => {
-    if (!armedHub && !armedSkillHub && !armedDelete) return;
+    if (!armedHub && !armedSkillHub && !armedPluginHub && !armedDelete) return;
     const timer = setTimeout(() => {
       setArmedHub(null);
       setArmedSkillHub(null);
+      setArmedPluginHub(null);
       setArmedDelete(null);
     }, 3000);
     return () => clearTimeout(timer);
-  }, [armedHub, armedSkillHub, armedDelete]);
+  }, [armedHub, armedSkillHub, armedPluginHub, armedDelete]);
 
   const renderNote = (row: AgentMcpStatus) => {
     if (!row.note_code) return null;
@@ -1307,6 +1666,25 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
   const canAddMcp =
     tab === 'mcp' && (mcpAgent === 'hub' || selectedMcpRow?.capability === 'writable');
   const canAddSkill = tab === 'skill' && skillAgent === 'hub';
+  const canAddPlugin = tab === 'plugin';
+
+  const { mcpToPlugins, skillToPlugins } = useMemo(() => {
+    const mMap = new Map<string, string[]>();
+    const sMap = new Map<string, string[]>();
+    for (const p of pluginHub?.plugins ?? []) {
+      for (const m of p.mcps) {
+        const list = mMap.get(m) ?? [];
+        if (!list.includes(p.name)) list.push(p.name);
+        mMap.set(m, list);
+      }
+      for (const s of p.skills) {
+        const list = sMap.get(s) ?? [];
+        if (!list.includes(p.name)) list.push(p.name);
+        sMap.set(s, list);
+      }
+    }
+    return { mcpToPlugins: mMap, skillToPlugins: sMap };
+  }, [pluginHub]);
 
   const openStore = () => {
     setOpenedStoreSnapshot(storeSnapshotRef.current);
@@ -1343,6 +1721,24 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
     }
   };
 
+  const handlePluginHubImportFolder = async () => {
+    try {
+      const selected = await selectDirectory();
+      if (!selected) return;
+      const rep = await pluginHubImportDir(selected, null, ['all'], true);
+      toast.success(
+        t('console.pluginHub.msg.imported', {
+          name: rep.name,
+          mcps: String(rep.imported_mcps.length),
+          skills: String(rep.imported_skills.length),
+        }),
+      );
+      await Promise.all([loadPluginHub(), loadHub(), loadSkillHub()]);
+    } catch (e) {
+      toast.error(String(e));
+    }
+  };
+
   const handlePrimaryAdd = () => {
     if (tab === 'mcp') {
       if (mcpAgent === 'hub') {
@@ -1350,8 +1746,10 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
       } else if (selectedMcpRow?.capability === 'writable') {
         setDraft({ mode: 'add', agent: mcpAgent });
       }
-    } else if (skillAgent === 'hub') {
+    } else if (tab === 'skill' && skillAgent === 'hub') {
       setSkillHubDraft({ mode: 'add' });
+    } else if (tab === 'plugin') {
+      setPluginHubDraft({ mode: 'add' });
     }
   };
 
@@ -1547,6 +1945,13 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
             >
               {t('console.tab.skill')}
             </button>
+            <button
+              type="button"
+              className={`ext-seg-btn ${tab === 'plugin' ? 'active' : ''}`}
+              onClick={() => setTab('plugin')}
+            >
+              {t('console.tab.plugin')}
+            </button>
           </div>
           <div data-tauri-drag-region className="ext-topbar-spacer" />
           {tab === 'mcp' && (
@@ -1591,9 +1996,22 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
               {t('console.skillHub.importFolder')}
             </button>
           )}
-          {(canAddMcp || canAddSkill) && (
+          {canAddPlugin && (
+            <button
+              type="button"
+              className="ext-btn-tool"
+              onClick={() => void handlePluginHubImportFolder()}
+            >
+              {t('console.pluginHub.importFolder')}
+            </button>
+          )}
+          {(canAddMcp || canAddSkill || canAddPlugin) && (
             <button type="button" className="ext-btn-primary" onClick={handlePrimaryAdd}>
-              {canAddMcp ? t('console.addEntry') : t('console.skillHub.addSkill')}
+              {canAddMcp
+                ? t('console.addEntry')
+                : canAddSkill
+                  ? t('console.skillHub.addSkill')
+                  : t('console.pluginHub.addPlugin')}
             </button>
           )}
         </div>
@@ -1688,6 +2106,11 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
                               {s.header_keys.length > 0 && (
                                 <span className="ext-badge" title={s.header_keys.join(', ')}>
                                   headers · {s.header_keys.length}
+                                </span>
+                              )}
+                              {(mcpToPlugins.get(s.name)?.length ?? 0) > 0 && (
+                                <span className="ext-badge sky">
+                                  {t('console.pluginHub.belongsTo', { names: mcpToPlugins.get(s.name)!.join(', ') })}
                                 </span>
                               )}
                               {probeResult && (
@@ -1947,6 +2370,11 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
                               <span className="ext-badge">
                                 {t('console.hub.targets')}: {s.targets.join(', ')}
                               </span>
+                              {(skillToPlugins.get(s.name)?.length ?? 0) > 0 && (
+                                <span className="ext-badge sky">
+                                  {t('console.pluginHub.belongsTo', { names: skillToPlugins.get(s.name)!.join(', ') })}
+                                </span>
+                              )}
                             </div>
                           </div>
                           <div className="ext-card-actions">
@@ -2119,6 +2547,109 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
               )}
             </>
           )}
+
+          {tab === 'plugin' && (
+            <div className="ext-card-list">
+              <HubCommandBar
+                kind="plugin"
+                items={pluginHub?.plugins ?? []}
+                syncing={pluginHubSyncing}
+                onReload={() => {
+                  loadPluginHub();
+                  loadHub();
+                  loadSkillHub();
+                }}
+                onSync={() => handlePluginHubSync(false, null)}
+              />
+              {!pluginHub && <span className="ext-modal-hint">{t('console.loading')}</span>}
+              {pluginHub && pluginHub.plugins.length === 0 && (
+                <div className="ext-empty-card">{t('console.pluginHub.empty')}</div>
+              )}
+              {(pluginHub?.plugins ?? []).map((p) => {
+                const hasConflict = p.states.some(
+                  (st) => st.state === 'conflict' || st.state === 'invalid',
+                );
+                const hasMissing = p.missing_mcps.length > 0 || p.missing_skills.length > 0;
+                return (
+                  <div
+                    key={p.name}
+                    className={`ext-item-card ${hasConflict ? 'has-conflict' : ''} ${!p.enabled ? 'is-disabled' : ''}`}
+                  >
+                    <div className="ext-card-head">
+                      <div className="ext-card-title-block">
+                        <div className="ext-card-title-row">
+                          <span className="ext-card-name">{p.name}</span>
+                          <span className={`ext-badge ${p.enabled ? 'ok' : 'warn'}`}>
+                            {p.enabled ? t('console.enabled') : t('console.disabled')}
+                          </span>
+                          {p.version && <span className="ext-badge">v{p.version}</span>}
+                          {hasMissing && (
+                            <span className="ext-badge warn">{t('console.pluginHub.missingBadge')}</span>
+                          )}
+                          <span className="ext-badge">
+                            {t('console.hub.targets')}: {p.targets.join(', ')}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="ext-card-actions">
+                        {p.states.some((st) => st.state === 'conflict') && (
+                          <button
+                            type="button"
+                            className={`ext-act-btn is-armed ${armedPluginHub === `force:${p.name}` ? 'is-danger-armed' : ''}`}
+                            onClick={() => handlePluginHubForce(p)}
+                          >
+                            {armedPluginHub === `force:${p.name}` ? t('console.hub.forceConfirm') : t('console.hub.force')}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="ext-act-btn"
+                          disabled={pluginHubSyncing}
+                          onClick={() => handlePluginHubSync(false, null, p.name)}
+                        >
+                          {t('console.hub.sync')}
+                        </button>
+                        <button
+                          type="button"
+                          className="ext-act-btn"
+                          onClick={() => openPluginEdit(p)}
+                        >
+                          {t('console.edit')}
+                        </button>
+                        <button
+                          type="button"
+                          className="ext-act-btn"
+                          onClick={() => setPluginDeleteTarget(p)}
+                        >
+                          {t('console.delete')}
+                        </button>
+                      </div>
+                    </div>
+                    {p.description && <div className="ext-desc-text">{p.description}</div>}
+                    <div className="ext-plugin-comp-row">
+                      {p.mcps.map((m) => (
+                        <span
+                          key={`mcp:${m}`}
+                          className={`ext-badge ${p.missing_mcps.includes(m) ? 'warn' : 'purple'}`}
+                        >
+                          MCP: {m}
+                        </span>
+                      ))}
+                      {p.skills.map((s) => (
+                        <span
+                          key={`skill:${s}`}
+                          className={`ext-badge ${p.missing_skills.includes(s) ? 'warn' : 'sky'}`}
+                        >
+                          Skill: {s}
+                        </span>
+                      ))}
+                    </div>
+                    <FanoutStatusBar states={p.states} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
         </div>
         )}
@@ -2157,6 +2688,33 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
             toast.success(t('console.skillHub.msg.saved'));
             loadSkillHub();
           }}
+        />
+      )}
+      {pluginHubDraft && (
+        <HubPluginModal
+          draft={pluginHubDraft}
+          agents={Array.from(
+            new Set([
+              ...(mcp ?? []).map((row) => row.agent),
+              ...(skills ?? []).filter((row) => row.editable).map((row) => row.agent),
+            ]),
+          )}
+          availableMcps={(hub?.servers ?? []).filter((s) => s.transport !== '').map((s) => s.name)}
+          availableSkills={(skillHub?.skills ?? []).filter((s) => s.dir_path !== '').map((s) => s.name)}
+          onClose={() => setPluginHubDraft(null)}
+          onSaved={() => {
+            setPluginHubDraft(null);
+            toast.success(t('console.pluginHub.msg.saved'));
+            Promise.all([loadPluginHub(), loadHub(), loadSkillHub()]);
+          }}
+        />
+      )}
+      {pluginDeleteTarget && (
+        <PluginDeleteModal
+          plugin={pluginDeleteTarget}
+          busy={pluginDeleting}
+          onClose={() => setPluginDeleteTarget(null)}
+          onConfirm={(purge) => void handleConfirmPluginDelete(purge)}
         />
       )}
       {skillInspector && (

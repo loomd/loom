@@ -4448,6 +4448,21 @@ body.theme-day .ext-code-well {
   box-shadow: none;
 }
 
+.ext-plugin-comp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ext-delete-choice-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* ─── Empty / Notice Cards ────────────────────────────────── */
 .ext-empty-card {
   display: flex;

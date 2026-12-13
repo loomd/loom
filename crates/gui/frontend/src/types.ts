@@ -479,6 +479,56 @@ export interface SkillHubOverview {
   skills: HubSkillView[];
 }
 
+// ─── Plugin 中转站（plugin_hub, spec 107）──────────────────────────
+
+export interface HubPlugin {
+  description?: string | null;
+  version?: string | null;
+  mcps: string[];
+  skills: string[];
+  enabled: boolean;
+  targets: string[];
+}
+
+export interface HubPluginView {
+  name: string;
+  description: string | null;
+  version: string | null;
+  mcps: string[];
+  skills: string[];
+  missing_mcps: string[];
+  missing_skills: string[];
+  enabled: boolean;
+  targets: string[];
+  states: AgentSyncState[];
+}
+
+export interface PluginHubOverview {
+  hub_file: string;
+  plugins: HubPluginView[];
+}
+
+export interface PluginDeleteReport {
+  removed: boolean;
+  purged_mcps: string[];
+  purged_skills: string[];
+}
+
+export interface PluginImportReport {
+  name: string;
+  imported_mcps: string[];
+  imported_skills: string[];
+}
+
+export interface PluginSyncReport {
+  mcp: HubSyncReport;
+  skill: HubSyncReport;
+  written: number;
+  removed: number;
+  skipped: number;
+  failed: number;
+}
+
 declare global {
   interface Window {
     __LOOM_PROJECT_WINDOW__?: ProjectWindowInitData;

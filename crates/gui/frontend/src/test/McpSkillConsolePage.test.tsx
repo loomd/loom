@@ -133,6 +133,24 @@ const mockSkillHub = {
   ],
 };
 
+const mockPluginHub = {
+  hub_file: "~/.loom/plugins.json",
+  plugins: [
+    {
+      name: "zcode-async",
+      description: "Async ZCode dispatch bundle",
+      version: "1.0.0",
+      mcps: ["tavily"],
+      skills: ["my-skill"],
+      missing_mcps: [],
+      missing_skills: [],
+      enabled: true,
+      targets: ["zcode"],
+      states: [{ agent: "zcode", state: "pending", detail: "MCP tavily: pending" }],
+    },
+  ],
+};
+
 function setupDefaultInvoke() {
   const mockInvoke = invoke as ReturnType<typeof vi.fn>;
   mockInvoke.mockImplementation((cmd: string) => {
@@ -145,6 +163,21 @@ function setupDefaultInvoke() {
     if (cmd === "hub_overview") return Promise.resolve(mockHub);
     if (cmd === "skills_overview") return Promise.resolve(mockSkills);
     if (cmd === "skill_hub_overview") return Promise.resolve(mockSkillHub);
+    if (cmd === "plugin_hub_overview") return Promise.resolve(mockPluginHub);
+    if (cmd === "plugin_hub_upsert") return Promise.resolve(undefined);
+    if (cmd === "plugin_hub_delete") {
+      return Promise.resolve({ removed: true, purged_mcps: ["tavily"], purged_skills: ["my-skill"] });
+    }
+    if (cmd === "plugin_hub_sync") {
+      return Promise.resolve({
+        mcp: { actions: [], written: 1, removed: 0, skipped: 0, failed: 0 },
+        skill: { actions: [], written: 1, removed: 0, skipped: 0, failed: 0 },
+        written: 2,
+        removed: 0,
+        skipped: 0,
+        failed: 0,
+      });
+    }
     if (cmd === "hub_sync") return Promise.resolve({ actions: [], written: 1, removed: 0, skipped: 0, failed: 0 });
     if (cmd === "skill_hub_sync") return Promise.resolve({ actions: [], written: 1, removed: 0, skipped: 0, failed: 0 });
     if (cmd === "mcp_upsert_entry") return Promise.resolve("~/.zcode/cli/setting.json");
@@ -989,5 +1022,71 @@ describe("McpSkillConsolePage", () => {
     expect(leftPane.classList.contains("is-collapsed")).toBe(true);
     expect(container.querySelector(".ext-pane-resizer")).toBeNull();
     expect(screen.getByTestId("mock-terminal-tab")).toBeTruthy();
+  });
+
+  it("supports Plugin Hub bundling, per-plugin fanout sync, linkage badges, and two-mode deletion", async () => {
+    const mockInvoke = setupDefaultInvoke();
+    renderConsole(true);
+    await act(async () => {});
+
+    // MCP Hub 卡片上应显示所属插件 Badge
+    expect(screen.getByText("插件: zcode-async")).toBeTruthy();
+
+    // 切换到 Plugin 插件栏
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Plugin 插件" }));
+    });
+    expect(screen.getByText("zcode-async")).toBeTruthy();
+    expect(screen.getByText("MCP: tavily")).toBeTruthy();
+    expect(screen.getByText("Skill: my-skill")).toBeTruthy();
+
+    // 单插件扇出同步
+    const syncButtons = screen.getAllByRole("button", { name: "同步" });
+    await act(async () => {
+      fireEvent.click(syncButtons[syncButtons.length - 1]);
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("plugin_hub_sync", {
+      agent: null,
+      plugin: "zcode-async",
+      force: false,
+    });
+
+    // 新建插件组合：勾选 MCP + Skill 并保存
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "新建插件" }));
+    });
+    const nameInput = screen.getByPlaceholderText("zcode-async-dispatch");
+    await act(async () => {
+      fireEvent.change(nameInput, { target: { value: "pack-two" } });
+      fireEvent.click(screen.getByRole("button", { name: "other" }));
+      fireEvent.click(screen.getByRole("button", { name: "my-skill" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("plugin_hub_upsert", {
+      name: "pack-two",
+      plugin: {
+        description: null,
+        version: null,
+        mcps: ["other"],
+        skills: ["my-skill"],
+        enabled: true,
+        targets: ["all"],
+      },
+    });
+
+    // 点击删除插件，弹出双模式删除确认窗，验证彻底卸载参数
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    });
+    expect(screen.getByText("移除插件「zcode-async」")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "彻底卸载（含独占组件）" }));
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("plugin_hub_delete", {
+      name: "zcode-async",
+      purgeExclusive: true,
+    });
   });
 });
