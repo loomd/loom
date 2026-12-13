@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.9.3"
+version = "0.9.4"
 edition = "2021"
 license = "LicenseRef-FSL-1.1-ALv2"
 
@@ -20,7 +20,7 @@ uuid = { version = "1.22.0", features = ["v4", "serde"] }
 directories = "5.0.1"
 dirs = "5.0"
 which = "6.0"
-reqwest = { version = "0.12", features = ["blocking", "json"] }
+reqwest = { version = "0.12", features = ["blocking", "json", "gzip", "deflate"] }
 thiserror = "1.0.69"
 clap = "4"
 tempfile = "3.27.0"

@@ -414,7 +414,8 @@ export function McpStorePane({
           targetSource === 'custom'
             ? (explicitCustomUrl ?? activeCustomUrl ?? (customUrlInput.trim() || null))
             : null;
-        const res = await mcpRegistrySearch(targetSource, trimmedQ, cursor, 24, customToUse);
+        const pageLimit = targetSource === 'github' ? 12 : 24;
+        const res = await mcpRegistrySearch(targetSource, trimmedQ, cursor, pageLimit, customToUse);
         if (seq !== searchReqSeq.current) return;
         setPage((prev) => {
           if (append && prev) {

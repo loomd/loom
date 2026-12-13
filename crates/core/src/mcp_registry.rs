@@ -27,8 +27,12 @@ pub const GITHUB_REGISTRY_BASE_URL: &str = "https://api.mcp.github.com";
 pub const OFFICIAL_REGISTRY_BASE_URL: &str = "https://registry.modelcontextprotocol.io";
 
 const DEFAULT_PAGE_LIMIT: u32 = 24;
+const GITHUB_PAGE_LIMIT: u32 = 12;
 const MAX_PAGE_LIMIT: u32 = 100;
-const HTTP_TIMEOUT_SECS: u64 = 12;
+const HTTP_CONNECT_TIMEOUT_SECS: u64 = 10;
+// GitHub Registry 列表接口会在每条 _meta 中内嵌完整 README（单页 24 条可达 ~1.1MB 且未压缩），
+// 12 秒总超时在常规网络下极易在读取响应体时中途掐断并触发 "error decoding response body"。
+const HTTP_TIMEOUT_SECS: u64 = 60;
 
 /// MCP 商店用户配置（持久化至 `~/.loom/mcp-registry.json`）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -356,6 +360,27 @@ pub fn get_or_detect_runtimes(force_refresh: bool) -> Vec<String> {
 // 商店搜索入口
 // ---------------------------------------------------------------------------
 
+fn default_page_limit_for_source(source: &str) -> u32 {
+    if source == SOURCE_GITHUB {
+        GITHUB_PAGE_LIMIT
+    } else {
+        DEFAULT_PAGE_LIMIT
+    }
+}
+
+fn format_error_chain(err: &dyn std::error::Error) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut cur = err.source();
+    while let Some(src) = cur {
+        let msg = src.to_string();
+        if !msg.is_empty() && parts.last().map(|p| p != &msg).unwrap_or(true) {
+            parts.push(msg);
+        }
+        cur = src.source();
+    }
+    parts.join(": ")
+}
+
 pub fn search_registry(
     source: &str,
     query: Option<&str>,
@@ -390,13 +415,21 @@ pub fn search_registry(
     };
 
     let endpoint = format!("{base_url}/v0.1/servers");
-    let page_limit = limit.unwrap_or(DEFAULT_PAGE_LIMIT).clamp(1, MAX_PAGE_LIMIT);
+    let page_limit = limit
+        .unwrap_or_else(|| default_page_limit_for_source(resolved_source))
+        .clamp(1, MAX_PAGE_LIMIT);
 
     let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(HTTP_CONNECT_TIMEOUT_SECS))
         .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
         .user_agent("Loom-MCP-Store/0.8")
         .build()
-        .map_err(|e| i18n::msgf("registry.http_client_failed", &[("detail", &e.to_string())]))?;
+        .map_err(|e| {
+            i18n::msgf(
+                "registry.http_client_failed",
+                &[("detail", &format_error_chain(&e))],
+            )
+        })?;
 
     let mut params: Vec<(&str, String)> = vec![
         ("limit", page_limit.to_string()),
@@ -413,12 +446,12 @@ pub fn search_registry(
         .get(&endpoint)
         .query(&params)
         .send()
-        .map_err(|e| i18n::msgf("registry.request_failed", &[("detail", &e.to_string())]))?;
+        .map_err(|e| i18n::msgf("registry.request_failed", &[("detail", &format_error_chain(&e))]))?;
 
     let status = resp.status();
     let body = resp
         .text()
-        .map_err(|e| i18n::msgf("registry.request_failed", &[("detail", &e.to_string())]))?;
+        .map_err(|e| i18n::msgf("registry.request_failed", &[("detail", &format_error_chain(&e))]))?;
     if !status.is_success() {
         let snippet: String = body.chars().take(240).collect();
         return Err(i18n::msgf(
@@ -2282,5 +2315,43 @@ mod tests {
             assert_ne!(refreshed, seeded);
             assert_eq!(load_settings().unwrap().detected_runtimes.as_ref(), Some(&refreshed));
         }
+    }
+
+    #[test]
+    fn test_default_page_limit_for_source_and_error_chain() {
+        assert_eq!(default_page_limit_for_source(SOURCE_GITHUB), GITHUB_PAGE_LIMIT);
+        assert_eq!(default_page_limit_for_source(SOURCE_OFFICIAL), DEFAULT_PAGE_LIMIT);
+        assert_eq!(default_page_limit_for_source(SOURCE_CUSTOM), DEFAULT_PAGE_LIMIT);
+
+        #[derive(Debug)]
+        struct DummyErr {
+            msg: &'static str,
+            src: Option<Box<DummyErr>>,
+        }
+        impl std::fmt::Display for DummyErr {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.msg)
+            }
+        }
+        impl std::error::Error for DummyErr {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                self.src.as_deref().map(|e| e as &(dyn std::error::Error + 'static))
+            }
+        }
+
+        let err = DummyErr {
+            msg: "error decoding response body",
+            src: Some(Box::new(DummyErr {
+                msg: "error decoding response body",
+                src: Some(Box::new(DummyErr {
+                    msg: "operation timed out",
+                    src: None,
+                })),
+            })),
+        };
+        assert_eq!(
+            format_error_chain(&err),
+            "error decoding response body: operation timed out"
+        );
     }
 }
