@@ -1,11 +1,12 @@
 /**
  * MCP / Skill 控制台（spec 089-087b / 090-087c / 097-ethereal-ui）。
  *
- * 固定左右均分分栏：左侧默认展示运行模板列表，点击模板直接启动 CLI Agent
- * 测试台终端（顶部 tab 标题栏可关闭，关闭后回到模板列表；页面保活期间
- * 会话不中断）；右侧为 MCP / Skill 可视化管理面板，MCP 与 Skill 子 tab
- * 均默认选中「中转站」，视图切换始终由用户手动控制（不随模板联动）。
- * 顶部条带支持窗口拖拽。
+ * 宽屏保持左右均分分栏，窄屏（容器宽度 <= 860px）自动切换为上下两屏
+ * （管理面板在上，测试台/模板在下；模板态紧凑、终端态支持拖拽调整高度与折叠）：
+ * 左侧/下方默认展示运行模板列表，点击模板直接启动 CLI Agent 测试台终端
+ * （顶部 tab 标题栏可关闭，关闭后回到模板列表；页面保活期间会话不中断）；
+ * 右侧/上方为 MCP / Skill 可视化管理面板，MCP 与 Skill 子 tab 均默认选中「中转站」，
+ * 视图切换始终由用户手动控制（不随模板联动）。顶部条带支持窗口拖拽。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
@@ -858,6 +859,45 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
     activeRef.current = active;
   }, [active]);
 
+  // 窄屏上下两屏布局控制（@container <= 860px 生效；宽屏忽略这些尺寸与折叠状态）
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const [bottomCollapsed, setBottomCollapsed] = useState(false);
+  const [bottomHeightPct, setBottomHeightPct] = useState(44);
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    };
+  }, []);
+
+  const handleResizerMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    dragCleanupRef.current?.();
+    setIsDraggingSplit(true);
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      const rect = shellRef.current?.getBoundingClientRect();
+      if (!rect || rect.height <= 0) return;
+      const pct = ((rect.bottom - moveEvent.clientY) / rect.height) * 100;
+      setBottomHeightPct(Math.min(72, Math.max(24, Math.round(pct * 10) / 10)));
+    };
+    const cleanup = () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+      dragCleanupRef.current = null;
+    };
+    const handleMouseUp = () => {
+      cleanup();
+      setIsDraggingSplit(false);
+    };
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+  }, []);
+
   const agentTools = useMemo(() => new Set(tools.filter((tool) => tool.is_agent).map((tool) => tool.id)), [tools]);
   const agentTemplates = useMemo(
     () => (agentTools.size > 0 ? templates.filter((tpl) => agentTools.has(tpl.cli_id)) : templates),
@@ -1015,6 +1055,7 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
       args: mergeCliArgs(tool.custom_args || [], tpl.args || []),
       env,
     });
+    setBottomCollapsed(false);
     // 右侧 tab 不随模板联动切换（2026-12-11 用户拍板）：视图选择保持用户手动控制。
   };
 
@@ -1333,9 +1374,13 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
           <WindowControlButtons />
         </div>
       </div>
-      <div className="ext-console-shell">
-      {/* 左：运行模板列表 / Agent 测试台终端（50%）。列表态保留外 padding，终端态贴边 */}
-      <section className={`ext-pane-left ${session ? 'is-terminal' : ''}`}>
+      <div
+        ref={shellRef}
+        className={`ext-console-shell ${isDraggingSplit ? 'is-resizing' : ''}`}
+        style={{ '--ext-bottom-height': `${bottomHeightPct}%` } as React.CSSProperties}
+      >
+      {/* 宽屏左栏 / 窄屏下栏：运行模板列表 / Agent 测试台终端 */}
+      <section className={`ext-pane-left ${session ? 'is-terminal' : ''} ${bottomCollapsed ? 'is-collapsed' : ''}`}>
         {session ? (
           <>
             <div data-tauri-drag-region className="ext-terminal-head">
@@ -1355,6 +1400,18 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
                   </svg>
                 </button>
               </div>
+              <button
+                type="button"
+                className={`ext-pane-collapse-btn ${bottomCollapsed ? 'is-collapsed' : ''}`}
+                title={bottomCollapsed ? t('console.pane.expand') : t('console.pane.collapse')}
+                aria-label={bottomCollapsed ? t('console.pane.expand') : t('console.pane.collapse')}
+                aria-expanded={!bottomCollapsed}
+                onClick={() => setBottomCollapsed((prev) => !prev)}
+              >
+                <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d="M2.5 4.5 L6 8 L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                </svg>
+              </button>
             </div>
             <div className="ext-terminal-body">
               <TerminalTab
@@ -1364,8 +1421,8 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
                 command={session.command}
                 args={session.args}
                 env={session.env}
-                isVisible={active}
-                isFocused={active}
+                isVisible={active && !bottomCollapsed}
+                isFocused={active && !bottomCollapsed}
                 theme={theme}
                 fontSize={fontSize}
                 fontFamily={fontFamily}
@@ -1379,9 +1436,23 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
                 <span data-tauri-drag-region className="ext-tpl-title">{t('console.template.listTitle')}</span>
                 <span data-tauri-drag-region className="ext-tpl-subtitle">{t('console.template.listSubTitle')}</span>
               </div>
-              {agentTemplates.length > 0 && (
-                <span className="ext-count-pill">{agentTemplates.length}</span>
-              )}
+              <div className="ext-tpl-header-actions">
+                {agentTemplates.length > 0 && (
+                  <span className="ext-count-pill">{agentTemplates.length}</span>
+                )}
+                <button
+                  type="button"
+                  className={`ext-pane-collapse-btn ${bottomCollapsed ? 'is-collapsed' : ''}`}
+                  title={bottomCollapsed ? t('console.pane.expand') : t('console.pane.collapse')}
+                  aria-label={bottomCollapsed ? t('console.pane.expand') : t('console.pane.collapse')}
+                  aria-expanded={!bottomCollapsed}
+                  onClick={() => setBottomCollapsed((prev) => !prev)}
+                >
+                  <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                    <path d="M2.5 4.5 L6 8 L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                  </svg>
+                </button>
+              </div>
             </div>
             <div className="ext-tpl-list">
               {agentTemplates.length === 0 ? (
@@ -1415,7 +1486,22 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
         )}
       </section>
 
-      {/* 右：MCP / Skill 管理面板或推进式 MCP 商店（50%） */}
+      {/* 窄屏上下两屏分隔拖拽手柄（仅终端态且未折叠时显示） */}
+      {session && !bottomCollapsed && (
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label={t('console.pane.resize')}
+          title={t('console.pane.resize')}
+          className="ext-pane-resizer"
+          onMouseDown={handleResizerMouseDown}
+          onDoubleClick={() => setBottomHeightPct(44)}
+        >
+          <span className="ext-pane-resizer-pill" aria-hidden="true" />
+        </div>
+      )}
+
+      {/* 宽屏右栏 / 窄屏上栏：MCP / Skill 管理面板或推进式 MCP 商店 */}
       <section className="ext-pane-right">
         {rightView === 'store' ? (
           <div

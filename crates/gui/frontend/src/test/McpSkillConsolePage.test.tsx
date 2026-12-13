@@ -896,4 +896,98 @@ describe("McpSkillConsolePage", () => {
     });
     expect(getOrder()).toEqual(["Alpha", "Context7", "MarkItDown"]);
   });
+
+  it("supports collapsing and resizing bottom bench pane for narrow stacked layout", async () => {
+    const mockInvoke = invoke as ReturnType<typeof vi.fn>;
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "get_language") return Promise.resolve("zh");
+      if (cmd === "get_cli_tools") {
+        return Promise.resolve([
+          { id: "tool-1", name: "zcode", path: "zcode", custom_args: [], custom_env: {}, is_agent: true },
+        ]);
+      }
+      if (cmd === "get_templates") {
+        return Promise.resolve([
+          { id: "tpl-1", name: "ZCode Agent", cli_id: "tool-1", args: [], env: {}, env_var_ids: [], pwd: "" },
+        ]);
+      }
+      if (cmd === "get_global_env_vars") return Promise.resolve([]);
+      if (cmd === "get_loom_home_dir") return Promise.resolve("~/.loom");
+      if (cmd === "mcp_overview") return Promise.resolve(mockMcp);
+      if (cmd === "hub_overview") return Promise.resolve(mockHub);
+      if (cmd === "skills_overview") return Promise.resolve(mockSkills);
+      if (cmd === "skill_hub_overview") return Promise.resolve(mockSkillHub);
+      if (cmd === "mcp_registry_get_settings") {
+        return Promise.resolve({
+          default_source: "curated",
+          custom_url: null,
+          last_sync_targets: ["all"],
+          detected_runtimes: [],
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const { container } = renderConsole(true);
+    await act(async () => {});
+
+    const leftPane = container.querySelector(".ext-pane-left") as HTMLElement;
+    const shell = container.querySelector(".ext-console-shell") as HTMLElement;
+    expect(leftPane).toBeTruthy();
+    expect(leftPane.classList.contains("is-collapsed")).toBe(false);
+    expect(container.querySelector(".ext-pane-resizer")).toBeNull();
+
+    // 模板态可折叠/展开
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "折叠测试台" }));
+    });
+    expect(leftPane.classList.contains("is-collapsed")).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "展开测试台" }));
+    });
+    expect(leftPane.classList.contains("is-collapsed")).toBe(false);
+
+    // 启动终端后：自动展开，显示分隔拖拽手柄，且折叠时保持 TerminalTab 挂载
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /ZCode Agent/ }));
+    });
+    expect(leftPane.classList.contains("is-terminal")).toBe(true);
+    expect(screen.getByTestId("mock-terminal-tab")).toBeTruthy();
+
+    const resizer = container.querySelector(".ext-pane-resizer") as HTMLElement;
+    expect(resizer).toBeTruthy();
+
+    vi.spyOn(shell, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      left: 0,
+      right: 600,
+      bottom: 800,
+      width: 600,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    await act(async () => {
+      fireEvent.mouseDown(resizer);
+      fireEvent(window, new MouseEvent("mousemove", { clientY: 320 }));
+      fireEvent(window, new MouseEvent("mouseup"));
+    });
+    expect(shell.style.getPropertyValue("--ext-bottom-height")).toBe("60%");
+
+    await act(async () => {
+      fireEvent.doubleClick(resizer);
+    });
+    expect(shell.style.getPropertyValue("--ext-bottom-height")).toBe("44%");
+
+    // 终端态折叠后仍保留 TerminalTab 实例（会话不断开），且隐藏分隔条
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "折叠测试台" }));
+    });
+    expect(leftPane.classList.contains("is-collapsed")).toBe(true);
+    expect(container.querySelector(".ext-pane-resizer")).toBeNull();
+    expect(screen.getByTestId("mock-terminal-tab")).toBeTruthy();
+  });
 });
