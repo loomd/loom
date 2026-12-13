@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useI18n } from "../I18nContext";
-import type { Project } from "../types";
+import type { Project, Page } from "../types";
 import type { CompositeState } from "../hooks/useProjectCompositeStates";
 
 interface BottomPanelProps {
@@ -9,10 +9,10 @@ interface BottomPanelProps {
   selectedProjectId: string;
   onProjectSelect: (projectId: string) => void;
   compositeStates: Record<string, CompositeState>;
-  onNavigate?: (page: "workspace" | "settings" | "agents") => void;
+  onNavigate?: (page: Page) => void;
   onRegisterProject?: () => void;
   onHeightChange?: (height: number) => void;
-  page?: string;
+  page?: Page;
   userHeight?: number | null;
   onUserHeightChange?: (h: number | null) => void;
 }
@@ -236,6 +236,38 @@ export default function BottomPanel({
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
                 <line x1="12" y1="4" x2="12" y2="20"/>
                 <line x1="4" y1="12" x2="20" y2="12"/>
+              </svg>
+            </div>
+          )}
+          {onNavigate && (
+            <div
+              onClick={() => onNavigate("console")}
+              style={{
+                flexShrink: 0,
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: "4px 6px",
+                height: "28px",
+                cursor: "pointer",
+                borderRadius: "6px",
+                background: page === "console" ? "var(--accent-purple)" : "transparent",
+                color: page === "console" ? "white" : "var(--text-secondary)",
+                transition: "background-color 0.15s ease",
+                border: "1px solid transparent",
+              }}
+              title={t("nav.mcpConsole")}
+              aria-label={t("nav.mcpConsole")}
+              onMouseEnter={(e) => {
+                if (page !== "console") e.currentTarget.style.background = "var(--bg-elevated)";
+              }}
+              onMouseLeave={(e) => {
+                if (page !== "console") e.currentTarget.style.background = "transparent";
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="14" y="3" width="7" height="7" rx="1"/>
+                <path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3"/>
               </svg>
             </div>
           )}
