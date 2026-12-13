@@ -79,6 +79,7 @@ Execute the following commands from the project root directory:
 - **Emoji Usage**: 尽量减少 Emoji 的使用。Do not use emojis in responses or code unless explicitly requested by the user. When modifying the UI, do not add emojis to interface elements without explicit permission.
 - **UI 分割线克制原则**: 尽量减少界面中分割线（`<hr>`、`.divider`、装饰性 `border-top` / `border-bottom` / `border-left` / `border-right`）的使用。过多的分割线会导致页面视觉割裂；应优先通过留白间距（`gap` / `margin`）、背景色层级或卡片容器自然区分内容区块，避免在列表项、表单行、设置项或弹窗页脚之间堆叠分割线。
 - **严格遵循用户指令范围**: 严禁擅自扩展用户的操作意图。如果用户只吩咐了单一指令（如“拉取代码”、“查看某个文件”），完成该操作并汇报结果即可，严禁自行衍生触发编译、测试、格式化或不相关的深度巡检。
+- **简单子任务优先卸载原则（Z Code 异步派发）**: 当任务中存在逻辑复杂度较低、互不依赖且上下文自包含的子任务（例如多模块只读代码调研、独立文件局部检查、`i18n` 词条补充、局部单元测试或简单摘要/文档生成）时，**默认优先使用 `zcode-flash-dispatch` 技能通过 `zcode-flash`（或 `loom-dispatch`）并发异步派发执行**，不要在主代理中亲力亲为消耗主模型 Token；主代理聚焦于架构设计、核心复杂逻辑实现、跨模块集成与最终校验。
 
 ### 2. Rust Idioms
 - **Error Handling**: Use the standard `thiserror` crate inside `crates/core` to build typed `StorageError` variants. Never swallow errors silently.
