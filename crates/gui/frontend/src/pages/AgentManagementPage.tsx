@@ -137,10 +137,18 @@ const AGENT_SAVE_CONFIG_FILENAMES: Record<TargetAgentKey, string> = {
   opencode: 'opencode.json',
 };
 
-function matchesAgentTool(tool: CliTool | undefined, tpl: Template, agentKey: TargetAgentKey): boolean {
+function matchesAgentTool(
+  tool: CliTool | undefined,
+  tpl: Template,
+  agentKey: TargetAgentKey,
+  selectedToolId?: string,
+): boolean {
+  // 绑定优先：模板绑定的 CLI 工具正是当前 Agent 的工具时直接命中
+  if (tool && selectedToolId && tool.id === selectedToolId) return true;
   const haystack = `${tool?.name || ''} ${tool?.path || ''} ${tpl.name}`.toLowerCase();
   if (agentKey === 'agy') return haystack.includes('agy') || haystack.includes('antigravity');
-  if (agentKey === 'mcode') return haystack.includes('mcode') || haystack.includes('minimax');
+  // mcode 只认 'mcode' 或完整词组 'minimax code'，避免其它 Agent 模板里的 'minimax' 模型名误命中
+  if (agentKey === 'mcode') return haystack.includes('mcode') || haystack.includes('minimax code');
   if (agentKey === 'zcode') return haystack.includes('zcode');
   return haystack.includes('opencode');
 }
@@ -765,9 +773,9 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
     if (previewScope === 'all') return templates;
     return templates.filter(tpl => {
       const tool = cliToolById.get(tpl.cli_id);
-      return matchesAgentTool(tool, tpl, targetAgent);
+      return matchesAgentTool(tool, tpl, targetAgent, matchingCliToolForSelected?.id);
     });
-  }, [templates, cliToolById, previewScope, targetAgent]);
+  }, [templates, cliToolById, previewScope, targetAgent, matchingCliToolForSelected]);
 
   const previewTemplateList = useMemo(() => {
     if (filteredPreviewTemplates.length === 0) return null;
