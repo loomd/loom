@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -311,6 +311,51 @@ struct ActiveChatSession {
     is_finished: bool,
     chat_type: String,
     current_message_id: Option<String>,
+    /// 当前在途回合对应的 session/prompt 请求号；
+    /// 迟到的旧回合响应必须与之匹配才允许冲刷，防止 /new / /stop 后误终结新回合
+    prompt_req_id: Option<i64>,
+}
+
+/// 在途期间到达、等待下一轮聚合处理的消息
+struct QueuedMessage {
+    text: String,
+    sender_open_id: String,
+    sender_name: Option<String>,
+    message_id: String,
+    chat_type: String,
+}
+
+/// 每个会话在途队列的消息上限，超出后拒绝新消息（避免长时间刷屏堆积）
+const MAX_QUEUED_MESSAGES_PER_CHAT: usize = 20;
+
+/// 事件去重窗口内保留的 message_id 数量上限（覆盖飞书分钟级重投递）
+const RECENT_MESSAGE_ID_CAPACITY: usize = 512;
+
+/// 将在途期间收到的多条消息聚合为一条带发言人归属的 Prompt
+fn format_queued_prompt(queued: &[QueuedMessage]) -> String {
+    let lines: Vec<String> = queued
+        .iter()
+        .map(|q| {
+            let speaker = q
+                .sender_name
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&q.sender_open_id);
+            format!("{}说：{}", speaker, q.text)
+        })
+        .collect();
+    if queued.len() == 1 {
+        format!(
+            "[Hermes 聚合排队消息] 上一条任务执行期间收到以下消息：\n\n{}",
+            lines.join("\n")
+        )
+    } else {
+        format!(
+            "[Hermes 聚合排队消息] 上一条任务执行期间共收到 {} 条新消息，请一并处理：\n\n{}",
+            queued.len(),
+            lines.join("\n")
+        )
+    }
 }
 
 struct PendingSessionRequest {
@@ -338,6 +383,9 @@ pub struct HermesBridge {
     pending_model_configs: Arc<Mutex<HashMap<String, String>>>,
     pending_session_requests: Arc<Mutex<HashMap<i64, PendingSessionRequest>>>,
     pending_prompt_to_chat: Arc<Mutex<HashMap<i64, String>>>,
+    pending_queue: Arc<Mutex<HashMap<String, Vec<QueuedMessage>>>>,
+    seen_message_ids: Arc<Mutex<(VecDeque<String>, HashSet<String>)>>,
+    aux_request_ids: Arc<Mutex<HashSet<i64>>>,
     known_context_chats: Arc<Mutex<HashSet<String>>>,
     pub audit_logger: Arc<AuditLogger>,
 }
@@ -376,6 +424,9 @@ impl HermesBridge {
             pending_model_configs: Arc::new(Mutex::new(HashMap::new())),
             pending_session_requests: Arc::new(Mutex::new(HashMap::new())),
             pending_prompt_to_chat: Arc::new(Mutex::new(HashMap::new())),
+            pending_queue: Arc::new(Mutex::new(HashMap::new())),
+            seen_message_ids: Arc::new(Mutex::new((VecDeque::new(), HashSet::new()))),
+            aux_request_ids: Arc::new(Mutex::new(HashSet::new())),
             known_context_chats: Arc::new(Mutex::new(HashSet::new())),
             audit_logger: Arc::new(AuditLogger::new()),
         }
@@ -546,18 +597,26 @@ impl HermesBridge {
                 }
             }
 
-            // 若非主动停止且有在途任务，向所有在途会话发送异常终止通知并收尾
+            // 若非主动停止且有在途任务，向所有在途会话发送异常终止通知并收尾冲刷队列
             if !self_clone.stop_signal.load(Ordering::Relaxed) {
-                let mut chats = self_clone.active_chats.lock().unwrap();
-                for (cid, s) in chats.iter_mut() {
-                    if !s.is_finished {
-                        s.is_finished = true;
-                        let _ = self_clone.client.send_text_message(
-                            "chat_id",
-                            cid,
-                            "❌ [Hermes] Agent 后台进程异常断开，当前任务已中断。",
-                        );
+                let notified_chats: Vec<String> = {
+                    let mut chats = self_clone.active_chats.lock().unwrap();
+                    let mut ids = Vec::new();
+                    for (cid, s) in chats.iter_mut() {
+                        if !s.is_finished {
+                            s.is_finished = true;
+                            ids.push(cid.clone());
+                        }
                     }
+                    ids
+                };
+                for cid in notified_chats {
+                    let _ = self_clone.client.send_text_message(
+                        "chat_id",
+                        &cid,
+                        "❌ [Hermes] Agent 后台进程异常断开，当前任务已中断。",
+                    );
+                    self_clone.drain_pending_queue(&cid);
                 }
             }
         });
@@ -644,6 +703,7 @@ impl HermesBridge {
                         let pending_model = self.pending_model_configs.lock().unwrap().remove(&chat_id);
                         if let Some(model_val) = pending_model {
                             let cfg_id = self.next_rpc_id.fetch_add(1, Ordering::SeqCst);
+                            self.aux_request_ids.lock().unwrap().insert(cfg_id);
                             let _ = self.send_to_acp(&json!({
                                 "jsonrpc": "2.0",
                                 "id": cfg_id,
@@ -657,6 +717,9 @@ impl HermesBridge {
                         }
 
                         if let Some(prompt_text) = pending.initial_prompt {
+                            // 先分配请求号再注册会话（携带 prompt_req_id），保证响应即使早于发送完成也能正确匹配
+                            let prompt_req_id = self.next_rpc_id.fetch_add(1, Ordering::SeqCst);
+
                             // 注册为当前活跃会话，以便接收后续 agent chunk 流式推送
                             {
                                 let mut chats = self.active_chats.lock().unwrap();
@@ -669,12 +732,12 @@ impl HermesBridge {
                                         is_finished: false,
                                         chat_type: chat_type.clone(),
                                         current_message_id: None,
+                                        prompt_req_id: Some(prompt_req_id),
                                     },
                                 );
                             }
 
                             // 首次接入自动建会话或 /new 连带任务：继续发起 prompt
-                            let prompt_req_id = self.next_rpc_id.fetch_add(1, Ordering::SeqCst);
                             self.pending_prompt_to_chat.lock().unwrap().insert(prompt_req_id, chat_id.clone());
                             let prompt_req = json!({
                                 "jsonrpc": "2.0",
@@ -702,6 +765,8 @@ impl HermesBridge {
                                 if let Some(s) = chats.get_mut(&chat_id) {
                                     s.is_finished = true;
                                 }
+                                drop(chats);
+                                self.drain_pending_queue(&chat_id);
                             }
                         } else {
                             let _ = self.client.send_text_message(
@@ -733,14 +798,21 @@ impl HermesBridge {
                     if let Some(s) = chats.get_mut(&pending.chat_id) {
                         s.is_finished = true;
                     }
+                    drop(chats);
+                    self.drain_pending_queue(&pending.chat_id);
                 }
+            }
+
+            // set_config_option 等辅助请求的响应不得被误判为回合完成，
+            // 否则会错误终结在途回合并提前冲刷队列
+            if self.aux_request_ids.lock().unwrap().remove(&id) {
+                return;
             }
 
             // 如果是 session/prompt 的完成响应
             if parsed.get("result").is_some() || parsed.get("error").is_some() {
-                let target_chat_id = parsed
-                    .get("id")
-                    .and_then(|i| i.as_i64())
+                let req_id_opt = parsed.get("id").and_then(|i| i.as_i64());
+                let target_chat_id = req_id_opt
                     .and_then(|req_id| self.pending_prompt_to_chat.lock().unwrap().remove(&req_id));
 
                 if let Some(err) = parsed.get("error") {
@@ -749,28 +821,34 @@ impl HermesBridge {
                         .and_then(|m| m.as_str())
                         .unwrap_or("ACP 返回执行错误");
                     eprintln!("[Hermes] ACP 回复错误: {}", err);
+                    // 仅向请求所属会话报错；未知请求号不再向所有在途会话广播错误
+                    //（抢占终结后的迟到 cancel 错误响应会误伤新回合）
                     if let Some(ref cid) = target_chat_id {
                         let _ = self.client.send_text_message(
                             "chat_id",
                             cid,
                             &format!("❌ [Hermes] 任务执行出错: {}", err_msg),
                         );
-                    } else {
-                        let chats = self.active_chats.lock().unwrap();
-                        for cid in chats.keys() {
-                            let _ = self.client.send_text_message(
-                                "chat_id",
-                                cid,
-                                &format!("❌ [Hermes] 任务执行出错: {}", err_msg),
-                            );
-                        }
                     }
                 }
 
                 if let Some(chat_id) = target_chat_id {
-                    self.flush_chat_finish(&chat_id);
-                } else {
-                    self.flush_all_active_chats_finish();
+                    // 仅冲刷请求号匹配的当前回合：/new / /stop 抢占后的迟到响应
+                    // 不得误冲刷并冲刷队列开启后续新回合
+                    let is_current_turn = {
+                        let chats = self.active_chats.lock().unwrap();
+                        match chats.get(&chat_id) {
+                            Some(s) => !s.is_finished && s.prompt_req_id == req_id_opt,
+                            None => false,
+                        }
+                    };
+                    if is_current_turn {
+                        self.flush_chat_finish(&chat_id);
+                    } else {
+                        println!("[Hermes] 忽略迟到/失配的请求响应（会话 {} 已推进到新回合）", chat_id);
+                    }
+                } else if let Some(rid) = req_id_opt {
+                    println!("[Hermes] 未登记的请求响应 id {}，不执行回合冲刷", rid);
                 }
                 return;
             }
@@ -840,6 +918,12 @@ impl HermesBridge {
             Some(u) => u,
             None => return,
         };
+
+        // 携带 sessionId 但已无归属（如 /new 重建后旧 session 被解绑）的残留 chunk：
+        // 直接丢弃，绝不允许广播进其它在途会话，否则旧回合内容会被重复回复
+        if sid.is_some() && target_chat_id.is_none() {
+            return;
+        }
 
         let session_update = update
             .get("sessionUpdate")
@@ -937,50 +1021,46 @@ impl HermesBridge {
         }
     }
 
-    /// 在任务执行完毕后，冲刷剩余文本段落，并落盘审计日志
+    /// 在任务执行完毕后，冲刷剩余文本段落、落盘审计日志，并聚合冲刷在途排队消息
     fn flush_chat_finish(&self, target_chat_id: &str) {
         if let Some((chat_type, segment)) = self.flush_chat_buffer(target_chat_id) {
             self.send_segment(target_chat_id, &chat_type, &segment);
         }
 
-        let (c_type, total_content) = {
+        let outcome = {
             let mut chats = self.active_chats.lock().unwrap();
             if let Some(session) = chats.get_mut(target_chat_id) {
                 if session.is_finished {
+                    // 该回合已被其它路径收尾并冲刷过队列，避免重复处理
                     return;
                 }
                 session.is_finished = true;
-                (session.chat_type.clone(), session.accumulated_content.clone())
+                Some((session.chat_type.clone(), session.accumulated_content.clone()))
             } else {
-                return;
+                // 会话未注册（如回合中途被清理），跳过审计但仍需冲刷队列，避免排队消息搁置
+                None
             }
         };
 
-        // 审计落盘：回答完成
-        let cur_m = self.current_model.lock().unwrap().clone();
-        self.audit_logger.record(&AuditRecord {
-            timestamp: current_timestamp_str(),
-            date: current_date_str(),
-            direction: "out".to_string(),
-            event_type: "agent_reply".to_string(),
-            chat_id: target_chat_id.to_string(),
-            chat_type: c_type,
-            sender_id: "Hermes Agent".to_string(),
-            model: if cur_m.is_empty() { None } else { Some(cur_m) },
-            content: total_content,
-            meta: json!({}),
-        });
-    }
-
-    /// 冲刷所有活跃会话的剩余文本
-    fn flush_all_active_chats_finish(&self) {
-        let chat_ids: Vec<String> = {
-            let chats = self.active_chats.lock().unwrap();
-            chats.keys().cloned().collect()
-        };
-        for cid in chat_ids {
-            self.flush_chat_finish(&cid);
+        if let Some((c_type, total_content)) = outcome {
+            // 审计落盘：回答完成
+            let cur_m = self.current_model.lock().unwrap().clone();
+            self.audit_logger.record(&AuditRecord {
+                timestamp: current_timestamp_str(),
+                date: current_date_str(),
+                direction: "out".to_string(),
+                event_type: "agent_reply".to_string(),
+                chat_id: target_chat_id.to_string(),
+                chat_type: c_type,
+                sender_id: "Hermes Agent".to_string(),
+                model: if cur_m.is_empty() { None } else { Some(cur_m) },
+                content: total_content,
+                meta: json!({}),
+            });
         }
+
+        // 回合结束：冲刷在途期间排队的消息，聚合为新一轮任务
+        self.drain_pending_queue(target_chat_id);
     }
 
     /// 处理权限申请
@@ -1248,6 +1328,288 @@ impl HermesBridge {
             }
         }
     }
+
+    /// 按 message_id 对入站事件去重：飞书长连接存在服务端重投递，
+    /// 重复处理同一条消息会造成双重回复。命中重复返回 true（容量外最早记录会被淘汰）
+    fn is_duplicate_event(&self, message_id: &str) -> bool {
+        if message_id.is_empty() {
+            return false;
+        }
+        let mut guard = self.seen_message_ids.lock().unwrap();
+        if guard.1.contains(message_id) {
+            return true;
+        }
+        guard.0.push_back(message_id.to_string());
+        guard.1.insert(message_id.to_string());
+        while guard.0.len() > RECENT_MESSAGE_ID_CAPACITY {
+            if let Some(old) = guard.0.pop_front() {
+                guard.1.remove(&old);
+            }
+        }
+        false
+    }
+
+    /// 原子地将会话认领为在途状态（is_finished=false 并重置缓冲）：
+    /// 空闲则认领成功返回 true；若已有在途回合（含并发排队冲刷抢先开始的新回合）返回 false。
+    /// 新入站消息与队列冲刷都必须先认领成功才能投递 Prompt，杜绝双回合并行导致的乱序与串流
+    fn try_claim_idle_turn(&self, chat_id: &str, chat_type: &str) -> bool {
+        let mut chats = self.active_chats.lock().unwrap();
+        if let Some(existing) = chats.get(chat_id) {
+            if !existing.is_finished {
+                return false;
+            }
+        }
+        chats.insert(
+            chat_id.to_string(),
+            ActiveChatSession {
+                current_chunk_buffer: String::new(),
+                accumulated_content: String::new(),
+                last_updated: Instant::now(),
+                is_finished: false,
+                chat_type: chat_type.to_string(),
+                current_message_id: None,
+                prompt_req_id: None,
+            },
+        );
+        true
+    }
+
+    /// 强制终结指定会话的在途回合：向 ACP 发送 session/cancel、冲刷已生成的部分文本、
+    /// 清除待匹配的请求号映射。供 /new / /model 等会话重置指令在回合在途时抢占使用，
+    /// 终结后旧回合的迟到响应与残留 chunk 不会再影响后续新回合
+    fn force_finish_turn(&self, chat_id: &str) {
+        let has_running = {
+            let mut chats = self.active_chats.lock().unwrap();
+            match chats.get_mut(chat_id) {
+                Some(s) if !s.is_finished => {
+                    s.is_finished = true;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if !has_running {
+            return;
+        }
+
+        // 清除该会话的在途 prompt 请求登记：其迟到响应将因查不到映射而被忽略，
+        // 不会再错误冲刷此后开启的新回合
+        self.pending_prompt_to_chat.lock().unwrap().retain(|_, cid| cid != chat_id);
+
+        if let Some(sid) = self.chat_to_session.lock().unwrap().get(chat_id).cloned() {
+            let _ = self.send_to_acp(&json!({
+                "jsonrpc": "2.0",
+                "method": "session/cancel",
+                "params": {
+                    "sessionId": sid
+                }
+            }));
+        }
+
+        // 与 /stop 一致：把中止前已缓冲的部分文本作为独立段落发出
+        if let Some((c_type, segment)) = self.flush_chat_buffer(chat_id) {
+            self.send_segment(chat_id, &c_type, &segment);
+        }
+    }
+
+    /// 会话在途时的消息入队：打「敲键盘 Typing」表情区别于正式开处理的「OK」表情，
+    /// 超出队列上限则回文本提示并丢弃
+    fn enqueue_busy_message(&self, chat_id: &str, msg: QueuedMessage, display_sender: &str) {
+        let mut queue = self.pending_queue.lock().unwrap();
+        let entry = queue.entry(chat_id.to_string()).or_default();
+        if entry.len() >= MAX_QUEUED_MESSAGES_PER_CHAT {
+            drop(queue);
+            let _ = self.client.send_text_message(
+                "chat_id",
+                chat_id,
+                &format!(
+                    "⏳ [Hermes] 当前任务执行中，排队消息已达上限（{} 条），本条暂不受理，请稍后重发。",
+                    MAX_QUEUED_MESSAGES_PER_CHAT
+                ),
+            );
+            self.add_log("in", display_sender, &msg.chat_type, &format!("排队已满，忽略消息: {}", msg.text));
+            return;
+        }
+        let depth = entry.len() + 1;
+        let log_text = format!("在途排队（第 {} 位）: {}", depth, msg.text);
+        let log_chat_type = msg.chat_type.clone();
+        let reaction_mid = msg.message_id.clone();
+        entry.push(msg);
+        drop(queue);
+
+        println!("[Hermes] 会话 {} 正在执行上一条任务，新消息已入队（第 {} 位）", chat_id, depth);
+        self.add_log("in", display_sender, &log_chat_type, &log_text);
+
+        if !reaction_mid.is_empty() {
+            let client = self.client.clone();
+            thread::spawn(move || {
+                let _ = client.add_reaction(&reaction_mid, "Typing");
+            });
+        }
+    }
+
+    /// 把 Prompt 投递给 Agent（调用方必须已通过 try_claim_idle_turn 认领会话为在途）：
+    ///   - 已绑定独立 ACP Session：直接发送 session/prompt
+    ///   - 尚未绑定：自动创建专属 Session，待创建成功后随响应连带发送 Prompt
+    fn begin_turn(&self, chat_id: &str, chat_type: &str, full_prompt: String) {
+        // 检查当前 chat_id 是否已有绑定的独立 Session
+        let session_id_opt = {
+            let mut chat_to_sess = self.chat_to_session.lock().unwrap();
+            if let Some(sid) = chat_to_sess.get(chat_id).cloned() {
+                Some(sid)
+            } else {
+                // 首次接入：尝试认领启动时的初始预热 session（仅首个接入的会话可认领一次，认领后消耗为 None）
+                if let Some(prewarmed_sid) = self.current_acp_session_id.lock().unwrap().take() {
+                    chat_to_sess.insert(chat_id.to_string(), prewarmed_sid.clone());
+                    self.session_to_chat.lock().unwrap().insert(prewarmed_sid.clone(), chat_id.to_string());
+                    println!("[Hermes] 会话 {} 认领了初始独立 ACP Session: {}", chat_id, prewarmed_sid);
+                    Some(prewarmed_sid)
+                } else {
+                    None
+                }
+            }
+        };
+
+        match session_id_opt {
+            Some(session_id_str) => {
+                let prompt_req_id = self.next_rpc_id.fetch_add(1, Ordering::SeqCst);
+                self.pending_prompt_to_chat.lock().unwrap().insert(prompt_req_id, chat_id.to_string());
+                {
+                    let mut chats = self.active_chats.lock().unwrap();
+                    if let Some(s) = chats.get_mut(chat_id) {
+                        s.prompt_req_id = Some(prompt_req_id);
+                    }
+                }
+                let prompt_req = json!({
+                    "jsonrpc": "2.0",
+                    "id": prompt_req_id,
+                    "method": "session/prompt",
+                    "params": {
+                        "sessionId": session_id_str,
+                        "prompt": [
+                            {
+                                "type": "text",
+                                "text": full_prompt
+                            }
+                        ]
+                    }
+                });
+
+                if let Err(e) = self.send_to_acp(&prompt_req) {
+                    eprintln!("[Hermes] 向 ACP 发送 prompt 失败: {}", e);
+                    self.add_log("out", "Hermes", chat_type, &format!("向 ACP 发送 prompt 失败: {}", e));
+                    let _ = self.client.send_text_message(
+                        "chat_id",
+                        chat_id,
+                        &format!("❌ [Hermes] 发送指令至 Agent 失败: {}", e),
+                    );
+                    {
+                        let mut chats = self.active_chats.lock().unwrap();
+                        if let Some(s) = chats.get_mut(chat_id) {
+                            s.is_finished = true;
+                        }
+                    }
+                    // 投递失败即视为回合结束：冲刷队列，避免排队消息搁置
+                    self.drain_pending_queue(chat_id);
+                }
+            }
+            None => {
+                // 首次接入且无可用预热 session：为该会话自动创建专属独立的 ACP Session，待创建成功后发送 prompt
+                let new_session_req_id = self.next_rpc_id.fetch_add(1, Ordering::SeqCst);
+                self.pending_session_requests.lock().unwrap().insert(
+                    new_session_req_id,
+                    PendingSessionRequest {
+                        chat_id: chat_id.to_string(),
+                        chat_type: chat_type.to_string(),
+                        initial_prompt: Some(full_prompt),
+                    },
+                );
+
+                let cur_m = self.current_model.lock().unwrap().clone();
+                if !cur_m.is_empty() {
+                    self.pending_model_configs.lock().unwrap().insert(chat_id.to_string(), cur_m);
+                }
+
+                println!(
+                    "[Hermes] 会话 {} 首次接入，自动为其创建独立 ACP Session (req_id: {})",
+                    chat_id, new_session_req_id
+                );
+                let _ = self.send_to_acp(&json!({
+                    "jsonrpc": "2.0",
+                    "id": new_session_req_id,
+                    "method": "session/new",
+                    "params": {
+                        "cwd": self.project_path,
+                        "mcpServers": []
+                    }
+                }));
+            }
+        }
+    }
+
+    /// 回合真正结束后冲刷会话队列：把在途期间到达的多条消息（可能来自多个用户）
+    /// 聚合为一条 Prompt，一次性开启新一轮处理，并为这些消息补上「OK」表情
+    fn drain_pending_queue(&self, chat_id: &str) {
+        let queued: Vec<QueuedMessage> = match self.pending_queue.lock().unwrap().remove(chat_id) {
+            Some(q) if !q.is_empty() => q,
+            _ => return,
+        };
+
+        // 仅当会话空闲时原子认领并开启聚合回合；若已有新回合在途（如 /stop 连带任务），
+        // 放回队首等待下次冲刷，保证队列聚合顺序与聊天时序一致
+        let chat_type = queued[0].chat_type.clone();
+        if !self.try_claim_idle_turn(chat_id, &chat_type) {
+            let mut queue = self.pending_queue.lock().unwrap();
+            let entry = queue.entry(chat_id.to_string()).or_default();
+            let mut merged = queued;
+            merged.append(entry);
+            *entry = merged;
+            return;
+        }
+
+        // 排队消息即刻正式进入处理：统一补「OK」表情反应
+        {
+            let client = self.client.clone();
+            let mids: Vec<String> = queued
+                .iter()
+                .map(|q| q.message_id.clone())
+                .filter(|m| !m.is_empty())
+                .collect();
+            if !mids.is_empty() {
+                thread::spawn(move || {
+                    for mid in mids {
+                        let _ = client.add_reaction(&mid, "OK");
+                    }
+                });
+            }
+        }
+
+        let merged_prompt = format_queued_prompt(&queued);
+        self.add_log(
+            "in",
+            "Hermes 队列",
+            &chat_type,
+            &format!("聚合 {} 条在途消息，发起新一轮任务", queued.len()),
+        );
+
+        // 审计落盘：记录聚合后的完整 Prompt 与来源消息清单
+        let cur_m = self.current_model.lock().unwrap().clone();
+        let msg_ids: Vec<&str> = queued.iter().map(|q| q.message_id.as_str()).collect();
+        self.audit_logger.record(&AuditRecord {
+            timestamp: current_timestamp_str(),
+            date: current_date_str(),
+            direction: "in".to_string(),
+            event_type: "user_message".to_string(),
+            chat_id: chat_id.to_string(),
+            chat_type: chat_type.clone(),
+            sender_id: queued[0].sender_open_id.clone(),
+            model: if cur_m.is_empty() { None } else { Some(cur_m) },
+            content: merged_prompt.clone(),
+            meta: json!({ "queued_message_ids": msg_ids, "queued_count": queued.len() }),
+        });
+
+        self.begin_turn(chat_id, &chat_type, merged_prompt);
+    }
 }
 
 // ─── LarkEventHandler 实现 ──────────────────────────────────────────────────
@@ -1295,6 +1657,15 @@ impl LarkEventHandler for HermesBridge {
         parent_id: Option<String>,
     ) {
         let mut text = text;
+
+        // 0. 事件去重：飞书长连接可能重投递同一事件（原互斥丢弃曾掩盖该问题，改为入队后必须显式去重），
+        //    否则同一条消息会被重复回复
+        if self.is_duplicate_event(&message_id) {
+            println!("[Hermes] 收到重复重投事件 {}，忽略", message_id);
+            self.add_log("in", "Hermes", &chat_type, &format!("忽略重复投递事件: {}", truncate_str(&text, 40)));
+            return;
+        }
+
         let mut maybe_cmd = parse_hermes_command(&text);
 
         // 1. 获取发送者姓名（用于日志展示与 Prompt 增强）
@@ -1315,21 +1686,49 @@ impl LarkEventHandler for HermesBridge {
             self.handle_command_stop(&chat_id, &chat_type, has_follow_up);
 
             if let Some(new_text) = follow_up_prompt {
-                // 中止旧任务后，将连带的新消息转入正常 Prompt 流程继续处理
+                // 中止旧任务后，将连带的新消息转入正常 Prompt 流程继续处理（排队消息待该回合结束后再聚合）
                 text = new_text.clone();
                 maybe_cmd = None;
             } else {
+                // 裸 /stop 中止后任务空闲：若有在途排队消息，立即聚合冲刷，避免搁置
+                self.drain_pending_queue(&chat_id);
                 return;
             }
         }
 
-        // 3. 会话在途互斥保护：若当前会话上一条任务还在执行中，忽略并发重发消息，避免并发冲突与双重回复
+        // 3. 会话在途互斥保护：上一条任务执行中的普通新消息不再丢弃，而是进入待处理队列
+        //    （打「敲键盘 Typing」表情区别于正式开处理的「OK」表情），回合结束后统一聚合成一轮处理；
+        //    指令消息绝不入队（避免被当作字面文本喂给 Agent）：
+        //    /help / /models 在途照常即时响应；/new / /model 抢占终结在途回合后再重置会话
         {
-            let chats = self.active_chats.lock().unwrap();
-            if let Some(existing) = chats.get(&chat_id) {
-                if !existing.is_finished {
-                    println!("[Hermes] 会话 {} 正在执行上一条任务，忽略并发输入: {}", chat_id, text);
-                    return;
+            let is_busy = {
+                let chats = self.active_chats.lock().unwrap();
+                chats.get(&chat_id).map(|e| !e.is_finished).unwrap_or(false)
+            };
+            if is_busy {
+                match &maybe_cmd {
+                    None => {
+                        self.enqueue_busy_message(
+                            &chat_id,
+                            QueuedMessage {
+                                text: text.clone(),
+                                sender_open_id: sender_open_id.clone(),
+                                sender_name: sender_name.clone(),
+                                message_id: message_id.clone(),
+                                chat_type: chat_type.clone(),
+                            },
+                            display_sender,
+                        );
+                        return;
+                    }
+                    Some(HermesCommand::Help) | Some(HermesCommand::ListModels) => {
+                        // 纯信息类指令不打扰在途回合，直接即时响应
+                    }
+                    Some(HermesCommand::NewSession(_)) | Some(HermesCommand::SwitchModel(_)) => {
+                        println!("[Hermes] 会话 {} 在途回合被会话重置指令抢占终结", chat_id);
+                        self.force_finish_turn(&chat_id);
+                    }
+                    Some(HermesCommand::Stop(_)) => unreachable!(),
                 }
             }
         }
@@ -1394,20 +1793,21 @@ impl LarkEventHandler for HermesBridge {
             }
         }
 
-        // 6. 注册为当前活跃会话（无占位卡片，待收到 Agent 正式文本段落时直接发送）
-        {
-            let mut chats = self.active_chats.lock().unwrap();
-            chats.insert(
-                chat_id.clone(),
-                ActiveChatSession {
-                    current_chunk_buffer: String::new(),
-                    accumulated_content: String::new(),
-                    last_updated: Instant::now(),
-                    is_finished: false,
+        // 6. 原子认领会话为在途（is_finished=false）：认领后即便后续 Prompt 构建含慢网络调用，
+        //    新入站消息与并发队列冲刷也无法再开启第二个并行回合；若期间已有回合抢先开始则退回排队
+        if !self.try_claim_idle_turn(&chat_id, &chat_type) {
+            self.enqueue_busy_message(
+                &chat_id,
+                QueuedMessage {
+                    text: text.clone(),
+                    sender_open_id: sender_open_id.clone(),
+                    sender_name: sender_name.clone(),
+                    message_id: message_id.clone(),
                     chat_type: chat_type.clone(),
-                    current_message_id: None,
                 },
+                display_sender,
             );
+            return;
         }
 
         // 7. 增强 Prompt 上下文：群聊感知与引用回复消息获取
@@ -1464,89 +1864,8 @@ impl LarkEventHandler for HermesBridge {
             meta: json!({ "message_id": message_id }),
         });
 
-        // 8. 检查当前 chat_id 是否已有绑定的独立 Session
-        let session_id_opt = {
-            let mut chat_to_sess = self.chat_to_session.lock().unwrap();
-            if let Some(sid) = chat_to_sess.get(&chat_id).cloned() {
-                Some(sid)
-            } else {
-                // 首次接入：尝试认领启动时的初始预热 session（仅首个接入的会话可认领一次，认领后消耗为 None）
-                if let Some(prewarmed_sid) = self.current_acp_session_id.lock().unwrap().take() {
-                    chat_to_sess.insert(chat_id.clone(), prewarmed_sid.clone());
-                    self.session_to_chat.lock().unwrap().insert(prewarmed_sid.clone(), chat_id.clone());
-                    println!("[Hermes] 会话 {} 认领了初始独立 ACP Session: {}", chat_id, prewarmed_sid);
-                    Some(prewarmed_sid)
-                } else {
-                    None
-                }
-            }
-        };
-
-        match session_id_opt {
-            Some(session_id_str) => {
-                let prompt_req_id = self.next_rpc_id.fetch_add(1, Ordering::SeqCst);
-                self.pending_prompt_to_chat.lock().unwrap().insert(prompt_req_id, chat_id.clone());
-                let prompt_req = json!({
-                    "jsonrpc": "2.0",
-                    "id": prompt_req_id,
-                    "method": "session/prompt",
-                    "params": {
-                        "sessionId": session_id_str,
-                        "prompt": [
-                            {
-                                "type": "text",
-                                "text": full_prompt
-                            }
-                        ]
-                    }
-                });
-
-                if let Err(e) = self.send_to_acp(&prompt_req) {
-                    eprintln!("[Hermes] 向 ACP 发送 prompt 失败: {}", e);
-                    self.add_log("out", "Hermes", &chat_type, &format!("向 ACP 发送 prompt 失败: {}", e));
-                    let _ = self.client.send_text_message(
-                        "chat_id",
-                        &chat_id,
-                        &format!("❌ [Hermes] 发送指令至 Agent 失败: {}", e),
-                    );
-                    let mut chats = self.active_chats.lock().unwrap();
-                    if let Some(s) = chats.get_mut(&chat_id) {
-                        s.is_finished = true;
-                    }
-                }
-            }
-            None => {
-                // 首次接入且无可用预热 session：为该会话自动创建专属独立的 ACP Session，待创建成功后发送 prompt
-                let new_session_req_id = self.next_rpc_id.fetch_add(1, Ordering::SeqCst);
-                self.pending_session_requests.lock().unwrap().insert(
-                    new_session_req_id,
-                    PendingSessionRequest {
-                        chat_id: chat_id.clone(),
-                        chat_type: chat_type.clone(),
-                        initial_prompt: Some(full_prompt),
-                    },
-                );
-
-                let cur_m = self.current_model.lock().unwrap().clone();
-                if !cur_m.is_empty() {
-                    self.pending_model_configs.lock().unwrap().insert(chat_id.clone(), cur_m);
-                }
-
-                println!(
-                    "[Hermes] 会话 {} 首次接入，自动为其创建独立 ACP Session (req_id: {})",
-                    chat_id, new_session_req_id
-                );
-                let _ = self.send_to_acp(&json!({
-                    "jsonrpc": "2.0",
-                    "id": new_session_req_id,
-                    "method": "session/new",
-                    "params": {
-                        "cwd": self.project_path,
-                        "mcpServers": []
-                    }
-                }));
-            }
-        }
+        // 8. 注册活跃会话并把 Prompt 投递给 Agent
+        self.begin_turn(&chat_id, &chat_type, full_prompt);
     }
 
     fn on_card_action(&self, operator_open_id: String, action_value: serde_json::Value) {
@@ -1688,6 +2007,37 @@ fn truncate_str(s: &str, max_len: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn make_queued(text: &str, sender_name: Option<&str>, sender_open_id: &str) -> QueuedMessage {
+        QueuedMessage {
+            text: text.to_string(),
+            sender_open_id: sender_open_id.to_string(),
+            sender_name: sender_name.map(|s| s.to_string()),
+            message_id: format!("om_{}", sender_open_id),
+            chat_type: "group".to_string(),
+        }
+    }
+
+    #[test]
+    fn test_format_queued_prompt_single_and_multi() {
+        // 单条：使用单数文言，仍保留发言人归属
+        let single = format_queued_prompt(&[make_queued("帮我看看构建报错", Some("张三"), "ou_zhang")]);
+        assert!(single.contains("上一条任务执行期间收到以下消息"));
+        assert!(single.contains("张三说：帮我看看构建报错"));
+
+        // 多条：聚合数量文言 + 各发言人逐行列出，顺序保持入队序
+        let multi = format_queued_prompt(&[
+            make_queued("第一问", Some("张三"), "ou_zhang"),
+            make_queued("第二问", Some("李四"), "ou_li"),
+            make_queued("补充：还要跑测试", None, "ou_wang"),
+        ]);
+        assert!(multi.contains("共收到 3 条新消息"));
+        let line_zhang = multi.find("张三说：第一问").unwrap();
+        let line_li = multi.find("李四说：第二问").unwrap();
+        // 无名发送者回退为 open_id
+        let line_wang = multi.find("ou_wang说：补充：还要跑测试").unwrap();
+        assert!(line_zhang < line_li && line_li < line_wang);
+    }
 
     #[test]
     fn test_parse_hermes_command() {
