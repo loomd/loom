@@ -667,17 +667,65 @@ export function buildZcodeResumeArgs(args: string[] | undefined, sessionId: stri
   return result;
 }
 
+/**
+ * 组装 traecli 恢复会话参数。
+ * traecli 的 --resume 仅接受 `--resume=<SESSION_ID>` 形式（不带等号会被当作无值开关，
+ * 自动恢复最近会话），因此必须作为单个参数注入。保留其他有效参数（如 --permission-mode）。
+ */
+export function buildTraecliResumeArgs(args: string[] | undefined, sessionId: string): string[] {
+  const result: string[] = [];
+  if (args && args.length > 0) {
+    let i = 0;
+    while (i < args.length) {
+      const item = args[i];
+      if (!item) {
+        i++;
+        continue;
+      }
+      if (item === '--resume') {
+        i++;
+        if (i < args.length && !args[i].startsWith('-')) {
+          i++;
+        }
+        continue;
+      }
+      if (item.startsWith('--resume=')) {
+        i++;
+        continue;
+      }
+      result.push(item);
+      i++;
+    }
+  }
+  result.push(`--resume=${sessionId}`);
+  return result;
+}
+
 export function isUuidFormat(s: string | undefined | null): boolean {
   if (!s || typeof s !== 'string') return false;
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s.trim());
 }
 
-export type AgentType = 'opencode' | 'mcode' | 'agy' | 'zcode';
+export type AgentType = 'opencode' | 'mcode' | 'agy' | 'zcode' | 'traecli';
+
+export function isTraecliText(text: string | undefined | null): boolean {
+  const str = (text || '').toLowerCase();
+  if (!str) return false;
+  return (
+    str.includes('traecli') ||
+    str.includes('trae-cli') ||
+    str.includes('trae cli') ||
+    str.includes('traex') ||
+    str.includes('trae-agent')
+  );
+}
 
 /**
  * 从终端标题 / 启动命令 / 参数中识别 Agent 类型。
  *
- * 判定顺序必须与恢复会话时的优先级保持一致：agy → zcode → mcode → opencode。
+ * 判定顺序必须与恢复会话时的优先级保持一致：traecli → agy → zcode → mcode → opencode。
+ * 其中 traecli 必须先于 agy 判定：traecli 的会话 ID 也是标准 UUID 形态，
+ * 若先按 UUID 归类成 agy，会导致恢复会话和灯态轮询走进 agy 数据源。
  * 其中 zcode 必须先于 mcode 判定：zcode 模板名常带模型厂商后缀
  * （如 "zcode MiniMax-M3.1-Flash"），小写后包含 "minimax"，
  * 若先判 mcode 会把 zcode 终端误判成 mcode，导致灯态监控去找 mcode 会话而始终停在"停顿中"。
@@ -685,6 +733,7 @@ export type AgentType = 'opencode' | 'mcode' | 'agy' | 'zcode';
 export function detectAgentTypeFromText(text: string | undefined | null): AgentType | undefined {
   const str = (text || '').toLowerCase();
   if (!str) return undefined;
+  if (isTraecliText(str)) return 'traecli';
   if (str.includes('agy') || str.includes('antigravity')) return 'agy';
   if (str.includes('zcode')) return 'zcode';
   if (str.includes('mcode') || str.includes('minimax')) return 'mcode';

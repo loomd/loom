@@ -14,7 +14,7 @@ import {
 } from '../api';
 import type { FileEntry } from '../api';
 import type { Project, CliTool, Template, GlobalEnvVar } from '../types';
-import { mergeCliArgs } from '../utils';
+import { isTraecliText, mergeCliArgs } from '../utils';
 import { useDialog } from '../DialogContext';
 import type { ConsoleTab } from './useTabs';
 
@@ -136,6 +136,7 @@ export function useWorkspaceData(
       for (const [k, v] of Object.entries(tpl.env)) {
         customEnvs[k] = v;
       }
+      const mergedArgs = getMergedArgs(tool, tpl);
       const newSessionId = crypto.randomUUID();
       const newTab: ConsoleTab = {
         id: newSessionId,
@@ -143,10 +144,11 @@ export function useWorkspaceData(
         type: 'terminal',
         cwd: tpl.pwd ? (tpl.pwd.startsWith('/') || tpl.pwd.includes(':') ? tpl.pwd : `${project.root_path}/${tpl.pwd}`) : project.root_path,
         command: tool.path,
-        args: getMergedArgs(tool, tpl),
+        args: mergedArgs,
         env: customEnvs,
       };
-      const isOpencode = 
+      const isTraecli = isTraecliText(`${tool.name} ${tool.path} ${tpl.name} ${mergedArgs.join(' ')}`);
+      const isOpencode = !isTraecli && (
         tool.name.toLowerCase().includes('opencode') || tool.path.toLowerCase().includes('opencode') ||
         tool.name.toLowerCase().includes('mcode') || tool.path.toLowerCase().includes('mcode') ||
         tool.name.toLowerCase().includes('minimax') || tool.path.toLowerCase().includes('minimax') ||
@@ -156,7 +158,9 @@ export function useWorkspaceData(
         tpl.name.toLowerCase().includes('opencode') || tpl.name.toLowerCase().includes('mcode') || tpl.name.toLowerCase().includes('minimax') ||
         tpl.name.toLowerCase().includes('agy') || tpl.name.toLowerCase().includes('antigravity') ||
         tpl.name.toLowerCase().includes('zcode') ||
-        (tpl.args && tpl.args.some(a => a.toLowerCase().includes('opencode') || a.toLowerCase().includes('mcode') || a.toLowerCase().includes('minimax') || a.toLowerCase().includes('agy') || a.toLowerCase().includes('antigravity') || a.toLowerCase().includes('zcode')));
+        (mergedArgs.some(a => a.toLowerCase().includes('opencode') || a.toLowerCase().includes('mcode') || a.toLowerCase().includes('minimax') || a.toLowerCase().includes('agy') || a.toLowerCase().includes('antigravity') || a.toLowerCase().includes('zcode')))
+      );
+      if (isTraecli) newTab.agentType = 'traecli';
       if (isOpencode) newTab.isOpencode = true;
       tabActions.addTab(newTab, tpl.targetSlotIndex);
       tabActions.setActiveTabId(newSessionId);

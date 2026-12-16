@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from "react";
 export type CompositeState =
   | "active"
   | "waiting"
+  | "thinking"
   | "running"
   | "agent_call"
   | "question"
@@ -11,6 +12,7 @@ export type CompositeState =
 const PRIORITY: Record<string, number> = {
   active: 2,
   waiting: 3,
+  thinking: 4,
   running: 4,
   agent_call: 5,
   question: 6,

@@ -58,6 +58,23 @@ describe("useProjectCompositeStates", () => {
     expect(result.current[projA]).toBe("error");
   });
 
+  test("keeps thinking state as a higher-priority green light than waiting", () => {
+    const { result } = renderHook(() =>
+      useProjectCompositeStates([{ id: projA }])
+    );
+
+    act(() => {
+      reportShellStatus(projA, "term-1", "waiting");
+      reportShellStatus(projA, "term-2", "thinking");
+    });
+    expect(result.current[projA]).toBe("thinking");
+
+    act(() => {
+      reportShellStatus(projA, "term-3", "question");
+    });
+    expect(result.current[projA]).toBe("question");
+  });
+
   test("reverts to undefined (no light) when all terminals are removed", () => {
     const { result } = renderHook(() =>
       useProjectCompositeStates([{ id: projA }])

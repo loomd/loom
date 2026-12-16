@@ -1505,6 +1505,10 @@ body.theme-day .settings-nav-tab.active {
 .project-status-text {
   transition: color 300ms ease;
 }
+.project-status-text.thinking {
+  color: var(--accent-emerald);
+  animation: status-breathe 1s ease-in-out infinite;
+}
 .project-status-text.running {
   color: var(--accent-emerald);
   animation: status-breathe 1s ease-in-out infinite;

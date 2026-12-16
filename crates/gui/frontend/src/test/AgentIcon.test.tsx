@@ -22,6 +22,8 @@ describe('resolveAgentBrand', () => {
     expect(resolveAgentBrand({ command: 'goose' }).id).toBe('goose');
     expect(resolveAgentBrand({ command: 'kiro-cli' }).id).toBe('kiro');
     expect(resolveAgentBrand({ command: 'hermes' }).id).toBe('hermes');
+    expect(resolveAgentBrand({ command: 'traecli' }).id).toBe('trae');
+    expect(resolveAgentBrand({ command: 'trae-cli' }).id).toBe('trae');
     expect(resolveAgentBrand({ name: 'DeepSeek Coding' }).id).toBe('deepseek');
     expect(resolveAgentBrand({ cliPath: '/usr/local/bin/grok' }).id).toBe('grok');
     expect(resolveAgentBrand({ command: 'unknown-xyz-tool' }).id).toBe('terminal');

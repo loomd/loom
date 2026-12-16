@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import type { FileEntry } from '../api';
+import type { AgentType } from '../utils';
 import { useDialog } from '../DialogContext';
 import { useOptionalI18n } from '../I18nContext';
 
@@ -9,6 +10,7 @@ export interface ConsoleTab {
   type: 'overview' | 'terminal' | 'editor' | 'agents-skills' | 'model-config';
   cwd: string;
   command?: string;
+  agentType?: AgentType;
   isOpencode?: boolean;
   opencodeSessionId?: string;
   args?: string[];

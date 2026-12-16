@@ -1,6 +1,7 @@
 ﻿use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -526,6 +527,13 @@ static OPENCODE_CACHED_CONN: OnceLock<Mutex<Option<(PathBuf, Connection)>>> = On
 static MCODE_CACHED_CONN: OnceLock<Mutex<Option<(PathBuf, Connection)>>> = OnceLock::new();
 static AGY_CACHED_CONN: OnceLock<Mutex<Option<(PathBuf, Connection)>>> = OnceLock::new();
 static ZCODE_CACHED_CONN: OnceLock<Mutex<Option<(PathBuf, Connection)>>> = OnceLock::new();
+static TRAECLI_STATE_CACHED_CONN: OnceLock<Mutex<Option<(PathBuf, Connection)>>> = OnceLock::new();
+static TRAECLI_HISTORY_CACHED_CONN: OnceLock<Mutex<Option<(PathBuf, Connection)>>> = OnceLock::new();
+
+/// traecli 活跃回合超过该时长没有任何新写入即视为宿主进程已消亡（强杀不会写结束事件）。
+const TRAECLI_ACTIVE_STALE_MS: i64 = 30 * 60 * 1000;
+/// traecli rollout 文件尾部读取窗口，用于判定在飞回合的细分灯态。
+const TRAECLI_ROLLOUT_TAIL_BYTES: u64 = 1024 * 1024;
 
 /// zcode 会话 ID 前缀（形如 `sess_<uuid>`）。
 /// 与 opencode 的 `ses_` / `session_` 不冲突，可据此区分会话来源。
@@ -796,19 +804,516 @@ fn zcode_busy_turns() -> Option<HashMap<String, (i64, i64)>> {
     Some(activity.clone())
 }
 
+/// 判断 agent_type 是否指向 traecli。
+fn is_traecli_agent_type(agent_type: &str) -> bool {
+    let t = agent_type.trim();
+    t.eq_ignore_ascii_case("traecli")
+        || t.eq_ignore_ascii_case("trae-cli")
+        || t.eq_ignore_ascii_case("trae")
+        || t.eq_ignore_ascii_case("traex")
+}
+
+/// 归一化工作区路径用于匹配 traecli threads.cwd（Windows 可能带 `\\?\` 前缀）。
+fn normalize_traecli_workspace_path(path: &str) -> String {
+    let mut s = path.trim().replace('\\', "/").to_lowercase();
+    if let Some(rest) = s.strip_prefix("//?/") {
+        s = rest.to_string();
+    }
+    while s.len() > 1 && s.ends_with('/') {
+        s.pop();
+    }
+    s
+}
+
+/// 归一化工具名：仅保留 ASCII 字母数字并转小写，避免 `AskUserQuestion` / `ask_user_question` 差异。
+fn traecli_normalize_tool_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn is_traecli_question_tool(name: &str) -> bool {
+    let n = traecli_normalize_tool_name(name);
+    if n.is_empty() {
+        return false;
+    }
+    matches!(n.as_str(), "question" | "askuser" | "askquestion" | "askuserquestion" | "requestuserinput")
+        || n.ends_with("askuserquestion")
+        || n.ends_with("requestuserinput")
+        || n.ends_with("askuser")
+        || n.ends_with("askquestion")
+}
+
+fn is_traecli_agent_tool(name: &str) -> bool {
+    let n = traecli_normalize_tool_name(name);
+    if n.is_empty() {
+        return false;
+    }
+    matches!(
+        n.as_str(),
+        "agent"
+            | "task"
+            | "subagent"
+            | "wait"
+            | "waitforagent"
+            | "spawnagent"
+            | "waitagent"
+            | "sendmessage"
+            | "followuptask"
+            | "closeagent"
+            | "resumeagent"
+            | "callagent"
+            | "collabagent"
+    ) || n.ends_with("agent")
+        || n.ends_with("sendmessage")
+        || n.ends_with("followuptask")
+}
+
+fn is_traecli_question_event(ev_type: &str) -> bool {
+    let t = ev_type.to_ascii_lowercase();
+    matches!(
+        t.as_str(),
+        "request_user_input"
+            | "exec_approval_request"
+            | "request_permissions"
+            | "apply_patch_approval_request"
+            | "elicitation_request"
+    ) || t.ends_with("_approval_request")
+        || t.ends_with("_permission_request")
+        || t.ends_with("_user_input_request")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TraeLifecycle {
+    Unknown,
+    Active,
+    Completed,
+    Aborted,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TraeActivity {
+    None,
+    Thinking,
+    Running,
+}
+
+struct TraeRolloutSummary {
+    last_event_ts: Option<i64>,
+    last_activity: TraeActivity,
+    lifecycle: TraeLifecycle,
+    pending_question_calls: HashSet<String>,
+    pending_agent_calls: HashSet<String>,
+    pending_question_event: bool,
+    pending_agent_events: i32,
+    saw_activity: bool,
+}
+
+impl TraeRolloutSummary {
+    fn new() -> Self {
+        Self {
+            last_event_ts: None,
+            last_activity: TraeActivity::None,
+            lifecycle: TraeLifecycle::Unknown,
+            pending_question_calls: HashSet::new(),
+            pending_agent_calls: HashSet::new(),
+            pending_question_event: false,
+            pending_agent_events: 0,
+            saw_activity: false,
+        }
+    }
+
+    fn has_pending_question(&self) -> bool {
+        self.pending_question_event || !self.pending_question_calls.is_empty()
+    }
+
+    fn has_pending_agent(&self) -> bool {
+        self.pending_agent_events > 0 || !self.pending_agent_calls.is_empty()
+    }
+
+    fn mark_event_activity(&mut self, kind: TraeActivity) {
+        self.saw_activity = true;
+        self.last_activity = kind;
+        if self.lifecycle != TraeLifecycle::Active {
+            self.lifecycle = TraeLifecycle::Active;
+        }
+    }
+
+    /// item_completed 可能是批量落盘补发的旧 item（如 reasoning 在 function_call 之后才落盘），
+    /// 只在尚无活动类型时补位，避免把已进入工具执行的 Running 覆盖回 Thinking。
+    fn mark_passive_activity(&mut self, kind: TraeActivity) {
+        self.saw_activity = true;
+        if self.last_activity == TraeActivity::None {
+            self.last_activity = kind;
+        }
+        if self.lifecycle != TraeLifecycle::Active {
+            self.lifecycle = TraeLifecycle::Active;
+        }
+    }
+}
+
+fn parse_traecli_rollout_lines(lines: &[String]) -> Option<TraeRolloutSummary> {
+    let mut summary = TraeRolloutSummary::new();
+    let mut parsed_signal = false;
+    let mut anon_counter: u64 = 0;
+
+    for raw in lines {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if let Some(ts) = val
+            .get("timestamp")
+            .and_then(|v| v.as_str())
+            .and_then(parse_iso8601_utc_ms)
+        {
+            summary.last_event_ts = Some(summary.last_event_ts.map_or(ts, |prev| prev.max(ts)));
+        }
+        let line_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let Some(payload) = val.get("payload").filter(|p| p.is_object()) else {
+            continue;
+        };
+
+        match line_type {
+            "event_msg" => {
+                parsed_signal = true;
+                let ev_type = payload.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                match ev_type {
+                    "task_started" => {
+                        summary.pending_question_calls.clear();
+                        summary.pending_agent_calls.clear();
+                        summary.pending_question_event = false;
+                        summary.pending_agent_events = 0;
+                        summary.mark_event_activity(TraeActivity::Thinking);
+                        summary.lifecycle = TraeLifecycle::Active;
+                    }
+                    "task_complete" => {
+                        summary.lifecycle = TraeLifecycle::Completed;
+                        summary.last_activity = TraeActivity::None;
+                        summary.pending_question_calls.clear();
+                        summary.pending_agent_calls.clear();
+                        summary.pending_question_event = false;
+                        summary.pending_agent_events = 0;
+                    }
+                    "turn_aborted" => {
+                        let reason = payload.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+                        summary.lifecycle = if reason.eq_ignore_ascii_case("interrupted") {
+                            TraeLifecycle::Aborted
+                        } else {
+                            TraeLifecycle::Error
+                        };
+                        summary.last_activity = TraeActivity::None;
+                        summary.pending_question_calls.clear();
+                        summary.pending_agent_calls.clear();
+                        summary.pending_question_event = false;
+                        summary.pending_agent_events = 0;
+                    }
+                    "stream_error" => {
+                        summary.lifecycle = TraeLifecycle::Error;
+                        summary.last_activity = TraeActivity::None;
+                    }
+                    "item_completed" => {
+                        let item_type = payload
+                            .get("item")
+                            .and_then(|i| i.get("type"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let kind = if item_type.eq_ignore_ascii_case("reasoning") {
+                            TraeActivity::Thinking
+                        } else {
+                            TraeActivity::Running
+                        };
+                        summary.pending_question_event = false;
+                        summary.mark_passive_activity(kind);
+                    }
+                    _ if is_traecli_question_event(ev_type) => {
+                        summary.pending_question_event = true;
+                        summary.mark_event_activity(TraeActivity::Running);
+                    }
+                    _ if ev_type.starts_with("collab_") => {
+                        if ev_type.ends_with("_begin") {
+                            summary.pending_agent_events += 1;
+                            summary.pending_question_event = false;
+                        } else if ev_type.ends_with("_end") {
+                            summary.pending_agent_events = (summary.pending_agent_events - 1).max(0);
+                        }
+                        summary.mark_event_activity(TraeActivity::Running);
+                    }
+                    _ => {}
+                }
+            }
+            "response_item" => {
+                parsed_signal = true;
+                let ptype = payload.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                match ptype {
+                    "reasoning" => {
+                        summary.pending_question_event = false;
+                        summary.mark_event_activity(TraeActivity::Thinking);
+                    }
+                    "message" => {
+                        let role = payload.get("role").and_then(|v| v.as_str()).unwrap_or("");
+                        summary.pending_question_event = false;
+                        if role.eq_ignore_ascii_case("assistant") {
+                            summary.mark_event_activity(TraeActivity::Running);
+                        }
+                    }
+                    "function_call" => {
+                        let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                        let call_id = payload
+                            .get("call_id")
+                            .and_then(|v| v.as_str())
+                            .or_else(|| payload.get("id").and_then(|v| v.as_str()))
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| {
+                                anon_counter += 1;
+                                format!("anon-{}", anon_counter)
+                            });
+                        if is_traecli_question_tool(name) {
+                            summary.pending_question_calls.insert(call_id);
+                        } else if is_traecli_agent_tool(name) {
+                            summary.pending_agent_calls.insert(call_id);
+                        }
+                        summary.pending_question_event = false;
+                        summary.mark_event_activity(TraeActivity::Running);
+                    }
+                    "function_call_output" => {
+                        if let Some(cid) = payload.get("call_id").and_then(|v| v.as_str()) {
+                            summary.pending_question_calls.remove(cid);
+                            summary.pending_agent_calls.remove(cid);
+                        }
+                        summary.pending_question_event = false;
+                        summary.mark_event_activity(TraeActivity::Thinking);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if parsed_signal {
+        Some(summary)
+    } else {
+        None
+    }
+}
+
+fn read_traecli_rollout_tail(path: &Path) -> Option<(Vec<String>, Option<i64>)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let mtime_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64);
+    let len = metadata.len();
+    let mut file = std::fs::File::open(path).ok()?;
+    let start = len.saturating_sub(TRAECLI_ROLLOUT_TAIL_BYTES);
+    if start > 0 {
+        file.seek(SeekFrom::Start(start)).ok()?;
+    }
+    let mut buf = Vec::with_capacity((len - start) as usize);
+    file.read_to_end(&mut buf).ok()?;
+    let content = String::from_utf8_lossy(&buf);
+    let mut lines: Vec<String> = Vec::new();
+    for (idx, line) in content.split('\n').enumerate() {
+        if idx == 0 && start > 0 {
+            continue;
+        }
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            lines.push(trimmed.to_string());
+        }
+    }
+    Some((lines, mtime_ms))
+}
+
+struct TraeHistoryInfo {
+    active: bool,
+    latest_status: String,
+    latest_error: Option<String>,
+}
+
+struct TraeThreadMeta {
+    session_title: Option<String>,
+    rollout_path: String,
+    updated_ms: i64,
+}
+
+fn query_traecli_history(history_conn: &Connection, session_id: &str) -> Option<TraeHistoryInfo> {
+    let mut active_from_projection: Option<bool> = None;
+    if let Ok(mut stmt) = history_conn.prepare(
+        "SELECT active_turn_id FROM thread_history_projection_state WHERE thread_id = ?1 LIMIT 1",
+    ) {
+        if let Ok(active_turn) = stmt.query_row(rusqlite::params![session_id], |row| {
+            row.get::<_, Option<String>>(0)
+        }) {
+            active_from_projection = Some(
+                active_turn
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false),
+            );
+        }
+    }
+
+    let latest_turn = (|| -> Option<(String, Option<String>)> {
+        let mut stmt = history_conn
+            .prepare(
+                "SELECT status, error_json FROM thread_turns WHERE thread_id = ?1 \
+                 ORDER BY rollout_ordinal DESC, started_at DESC LIMIT 1",
+            )
+            .ok()?;
+        stmt.query_row(rusqlite::params![session_id], |row| {
+            let status: String = row
+                .get::<_, Option<String>>(0)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            let error: Option<String> = row.get(1).ok();
+            Ok((status, error))
+        })
+        .ok()
+    })();
+
+    if active_from_projection.is_none() && latest_turn.is_none() {
+        return None;
+    }
+
+    let active = match active_from_projection {
+        Some(a) => a,
+        None => latest_turn
+            .as_ref()
+            .map(|(status, _)| {
+                let s = status.to_ascii_lowercase();
+                matches!(s.as_str(), "inprogress" | "in_progress" | "running" | "started")
+            })
+            .unwrap_or(false),
+    };
+
+    let (latest_status, latest_error) = latest_turn.unwrap_or((String::new(), None));
+    Some(TraeHistoryInfo {
+        active,
+        latest_status,
+        latest_error,
+    })
+}
+
+fn traecli_turn_is_error(status: &str, error_json: Option<&str>) -> bool {
+    if let Some(ej) = error_json {
+        let trimmed = ej.trim();
+        if !trimmed.is_empty()
+            && trimmed != "null"
+            && trimmed != "{}"
+            && trimmed != "[]"
+            && trimmed != "\"\""
+        {
+            return true;
+        }
+    }
+    let s = status.to_ascii_lowercase();
+    s.contains("error") || s.contains("fail")
+}
+
+fn traecli_pick_title(
+    title: Option<String>,
+    name: Option<String>,
+    preview: Option<String>,
+    first_user_message: Option<String>,
+) -> Option<String> {
+    for t in [title, name].into_iter().flatten() {
+        let trimmed = t.trim().to_string();
+        if !trimmed.is_empty() {
+            return Some(trimmed);
+        }
+    }
+    for t in [preview, first_user_message].into_iter().flatten() {
+        let trimmed = t.trim().chars().take(30).collect::<String>();
+        if !trimmed.is_empty() {
+            return Some(trimmed);
+        }
+    }
+    None
+}
+
+fn query_traecli_thread_title(conn: &Connection, session_id: &str) -> Option<String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT title, name, preview, first_user_message FROM threads WHERE id = ?1 LIMIT 1",
+        )
+        .ok()?;
+    stmt.query_row(rusqlite::params![session_id], |row| {
+        let title: Option<String> = row.get(0).ok();
+        let name: Option<String> = row.get(1).ok();
+        let preview: Option<String> = row.get(2).ok();
+        let first_user_message: Option<String> = row.get(3).ok();
+        Ok((title, name, preview, first_user_message))
+    })
+    .ok()
+    .and_then(|(title, name, preview, first_user_message)| {
+        traecli_pick_title(title, name, preview, first_user_message)
+    })
+}
+
+fn traecli_thread_exists(conn: &Connection, session_id: &str) -> bool {
+    if let Ok(mut stmt) = conn.prepare("SELECT 1 FROM threads WHERE id = ?1 LIMIT 1") {
+        if let Ok(mut rows) = stmt.query(rusqlite::params![session_id]) {
+            return matches!(rows.next(), Ok(Some(_)));
+        }
+    }
+    false
+}
+
 /// 从 opencode、mcode 或 agy 本地数据库查询指定 session 的真实标题
 pub fn get_session_title(agent_type: &str, session_id: &str) -> Option<String> {
     if session_id.is_empty() {
         return None;
     }
-    let is_agy = agent_type.eq_ignore_ascii_case("agy")
-        || agent_type.eq_ignore_ascii_case("antigravity")
-        || is_uuid_format(session_id);
-    let is_zcode = !is_agy && (agent_type.eq_ignore_ascii_case("zcode") || is_zcode_session_id(session_id));
-    let is_mcode = !is_agy && !is_zcode && (agent_type.eq_ignore_ascii_case("mcode") || session_id.starts_with("mvs_"));
-    let is_opencode = !is_agy && !is_zcode && !is_mcode && (agent_type.eq_ignore_ascii_case("opencode") || session_id.starts_with("ses_") || session_id.starts_with("session_"));
+    let explicit_trae = is_traecli_agent_type(agent_type);
+    let explicit_zcode = agent_type.eq_ignore_ascii_case("zcode");
+    let explicit_mcode = agent_type.eq_ignore_ascii_case("mcode");
+    let explicit_opencode = agent_type.eq_ignore_ascii_case("opencode");
+    let explicit_agy = agent_type.eq_ignore_ascii_case("agy")
+        || agent_type.eq_ignore_ascii_case("antigravity");
 
-    AgentMonitor::with_cached_conns(|op_conn, mc_conn, agy_conn, zcode_conn| {
+    AgentMonitor::with_cached_conns(|op_conn, mc_conn, agy_conn, zcode_conn, trae_state_conn, _trae_history_conn| {
+        let is_zcode = !explicit_trae && !explicit_agy && (explicit_zcode || is_zcode_session_id(session_id));
+        let is_mcode = !explicit_trae
+            && !explicit_agy
+            && !is_zcode
+            && (explicit_mcode || session_id.starts_with("mvs_"));
+        let is_opencode = !explicit_trae
+            && !explicit_agy
+            && !is_zcode
+            && !is_mcode
+            && (explicit_opencode
+                || session_id.starts_with("ses_")
+                || session_id.starts_with("session_"));
+        let is_trae = explicit_trae
+            || (!explicit_agy
+                && !explicit_zcode
+                && !explicit_mcode
+                && !explicit_opencode
+                && !is_zcode_session_id(session_id)
+                && !session_id.starts_with("mvs_")
+                && !session_id.starts_with("ses_")
+                && !session_id.starts_with("session_")
+                && trae_state_conn
+                    .is_some_and(|conn| traecli_thread_exists(conn, session_id)));
+        let is_agy = !is_trae && (explicit_agy || is_uuid_format(session_id));
+
+        if is_trae {
+            if let Some(conn) = trae_state_conn {
+                if let Some(t) = query_traecli_thread_title(conn, session_id) {
+                    return Some(t);
+                }
+            }
+        }
+
         if is_agy {
             if let Some(conn) = agy_conn {
                 if let Ok(mut stmt) = conn.prepare("SELECT title, preview FROM conversation_summaries WHERE conversation_id = ?1 LIMIT 1") {
@@ -1054,6 +1559,7 @@ enum SessionSource {
     Mcode,
     Agy,
     Zcode,
+    Trae,
 }
 
 impl AgentMonitor {
@@ -1148,21 +1654,95 @@ impl AgentMonitor {
         Ok(conn)
     }
 
+    /// traecli 数据目录：`TRAECLI_HOME` / `TRAE_HOME/cli` / `~/.trae/cli`。
+    fn get_traecli_base_dir() -> Option<PathBuf> {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Ok(dir) = std::env::var("TRAECLI_HOME") {
+            let trimmed = dir.trim();
+            if !trimmed.is_empty() {
+                candidates.push(PathBuf::from(trimmed));
+            }
+        }
+        if let Ok(dir) = std::env::var("TRAE_HOME") {
+            let trimmed = dir.trim();
+            if !trimmed.is_empty() {
+                candidates.push(PathBuf::from(trimmed).join("cli"));
+            }
+        }
+        if let Ok(h) = std::env::var("USERPROFILE") {
+            candidates.push(PathBuf::from(&h).join(".trae").join("cli"));
+        }
+        if let Ok(h) = std::env::var("HOME") {
+            candidates.push(PathBuf::from(&h).join(".trae").join("cli"));
+        }
+        candidates.into_iter().find(|p| p.is_dir())
+    }
+
+    /// 查找目录下带数字版本后缀的最新 sqlite 文件（如 `state_5.sqlite`）。
+    fn find_versioned_sqlite(dir: &Path, prefix: &str) -> Option<PathBuf> {
+        let entries = std::fs::read_dir(dir).ok()?;
+        let mut best: Option<(u64, PathBuf)> = None;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let Some(rest) = name.strip_prefix(prefix) else {
+                continue;
+            };
+            let Some(num) = rest.strip_suffix(".sqlite") else {
+                continue;
+            };
+            let Ok(version) = num.parse::<u64>() else {
+                continue;
+            };
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            match &best {
+                Some((best_version, _)) if *best_version >= version => {}
+                _ => best = Some((version, path)),
+            }
+        }
+        best.map(|(_, path)| path)
+    }
+
+    fn get_traecli_state_db_path() -> Option<PathBuf> {
+        let dir = Self::get_traecli_base_dir()?;
+        Self::find_versioned_sqlite(&dir, "state_")
+    }
+
+    fn get_traecli_history_db_path() -> Option<PathBuf> {
+        let dir = Self::get_traecli_base_dir()?;
+        Self::find_versioned_sqlite(&dir, "thread_history_")
+    }
+
     /// 获取缓存的只读 SQLite 数据库连接执行闭包。
     /// 采用连接单例与全局锁，避免高频并发打开与关闭连接造成堆碎片和损坏。
+    #[allow(clippy::type_complexity)]
     pub fn with_cached_conns<R>(
-        f: impl FnOnce(Option<&Connection>, Option<&Connection>, Option<&Connection>, Option<&Connection>) -> R,
+        f: impl FnOnce(
+            Option<&Connection>,
+            Option<&Connection>,
+            Option<&Connection>,
+            Option<&Connection>,
+            Option<&Connection>,
+            Option<&Connection>,
+        ) -> R,
     ) -> R {
         let opencode_cell = OPENCODE_CACHED_CONN.get_or_init(|| Mutex::new(None));
         let mcode_cell = MCODE_CACHED_CONN.get_or_init(|| Mutex::new(None));
         let agy_cell = AGY_CACHED_CONN.get_or_init(|| Mutex::new(None));
         let zcode_cell = ZCODE_CACHED_CONN.get_or_init(|| Mutex::new(None));
+        let trae_state_cell = TRAECLI_STATE_CACHED_CONN.get_or_init(|| Mutex::new(None));
+        let trae_history_cell = TRAECLI_HISTORY_CACHED_CONN.get_or_init(|| Mutex::new(None));
 
-        // 固定加锁顺序以避免死锁：先 opencode，再 mcode，再 agy，最后 zcode
+        // 固定加锁顺序以避免死锁：opencode → mcode → agy → zcode → trae_state → trae_history
         let mut opencode_guard = opencode_cell.lock().unwrap();
         let mut mcode_guard = mcode_cell.lock().unwrap();
         let mut agy_guard = agy_cell.lock().unwrap();
         let mut zcode_guard = zcode_cell.lock().unwrap();
+        let mut trae_state_guard = trae_state_cell.lock().unwrap();
+        let mut trae_history_guard = trae_history_cell.lock().unwrap();
 
         // 维护 opencode 连接缓存
         if let Some(path) = Self::get_db_path() {
@@ -1216,12 +1796,47 @@ impl AgentMonitor {
             *zcode_guard = None;
         }
 
+        // 维护 traecli state 连接缓存
+        if let Some(path) = Self::get_traecli_state_db_path() {
+            let valid = match trae_state_guard.as_ref() {
+                Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
+                None => false,
+            };
+            if !valid {
+                *trae_state_guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+            }
+        } else {
+            *trae_state_guard = None;
+        }
+
+        // 维护 traecli history 连接缓存
+        if let Some(path) = Self::get_traecli_history_db_path() {
+            let valid = match trae_history_guard.as_ref() {
+                Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
+                None => false,
+            };
+            if !valid {
+                *trae_history_guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+            }
+        } else {
+            *trae_history_guard = None;
+        }
+
         let op_conn = opencode_guard.as_ref().map(|(_, c)| c);
         let mc_conn = mcode_guard.as_ref().map(|(_, c)| c);
         let agy_conn = agy_guard.as_ref().map(|(_, c)| c);
         let zcode_conn = zcode_guard.as_ref().map(|(_, c)| c);
+        let trae_state_conn = trae_state_guard.as_ref().map(|(_, c)| c);
+        let trae_history_conn = trae_history_guard.as_ref().map(|(_, c)| c);
 
-        f(op_conn, mc_conn, agy_conn, zcode_conn)
+        f(
+            op_conn,
+            mc_conn,
+            agy_conn,
+            zcode_conn,
+            trae_state_conn,
+            trae_history_conn,
+        )
     }
 
     fn find_latest_opencode_session(conn: &Connection, workspace_dir: &str) -> Option<(String, i64)> {
@@ -1448,6 +2063,65 @@ impl AgentMonitor {
             .map(|(id, ts, _)| (id, ts))
     }
 
+    /// traecli 会话查找：按工作区目录匹配 `threads.cwd`（归一化 `\\?\` 前缀与斜杠/大小写），
+    /// 排除 guardian 等子会话与归档会话，并按 `updated_at_ms` 倒序取候选。
+    fn find_candidate_traecli_sessions(
+        state_conn: &Connection,
+        history_conn: Option<&Connection>,
+        workspace_dir: &str,
+    ) -> Vec<(String, i64, bool)> {
+        let ws_norm = normalize_traecli_workspace_path(workspace_dir);
+        if ws_norm.is_empty() {
+            return Vec::new();
+        }
+        let pattern = format!("%{}%", ws_norm);
+        let mut stmt = match state_conn.prepare(
+            "SELECT id, COALESCE(updated_at_ms, updated_at * 1000) AS ts, LOWER(REPLACE(cwd, '\\', '/')) \
+             FROM threads \
+             WHERE archived = 0 \
+               AND COALESCE(thread_source, '') <> 'subagent' \
+               AND source NOT LIKE '{\"subagent\"%' \
+               AND LOWER(REPLACE(cwd, '\\', '/')) LIKE ?1 \
+             ORDER BY ts DESC LIMIT 20",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        let mut rows = match stmt.query(rusqlite::params![pattern]) {
+            Ok(r) => r,
+            Err(_) => return Vec::new(),
+        };
+        let mut list = Vec::new();
+        while let Ok(Some(row)) = rows.next() {
+            let id: String = match row.get(0) {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            let ts: i64 = row.get(1).unwrap_or(0);
+            let cwd: String = row.get::<_, Option<String>>(2).ok().flatten().unwrap_or_default();
+            let cwd_norm = normalize_traecli_workspace_path(&cwd);
+            if !(cwd_norm == ws_norm || cwd_norm.starts_with(&format!("{}/", ws_norm))) {
+                continue;
+            }
+            let started = history_conn
+                .and_then(|conn| query_traecli_history(conn, &id))
+                .is_some_and(|info| info.active);
+            list.push((id, ts, started));
+        }
+        list
+    }
+
+    fn find_latest_traecli_session(
+        state_conn: &Connection,
+        history_conn: Option<&Connection>,
+        workspace_dir: &str,
+    ) -> Option<(String, i64)> {
+        Self::find_candidate_traecli_sessions(state_conn, history_conn, workspace_dir)
+            .into_iter()
+            .max_by_key(|(_, ts, _)| *ts)
+            .map(|(id, ts, _)| (id, ts))
+    }
+
     pub fn poll_state(&self, workspace_dir: &str, agent_type: Option<&str>) -> Option<AgentStateInfo> {
         let waiting = || AgentStateInfo {
             state: AgentState::Waiting,
@@ -1455,14 +2129,30 @@ impl AgentMonitor {
             session_title: None,
         };
 
-        Self::with_cached_conns(|opencode_conn, mcode_conn, agy_conn, zcode_conn| {
-            if opencode_conn.is_none() && mcode_conn.is_none() && agy_conn.is_none() && zcode_conn.is_none() {
-                eprintln!("[AgentPoll] no DB path, Waiting");
-                return Some(waiting());
-            }
+        Self::with_cached_conns(
+            |opencode_conn, mcode_conn, agy_conn, zcode_conn, trae_state_conn, trae_history_conn| {
+                if opencode_conn.is_none()
+                    && mcode_conn.is_none()
+                    && agy_conn.is_none()
+                    && zcode_conn.is_none()
+                    && trae_state_conn.is_none()
+                {
+                    eprintln!("[AgentPoll] no DB path, Waiting");
+                    return Some(waiting());
+                }
 
-            self.poll_state_with_conns(opencode_conn, mcode_conn, agy_conn, zcode_conn, workspace_dir, agent_type)
-        })
+                self.poll_state_with_all_conns(
+                    opencode_conn,
+                    mcode_conn,
+                    agy_conn,
+                    zcode_conn,
+                    trae_state_conn,
+                    trae_history_conn,
+                    workspace_dir,
+                    agent_type,
+                )
+            },
+        )
     }
 
     pub fn poll_state_with_conns(
@@ -1471,6 +2161,30 @@ impl AgentMonitor {
         mcode_conn: Option<&Connection>,
         agy_conn: Option<&Connection>,
         zcode_conn: Option<&Connection>,
+        workspace_dir: &str,
+        agent_type: Option<&str>,
+    ) -> Option<AgentStateInfo> {
+        self.poll_state_with_all_conns(
+            opencode_conn,
+            mcode_conn,
+            agy_conn,
+            zcode_conn,
+            None,
+            None,
+            workspace_dir,
+            agent_type,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn poll_state_with_all_conns(
+        &self,
+        opencode_conn: Option<&Connection>,
+        mcode_conn: Option<&Connection>,
+        agy_conn: Option<&Connection>,
+        zcode_conn: Option<&Connection>,
+        trae_state_conn: Option<&Connection>,
+        trae_history_conn: Option<&Connection>,
         workspace_dir: &str,
         agent_type: Option<&str>,
     ) -> Option<AgentStateInfo> {
@@ -1484,6 +2198,7 @@ impl AgentMonitor {
         let is_opencode = agent_type.is_none_or(|t| t.eq_ignore_ascii_case("opencode"));
         let is_mcode = agent_type.is_none_or(|t| t.eq_ignore_ascii_case("mcode"));
         let is_zcode = agent_type.is_none_or(|t| t.eq_ignore_ascii_case("zcode"));
+        let is_trae = agent_type.is_none_or(is_traecli_agent_type);
 
         let mut latest_agy = None;
         if is_agy {
@@ -1513,6 +2228,13 @@ impl AgentMonitor {
             }
         }
 
+        let mut latest_trae = None;
+        if is_trae {
+            if let Some(conn) = trae_state_conn {
+                latest_trae = Self::find_latest_traecli_session(conn, trae_history_conn, workspace_dir);
+            }
+        }
+
         let mut all_latests: Vec<(String, i64, SessionSource)> = Vec::new();
         if let Some((aid, ats)) = latest_agy {
             all_latests.push((aid, ats, SessionSource::Agy));
@@ -1525,6 +2247,9 @@ impl AgentMonitor {
         }
         if let Some((zid, zts)) = latest_zcode {
             all_latests.push((zid, zts, SessionSource::Zcode));
+        }
+        if let Some((tid, tts)) = latest_trae {
+            all_latests.push((tid, tts, SessionSource::Trae));
         }
 
         all_latests.sort_by_key(|a| std::cmp::Reverse(a.1));
@@ -1559,6 +2284,13 @@ impl AgentMonitor {
                     Some(waiting())
                 }
             }
+            Some((sid, SessionSource::Trae)) => {
+                if let Some(conn) = trae_state_conn {
+                    self.poll_traecli_session(conn, trae_history_conn, &sid, None)
+                } else {
+                    Some(waiting())
+                }
+            }
             None => {
                 eprintln!("[AgentPoll] no session for workspace, Waiting");
                 Some(waiting())
@@ -1580,23 +2312,66 @@ impl AgentMonitor {
             session_title: None,
         };
 
-        Self::with_cached_conns(|opencode_conn, mcode_conn, agy_conn, zcode_conn| {
-            if opencode_conn.is_none() && mcode_conn.is_none() && agy_conn.is_none() && zcode_conn.is_none() {
-                eprintln!("[AgentPoll:pty={}] no DB path, Waiting", pty_session_id);
-                return Some(waiting());
-            }
+        Self::with_cached_conns(
+            |opencode_conn, mcode_conn, agy_conn, zcode_conn, trae_state_conn, trae_history_conn| {
+                if opencode_conn.is_none()
+                    && mcode_conn.is_none()
+                    && agy_conn.is_none()
+                    && zcode_conn.is_none()
+                    && trae_state_conn.is_none()
+                {
+                    eprintln!("[AgentPoll:pty={}] no DB path, Waiting", pty_session_id);
+                    return Some(waiting());
+                }
 
-            self.poll_state_for_pty_with_conns(opencode_conn, mcode_conn, agy_conn, zcode_conn, workspace_dir, pty_session_id, agent_type)
-        })
+                self.poll_state_for_pty_with_conns_ext(
+                    opencode_conn,
+                    mcode_conn,
+                    agy_conn,
+                    zcode_conn,
+                    trae_state_conn,
+                    trae_history_conn,
+                    workspace_dir,
+                    pty_session_id,
+                    agent_type,
+                )
+            },
+        )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code, clippy::too_many_arguments)]
     pub fn poll_state_for_pty_with_conns(
         &self,
         opencode_conn: Option<&Connection>,
         mcode_conn: Option<&Connection>,
         agy_conn: Option<&Connection>,
         zcode_conn: Option<&Connection>,
+        workspace_dir: &str,
+        pty_session_id: &str,
+        agent_type: Option<&str>,
+    ) -> Option<AgentStateInfo> {
+        self.poll_state_for_pty_with_conns_ext(
+            opencode_conn,
+            mcode_conn,
+            agy_conn,
+            zcode_conn,
+            None,
+            None,
+            workspace_dir,
+            pty_session_id,
+            agent_type,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn poll_state_for_pty_with_conns_ext(
+        &self,
+        opencode_conn: Option<&Connection>,
+        mcode_conn: Option<&Connection>,
+        agy_conn: Option<&Connection>,
+        zcode_conn: Option<&Connection>,
+        trae_state_conn: Option<&Connection>,
+        trae_history_conn: Option<&Connection>,
         workspace_dir: &str,
         pty_session_id: &str,
         agent_type: Option<&str>,
@@ -1616,14 +2391,34 @@ impl AgentMonitor {
         let is_opencode = agent_type.is_none_or(|t| t.eq_ignore_ascii_case("opencode"));
         let is_mcode = agent_type.is_none_or(|t| t.eq_ignore_ascii_case("mcode"));
         let is_zcode = agent_type.is_none_or(|t| t.eq_ignore_ascii_case("zcode"));
+        let is_trae = agent_type.is_none_or(is_traecli_agent_type);
+        let explicit_trae = agent_type.is_some_and(is_traecli_agent_type);
 
-        // PTY 创建时间提前读取：zcode 的在飞回合要按它做新鲜度闸门（见 poll_zcode_session）
+        // PTY 创建时间提前读取：zcode/traecli 的在飞回合要按它做新鲜度闸门
         let pty_spawn_time = spawns.lock().unwrap().get(pty_session_id).copied();
 
         let poll_by_sid = |sid: &str| -> Option<AgentStateInfo> {
+            if explicit_trae {
+                if let Some(conn) = trae_state_conn {
+                    return self.poll_traecli_session(conn, trae_history_conn, sid, pty_spawn_time);
+                }
+                return Some(waiting());
+            }
             if is_zcode_session_id(sid) {
                 if let Some(conn) = zcode_conn {
                     return self.poll_zcode_session(conn, sid, pty_spawn_time);
+                }
+            }
+            // traecli 会话 ID 与 agy 同为 UUID，存在 traecli threads 表中时优先路由给 traecli
+            if agent_type.is_none()
+                && !sid.starts_with("mvs_")
+                && !sid.starts_with("ses_")
+                && !sid.starts_with("session_")
+            {
+                if let Some(conn) = trae_state_conn {
+                    if traecli_thread_exists(conn, sid) {
+                        return self.poll_traecli_session(conn, trae_history_conn, sid, pty_spawn_time);
+                    }
                 }
             }
             if is_uuid_format(sid) || (opencode_conn.is_none() && mcode_conn.is_none()) {
@@ -1648,6 +2443,11 @@ impl AgentMonitor {
             if let Some(conn) = zcode_conn {
                 return self.poll_zcode_session(conn, sid, pty_spawn_time);
             }
+            if is_trae {
+                if let Some(conn) = trae_state_conn {
+                    return self.poll_traecli_session(conn, trae_history_conn, sid, pty_spawn_time);
+                }
+            }
             Some(waiting())
         };
 
@@ -1655,13 +2455,17 @@ impl AgentMonitor {
         if let Some(at) = agent_type {
             let mut cache_guard = cache.lock().unwrap();
             if let Some((cached, _)) = cache_guard.get(pty_session_id) {
-                let cached_is_agy = is_uuid_format(cached);
+                let cached_is_trae = trae_state_conn
+                    .is_some_and(|conn| traecli_thread_exists(conn, cached));
+                let cached_is_agy = is_uuid_format(cached) && !cached_is_trae;
                 let cached_is_mcode = cached.starts_with("mvs_");
                 let cached_is_zcode = is_zcode_session_id(cached);
-                let mismatch = if at.eq_ignore_ascii_case("agy") || at.eq_ignore_ascii_case("antigravity") {
+                let mismatch = if is_traecli_agent_type(at) {
+                    !cached_is_trae
+                } else if at.eq_ignore_ascii_case("agy") || at.eq_ignore_ascii_case("antigravity") {
                     !cached_is_agy
                 } else if at.eq_ignore_ascii_case("opencode") {
-                    cached_is_mcode || cached_is_agy || cached_is_zcode
+                    cached_is_mcode || cached_is_agy || cached_is_zcode || cached_is_trae
                 } else if at.eq_ignore_ascii_case("mcode") {
                     !cached_is_mcode
                 } else if at.eq_ignore_ascii_case("zcode") {
@@ -1791,6 +2595,13 @@ impl AgentMonitor {
                 }
             }
         }
+        if is_trae {
+            if let Some(conn) = trae_state_conn {
+                for (id, ts, started) in Self::find_candidate_traecli_sessions(conn, trae_history_conn, workspace_dir) {
+                    candidates.push((id, ts, SessionSource::Trae, started));
+                }
+            }
+        }
 
         if candidates.is_empty() {
             let cache_guard = cache.lock().unwrap();
@@ -1842,7 +2653,10 @@ impl AgentMonitor {
             };
 
             if other_pty_alive {
-                let is_isolated = matches!(cand_source, SessionSource::Mcode | SessionSource::Agy | SessionSource::Zcode)
+                let is_isolated = matches!(
+                    cand_source,
+                    SessionSource::Mcode | SessionSource::Agy | SessionSource::Zcode | SessionSource::Trae
+                )
                     || cand_sid.starts_with("mvs_")
                     || is_uuid_format(&cand_sid)
                     || is_zcode_session_id(&cand_sid);
@@ -1943,6 +2757,256 @@ impl AgentMonitor {
             }
         }
         false
+    }
+
+    fn traecli_has_active_subagent(
+        state_conn: &Connection,
+        history_conn: Option<&Connection>,
+        parent_session_id: &str,
+    ) -> bool {
+        let Some(history_conn) = history_conn else {
+            return false;
+        };
+        if let Ok(mut stmt) = history_conn.prepare(
+            "SELECT child_thread_id, COALESCE(status, '') FROM thread_spawn_edges WHERE parent_thread_id = ?1",
+        ) {
+            if let Ok(mut rows) = stmt.query(rusqlite::params![parent_session_id]) {
+                while let Ok(Some(row)) = rows.next() {
+                    let child_id: String = row
+                        .get::<_, Option<String>>(0)
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+                    if child_id.is_empty() {
+                        continue;
+                    }
+                    let status: String = row
+                        .get::<_, Option<String>>(1)
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    let terminal = matches!(
+                        status.as_str(),
+                        "completed" | "failed" | "cancelled" | "canceled" | "closed" | "error" | "interrupted" | "done"
+                    );
+                    if terminal {
+                        continue;
+                    }
+                    let child_active = match query_traecli_history(history_conn, &child_id) {
+                        Some(info) => info.active,
+                        None => {
+                            status.is_empty()
+                                || matches!(
+                                    status.as_str(),
+                                    "running" | "started" | "active" | "pending" | "in_progress" | "inprogress" | "spawned"
+                                )
+                        }
+                    };
+                    if child_active {
+                        return true;
+                    }
+                }
+            }
+        }
+        if let Ok(mut stmt) = state_conn.prepare(
+            "SELECT id FROM threads WHERE attached_thread_parent_id = ?1 AND archived = 0",
+        ) {
+            if let Ok(mut rows) = stmt.query(rusqlite::params![parent_session_id]) {
+                while let Ok(Some(row)) = rows.next() {
+                    let child_id: String = row
+                        .get::<_, Option<String>>(0)
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+                    if child_id.is_empty() {
+                        continue;
+                    }
+                    if query_traecli_history(history_conn, &child_id).is_some_and(|info| info.active) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// 读取 traecli 会话状态（全部只读）：
+    /// - 权威判活：`thread_history_projection_state.active_turn_id`（不可用时回退 `thread_turns` 最新状态 / rollout 生命周期）
+    /// - 活跃细分：rollout 尾部 pending Question/AgentCall > 最新活动 Thinking > Running
+    /// - 非活跃：历史错误 / rollout stream_error 或非 interrupted 中止 → Error，其余 Waiting
+    /// - 强杀兜底：长时间无任何写入或早于本 PTY 创建时间的在飞回合视为幽灵 → Waiting
+    fn poll_traecli_session(
+        &self,
+        state_conn: &Connection,
+        history_conn: Option<&Connection>,
+        session_id: &str,
+        pty_spawn_time: Option<i64>,
+    ) -> Option<AgentStateInfo> {
+        let query_res = (|| -> Result<Option<TraeThreadMeta>, rusqlite::Error> {
+            let mut stmt = state_conn.prepare(
+                "SELECT title, name, preview, first_user_message, rollout_path, \
+                        updated_at_ms, updated_at, created_at_ms, created_at \
+                 FROM threads WHERE id = ?1 LIMIT 1",
+            )?;
+            let mut rows = stmt.query(rusqlite::params![session_id])?;
+            if let Some(row) = rows.next()? {
+                let title: Option<String> = row.get(0).ok();
+                let name: Option<String> = row.get(1).ok();
+                let preview: Option<String> = row.get(2).ok();
+                let first_user_message: Option<String> = row.get(3).ok();
+                let rollout_path: String = row
+                    .get::<_, Option<String>>(4)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                let updated_at_ms: Option<i64> = row.get(5).ok();
+                let updated_at: Option<i64> = row.get(6).ok();
+                let created_at_ms: Option<i64> = row.get(7).ok();
+                let created_at: Option<i64> = row.get(8).ok();
+                let to_ms = |v: i64| if v > 100_000_000_000 { v } else { v * 1000 };
+                let updated_ms = updated_at_ms
+                    .or_else(|| updated_at.map(to_ms))
+                    .or(created_at_ms)
+                    .or_else(|| created_at.map(to_ms))
+                    .unwrap_or(0);
+                Ok(Some(TraeThreadMeta {
+                    session_title: traecli_pick_title(title, name, preview, first_user_message),
+                    rollout_path,
+                    updated_ms,
+                }))
+            } else {
+                Ok(None)
+            }
+        })();
+
+        let meta = match query_res {
+            Ok(Some(meta)) => meta,
+            Ok(None) => {
+                clear_last_known_state(session_id);
+                return None;
+            }
+            Err(e) => {
+                eprintln!(
+                    "[AgentPoll:traecli] query error for thread {}: {}, using last known state",
+                    session_id, e
+                );
+                if let Some(known) = get_last_known_state(session_id) {
+                    return Some(known);
+                }
+                return None;
+            }
+        };
+
+        let rollout_path = meta.rollout_path.trim();
+        let rollout_data = if rollout_path.is_empty() {
+            None
+        } else {
+            read_traecli_rollout_tail(Path::new(rollout_path))
+        };
+        let rollout_mtime_ms = rollout_data.as_ref().and_then(|(_, mtime)| *mtime);
+        let rollout_summary = rollout_data
+            .as_ref()
+            .and_then(|(lines, _)| parse_traecli_rollout_lines(lines));
+
+        let fallback_item_type: Option<String> = if rollout_summary.is_none() {
+            history_conn.and_then(|conn| {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT item_type FROM thread_items WHERE thread_id = ?1 ORDER BY rollout_ordinal DESC LIMIT 1",
+                    )
+                    .ok()?;
+                stmt.query_row(rusqlite::params![session_id], |row| {
+                    row.get::<_, Option<String>>(0)
+                })
+                .ok()
+                .flatten()
+            })
+        } else {
+            None
+        };
+
+        let history_info = history_conn.and_then(|conn| query_traecli_history(conn, session_id));
+        let mut active = history_info.as_ref().map(|info| info.active).unwrap_or_else(|| {
+            match rollout_summary.as_ref().map(|s| s.lifecycle) {
+                Some(TraeLifecycle::Active) => true,
+                Some(TraeLifecycle::Completed)
+                | Some(TraeLifecycle::Aborted)
+                | Some(TraeLifecycle::Error) => false,
+                Some(TraeLifecycle::Unknown) => {
+                    rollout_summary.as_ref().is_some_and(|s| s.saw_activity)
+                }
+                None => false,
+            }
+        });
+
+        let tail_ts = rollout_summary.as_ref().and_then(|s| s.last_event_ts);
+        let last_activity_ms = meta
+            .updated_ms
+            .max(rollout_mtime_ms.unwrap_or(0))
+            .max(tail_ts.unwrap_or(0));
+        let now = now_ms();
+        if active {
+            if last_activity_ms > 0 && now - last_activity_ms > TRAECLI_ACTIVE_STALE_MS {
+                active = false;
+            }
+            if let Some(spawn) = pty_spawn_time {
+                if last_activity_ms > 0 && last_activity_ms < spawn {
+                    active = false;
+                }
+            }
+        }
+
+        let fallback_thinking = fallback_item_type
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case("reasoning"));
+        let pending_question = rollout_summary
+            .as_ref()
+            .is_some_and(|s| s.has_pending_question());
+        let pending_agent = rollout_summary
+            .as_ref()
+            .is_some_and(|s| s.has_pending_agent())
+            || (active
+                && Self::traecli_has_active_subagent(state_conn, history_conn, session_id));
+        let thinking = if rollout_summary.is_some() {
+            rollout_summary
+                .as_ref()
+                .is_some_and(|s| s.last_activity == TraeActivity::Thinking)
+        } else {
+            fallback_thinking
+        };
+
+        let db_error = history_info
+            .as_ref()
+            .is_some_and(|info| traecli_turn_is_error(&info.latest_status, info.latest_error.as_deref()));
+        let rollout_error = rollout_summary
+            .as_ref()
+            .is_some_and(|s| s.lifecycle == TraeLifecycle::Error);
+
+        let state = if active {
+            if pending_question {
+                AgentState::Question
+            } else if pending_agent {
+                AgentState::AgentCall
+            } else if thinking {
+                AgentState::Thinking
+            } else {
+                AgentState::Running
+            }
+        } else if db_error || rollout_error {
+            AgentState::Error
+        } else {
+            AgentState::Waiting
+        };
+
+        eprintln!("[AgentPoll:traecli] {:?}, session: {}", state, session_id);
+        let info = AgentStateInfo {
+            state,
+            session_id: session_id.to_string(),
+            session_title: meta.session_title,
+        };
+        set_last_known_state(session_id, &info);
+        Some(info)
     }
 
     /// 读取 zcode 会话状态。
@@ -3978,5 +5042,593 @@ mod tests {
         assert_eq!(s_recovered.session_id, sid);
 
         cleanup_pty(pty);
+    }
+
+    fn setup_test_traecli_dbs() -> (Connection, Connection) {
+        let state_conn = Connection::open_in_memory().unwrap();
+        state_conn
+            .execute_batch(
+                "CREATE TABLE threads (
+                    id TEXT PRIMARY KEY,
+                    rollout_path TEXT NOT NULL DEFAULT '',
+                    source TEXT NOT NULL DEFAULT 'cli',
+                    cwd TEXT NOT NULL DEFAULT '',
+                    title TEXT NOT NULL DEFAULT '',
+                    archived INTEGER NOT NULL DEFAULT 0,
+                    thread_source TEXT,
+                    first_user_message TEXT NOT NULL DEFAULT '',
+                    preview TEXT NOT NULL DEFAULT '',
+                    name TEXT,
+                    updated_at INTEGER NOT NULL DEFAULT 0,
+                    updated_at_ms INTEGER,
+                    created_at INTEGER NOT NULL DEFAULT 0,
+                    created_at_ms INTEGER,
+                    attached_thread_parent_id TEXT
+                );",
+            )
+            .unwrap();
+        let history_conn = Connection::open_in_memory().unwrap();
+        history_conn
+            .execute_batch(
+                "CREATE TABLE thread_turns (
+                    thread_id TEXT NOT NULL,
+                    turn_id TEXT NOT NULL,
+                    rollout_ordinal INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    error_json TEXT,
+                    started_at INTEGER,
+                    completed_at INTEGER,
+                    PRIMARY KEY (thread_id, turn_id)
+                );
+                CREATE TABLE thread_history_projection_state (
+                    thread_id TEXT PRIMARY KEY,
+                    next_rollout_byte_offset INTEGER NOT NULL DEFAULT 0,
+                    next_rollout_ordinal INTEGER NOT NULL DEFAULT 0,
+                    active_turn_id TEXT
+                );
+                CREATE TABLE thread_items (
+                    thread_id TEXT NOT NULL,
+                    turn_id TEXT NOT NULL,
+                    item_id TEXT NOT NULL,
+                    rollout_ordinal INTEGER NOT NULL,
+                    created_at_ms INTEGER NOT NULL,
+                    item_json TEXT NOT NULL,
+                    started_at_ms INTEGER,
+                    completed_at_ms INTEGER,
+                    updated_at_ordinal INTEGER NOT NULL DEFAULT 0,
+                    item_type TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY (thread_id, turn_id, item_id)
+                );
+                CREATE TABLE thread_spawn_edges (
+                    parent_thread_id TEXT NOT NULL,
+                    child_thread_id TEXT NOT NULL,
+                    status TEXT,
+                    completion_delivery_policy TEXT
+                );",
+            )
+            .unwrap();
+        (state_conn, history_conn)
+    }
+
+    fn trae_line(ts: &str, ordinal: u64, line_type: &str, payload: &str) -> String {
+        format!(
+            r#"{{"timestamp":"{}","ordinal":{},"type":"{}","payload":{}}}"#,
+            ts, ordinal, line_type, payload
+        )
+    }
+
+    #[test]
+    fn test_traecli_rollout_parser_states() {
+        let ts = "2026-12-16T06:05:08.000Z";
+
+        let lines = vec![trae_line(
+            ts,
+            1,
+            "event_msg",
+            r#"{"type":"task_started","turn_id":"t1"}"#,
+        )];
+        let summary = parse_traecli_rollout_lines(&lines).unwrap();
+        assert_eq!(summary.lifecycle, TraeLifecycle::Active);
+        assert_eq!(summary.last_activity, TraeActivity::Thinking);
+        assert!(!summary.has_pending_question());
+        assert!(!summary.has_pending_agent());
+
+        let lines = vec![
+            trae_line(ts, 1, "event_msg", r#"{"type":"task_started"}"#),
+            trae_line(
+                ts,
+                2,
+                "response_item",
+                r#"{"type":"function_call","name":"PowerShell","call_id":"call_1","arguments":"{}"}"#,
+            ),
+        ];
+        let summary = parse_traecli_rollout_lines(&lines).unwrap();
+        assert_eq!(summary.last_activity, TraeActivity::Running);
+
+        // 批量补发的 item_completed(Reasoning) 不能把已进入工具执行的 Running 覆盖回 Thinking
+        let lines = vec![
+            trae_line(ts, 1, "event_msg", r#"{"type":"task_started"}"#),
+            trae_line(ts, 2, "response_item", r#"{"type":"reasoning","summary":[]}"#),
+            trae_line(
+                ts,
+                3,
+                "response_item",
+                r#"{"type":"function_call","name":"Read","call_id":"call_2","arguments":"{}"}"#,
+            ),
+            trae_line(
+                ts,
+                4,
+                "event_msg",
+                r#"{"type":"item_completed","item":{"type":"Reasoning"}}"#,
+            ),
+        ];
+        let summary = parse_traecli_rollout_lines(&lines).unwrap();
+        assert_eq!(summary.last_activity, TraeActivity::Running);
+
+        // AskUserQuestion 待回答，function_call_output 配对后闭合
+        let lines = vec![
+            trae_line(ts, 1, "event_msg", r#"{"type":"task_started"}"#),
+            trae_line(
+                ts,
+                2,
+                "response_item",
+                r#"{"type":"function_call","name":"AskUserQuestion","call_id":"call_q","arguments":"{}"}"#,
+            ),
+        ];
+        let summary = parse_traecli_rollout_lines(&lines).unwrap();
+        assert!(summary.has_pending_question());
+        let mut closed = lines.clone();
+        closed.push(trae_line(
+            ts,
+            3,
+            "response_item",
+            r#"{"type":"function_call_output","call_id":"call_q","output":"{}"}"#,
+        ));
+        let summary = parse_traecli_rollout_lines(&closed).unwrap();
+        assert!(!summary.has_pending_question());
+
+        // TaskCreate 属于待办工具，不应误判为 AgentCall；spawn_agent 应判为 AgentCall
+        let lines = vec![
+            trae_line(ts, 1, "event_msg", r#"{"type":"task_started"}"#),
+            trae_line(
+                ts,
+                2,
+                "response_item",
+                r#"{"type":"function_call","name":"TaskCreate","call_id":"call_t","arguments":"{}"}"#,
+            ),
+        ];
+        let summary = parse_traecli_rollout_lines(&lines).unwrap();
+        assert!(!summary.has_pending_agent());
+        let lines = vec![
+            trae_line(ts, 1, "event_msg", r#"{"type":"task_started"}"#),
+            trae_line(
+                ts,
+                2,
+                "response_item",
+                r#"{"type":"function_call","name":"spawn_agent","call_id":"call_a","arguments":"{}"}"#,
+            ),
+        ];
+        let summary = parse_traecli_rollout_lines(&lines).unwrap();
+        assert!(summary.has_pending_agent());
+
+        // request_user_input 事件待回答，后续 reasoning 活动清除
+        let lines = vec![
+            trae_line(ts, 1, "event_msg", r#"{"type":"task_started"}"#),
+            trae_line(
+                ts,
+                2,
+                "event_msg",
+                r#"{"type":"request_user_input","request_id":"r1"}"#,
+            ),
+        ];
+        let summary = parse_traecli_rollout_lines(&lines).unwrap();
+        assert!(summary.has_pending_question());
+        let mut cleared = lines.clone();
+        cleared.push(trae_line(
+            ts,
+            3,
+            "response_item",
+            r#"{"type":"reasoning","summary":[]}"#,
+        ));
+        let summary = parse_traecli_rollout_lines(&cleared).unwrap();
+        assert!(!summary.has_pending_question());
+
+        // 用户 Esc 中断 → Aborted；其他中止原因 → Error
+        let lines = vec![
+            trae_line(ts, 1, "event_msg", r#"{"type":"task_started"}"#),
+            trae_line(
+                ts,
+                2,
+                "event_msg",
+                r#"{"type":"turn_aborted","reason":"interrupted"}"#,
+            ),
+        ];
+        let summary = parse_traecli_rollout_lines(&lines).unwrap();
+        assert_eq!(summary.lifecycle, TraeLifecycle::Aborted);
+        let lines = vec![
+            trae_line(ts, 1, "event_msg", r#"{"type":"task_started"}"#),
+            trae_line(
+                ts,
+                2,
+                "event_msg",
+                r#"{"type":"turn_aborted","reason":"error"}"#,
+            ),
+        ];
+        let summary = parse_traecli_rollout_lines(&lines).unwrap();
+        assert_eq!(summary.lifecycle, TraeLifecycle::Error);
+    }
+
+    #[test]
+    fn test_traecli_session_state_mapping() {
+        let _lock = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let (state_conn, history_conn) = setup_test_traecli_dbs();
+        let monitor = AgentMonitor::new();
+        let session_id = "01a27d97-8d7b-71e0-87f5-5ab745a84a7f";
+        let now = now_ms();
+        let tmp_dir =
+            std::env::temp_dir().join(format!("loom-traecli-state-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let rollout_path = tmp_dir.join("rollout-test.jsonl");
+        let rollout_str = rollout_path.to_string_lossy().to_string();
+
+        state_conn
+            .execute(
+                "INSERT INTO threads (id, rollout_path, source, cwd, title, archived, thread_source, updated_at, updated_at_ms, created_at, created_at_ms) \
+                 VALUES (?1, ?2, 'cli', ?3, 'trae 任务', 0, 'user', ?4, ?5, ?4, ?5)",
+                rusqlite::params![
+                    session_id,
+                    rollout_str,
+                    r"\\?\D:\zhanghongxiang\Desktop\loom",
+                    now / 1000,
+                    now
+                ],
+            )
+            .unwrap();
+        history_conn
+            .execute(
+                "INSERT INTO thread_history_projection_state (thread_id, active_turn_id) VALUES (?1, 'turn_1')",
+                rusqlite::params![session_id],
+            )
+            .unwrap();
+
+        let ts_now = iso8601_utc_now();
+        let start = trae_line(&ts_now, 1, "event_msg", r#"{"type":"task_started","turn_id":"turn_1"}"#);
+        let reasoning = trae_line(&ts_now, 2, "response_item", r#"{"type":"reasoning","summary":[]}"#);
+        let call = trae_line(
+            &ts_now,
+            3,
+            "response_item",
+            r#"{"type":"function_call","name":"PowerShell","call_id":"call_1","arguments":"{}"}"#,
+        );
+        let qcall = trae_line(
+            &ts_now,
+            4,
+            "response_item",
+            r#"{"type":"function_call","name":"AskUserQuestion","call_id":"call_q","arguments":"{}"}"#,
+        );
+        let qout = trae_line(
+            &ts_now,
+            5,
+            "response_item",
+            r#"{"type":"function_call_output","call_id":"call_q","output":"ok"}"#,
+        );
+        let acall = trae_line(
+            &ts_now,
+            6,
+            "response_item",
+            r#"{"type":"function_call","name":"spawn_agent","call_id":"call_agent","arguments":"{}"}"#,
+        );
+        let complete = trae_line(
+            &ts_now,
+            7,
+            "event_msg",
+            r#"{"type":"task_complete","turn_id":"turn_1"}"#,
+        );
+
+        // 1. 活跃 + 最新活动 reasoning → Thinking
+        std::fs::write(&rollout_path, format!("{}\n{}\n", start, reasoning)).unwrap();
+        let info = monitor
+            .poll_traecli_session(&state_conn, Some(&history_conn), session_id, None)
+            .unwrap();
+        assert_eq!(info.state, AgentState::Thinking);
+        assert_eq!(info.session_title.as_deref(), Some("trae 任务"));
+
+        // 2. 工具调用执行中 → Running
+        std::fs::write(&rollout_path, format!("{}\n{}\n{}\n", start, reasoning, call)).unwrap();
+        let info = monitor
+            .poll_traecli_session(&state_conn, Some(&history_conn), session_id, None)
+            .unwrap();
+        assert_eq!(info.state, AgentState::Running);
+
+        // 3. AskUserQuestion 未闭合 → Question；输出后回到 Thinking
+        std::fs::write(
+            &rollout_path,
+            format!("{}\n{}\n{}\n{}\n", start, reasoning, call, qcall),
+        )
+        .unwrap();
+        let info = monitor
+            .poll_traecli_session(&state_conn, Some(&history_conn), session_id, None)
+            .unwrap();
+        assert_eq!(info.state, AgentState::Question);
+        std::fs::write(
+            &rollout_path,
+            format!("{}\n{}\n{}\n{}\n{}\n", start, reasoning, call, qcall, qout),
+        )
+        .unwrap();
+        let info = monitor
+            .poll_traecli_session(&state_conn, Some(&history_conn), session_id, None)
+            .unwrap();
+        assert_eq!(info.state, AgentState::Thinking);
+
+        // 4. 子 Agent 调用未闭合 → AgentCall
+        std::fs::write(
+            &rollout_path,
+            format!("{}\n{}\n{}\n{}\n{}\n{}\n", start, reasoning, call, qcall, qout, acall),
+        )
+        .unwrap();
+        let info = monitor
+            .poll_traecli_session(&state_conn, Some(&history_conn), session_id, None)
+            .unwrap();
+        assert_eq!(info.state, AgentState::AgentCall);
+
+        // 5. 回合完成 → Waiting
+        history_conn
+            .execute(
+                "UPDATE thread_history_projection_state SET active_turn_id = NULL WHERE thread_id = ?1",
+                rusqlite::params![session_id],
+            )
+            .unwrap();
+        history_conn
+            .execute(
+                "INSERT INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?1, 'turn_1', 1, 'completed')",
+                rusqlite::params![session_id],
+            )
+            .unwrap();
+        std::fs::write(
+            &rollout_path,
+            format!(
+                "{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+                start, reasoning, call, qcall, qout, acall, complete
+            ),
+        )
+        .unwrap();
+        let info = monitor
+            .poll_traecli_session(&state_conn, Some(&history_conn), session_id, None)
+            .unwrap();
+        assert_eq!(info.state, AgentState::Waiting);
+
+        // 6. 历史错误状态 → Error
+        history_conn
+            .execute(
+                "UPDATE thread_turns SET status = 'failed', error_json = '{\"message\":\"boom\"}' WHERE thread_id = ?1",
+                rusqlite::params![session_id],
+            )
+            .unwrap();
+        let info = monitor
+            .poll_traecli_session(&state_conn, Some(&history_conn), session_id, None)
+            .unwrap();
+        assert_eq!(info.state, AgentState::Error);
+
+        // 7. rollout stream_error → Error
+        history_conn
+            .execute(
+                "UPDATE thread_turns SET status = 'completed', error_json = NULL WHERE thread_id = ?1",
+                rusqlite::params![session_id],
+            )
+            .unwrap();
+        let stream_err = trae_line(
+            &ts_now,
+            8,
+            "event_msg",
+            r#"{"type":"stream_error","message":"network"}"#,
+        );
+        std::fs::write(&rollout_path, format!("{}\n{}\n", start, stream_err)).unwrap();
+        let info = monitor
+            .poll_traecli_session(&state_conn, Some(&history_conn), session_id, None)
+            .unwrap();
+        assert_eq!(info.state, AgentState::Error);
+
+        // 8. 用户 Esc 中断（status=interrupted + turn_aborted reason=interrupted）→ Waiting
+        history_conn
+            .execute(
+                "UPDATE thread_turns SET status = 'interrupted' WHERE thread_id = ?1",
+                rusqlite::params![session_id],
+            )
+            .unwrap();
+        let aborted = trae_line(
+            &ts_now,
+            9,
+            "event_msg",
+            r#"{"type":"turn_aborted","reason":"interrupted"}"#,
+        );
+        std::fs::write(&rollout_path, format!("{}\n{}\n", start, aborted)).unwrap();
+        let info = monitor
+            .poll_traecli_session(&state_conn, Some(&history_conn), session_id, None)
+            .unwrap();
+        assert_eq!(info.state, AgentState::Waiting);
+
+        // 9. 无 projection 行 + rollout 不可读：回退 thread_turns.inProgress 与 thread_items 最新类型
+        history_conn
+            .execute(
+                "DELETE FROM thread_history_projection_state WHERE thread_id = ?1",
+                rusqlite::params![session_id],
+            )
+            .unwrap();
+        history_conn
+            .execute(
+                "UPDATE thread_turns SET status = 'inProgress', error_json = NULL WHERE thread_id = ?1",
+                rusqlite::params![session_id],
+            )
+            .unwrap();
+        history_conn
+            .execute(
+                "INSERT INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type) \
+                 VALUES (?1, 'turn_1', 'item_1', 1, ?2, '{}', 'reasoning')",
+                rusqlite::params![session_id, now],
+            )
+            .unwrap();
+        std::fs::remove_file(&rollout_path).unwrap();
+        let info = monitor
+            .poll_traecli_session(&state_conn, Some(&history_conn), session_id, None)
+            .unwrap();
+        assert_eq!(info.state, AgentState::Thinking);
+
+        // 10. 活跃但长时间无任何写入 → 幽灵回合，回落 Waiting
+        state_conn
+            .execute(
+                "UPDATE threads SET updated_at_ms = ?1 WHERE id = ?2",
+                rusqlite::params![now - TRAECLI_ACTIVE_STALE_MS - 60_000, session_id],
+            )
+            .unwrap();
+        let info = monitor
+            .poll_traecli_session(&state_conn, Some(&history_conn), session_id, None)
+            .unwrap();
+        assert_eq!(info.state, AgentState::Waiting);
+
+        // 11. 活跃时间早于本 PTY 创建时间 → 属于旧进程残影，回落 Waiting
+        state_conn
+            .execute(
+                "UPDATE threads SET updated_at_ms = ?1 WHERE id = ?2",
+                rusqlite::params![now, session_id],
+            )
+            .unwrap();
+        let info = monitor
+            .poll_traecli_session(&state_conn, Some(&history_conn), session_id, Some(now + 10_000))
+            .unwrap();
+        assert_eq!(info.state, AgentState::Waiting);
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_traecli_candidate_matching_and_filters() {
+        let (state_conn, history_conn) = setup_test_traecli_dbs();
+        let now = now_ms();
+        let insert = |id: &str, cwd: &str, ts: i64, archived: i64, thread_source: &str, source: &str| {
+            state_conn
+                .execute(
+                    "INSERT INTO threads (id, rollout_path, source, cwd, title, archived, thread_source, updated_at, updated_at_ms, created_at, created_at_ms) \
+                     VALUES (?1, '', ?2, ?3, ?1, ?4, ?5, ?6, ?7, ?6, ?7)",
+                    rusqlite::params![id, source, cwd, archived, thread_source, ts / 1000, ts],
+                )
+                .unwrap();
+        };
+        insert("main-1", r"\\?\D:\Work\Loom", now, 0, "user", "cli");
+        insert(
+            "sub-1",
+            r"\\?\D:\Work\Loom",
+            now,
+            0,
+            "subagent",
+            r#"{"subagent":{"other":"guardian"}}"#,
+        );
+        insert("arch-1", r"\\?\D:\Work\Loom", now, 1, "user", "cli");
+        insert("main-2", r"D:\Work\Loom2", now, 0, "user", "cli");
+        insert("main-3", r"D:\Work\Loom\subdir", now - 1000, 0, "user", "cli");
+
+        let candidates = AgentMonitor::find_candidate_traecli_sessions(
+            &state_conn,
+            Some(&history_conn),
+            r"D:\Work\loom",
+        );
+        let ids: Vec<&str> = candidates.iter().map(|(id, _, _)| id.as_str()).collect();
+        assert_eq!(ids, vec!["main-1", "main-3"]);
+    }
+
+    #[test]
+    fn test_traecli_uuid_routes_before_agy_and_explicit_type() {
+        let _lock = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let (state_conn, history_conn) = setup_test_traecli_dbs();
+        let agy_conn = setup_test_agy_db();
+        let monitor = AgentMonitor::new();
+        let ws_dir = r"D:\test\traecli-route";
+        let sid = "01a27d97-8d7b-71e0-87f5-5ab745a84a7f";
+        let now = now_ms();
+        state_conn
+            .execute(
+                "INSERT INTO threads (id, rollout_path, source, cwd, title, archived, thread_source, updated_at, updated_at_ms, created_at, created_at_ms) \
+                 VALUES (?1, '', 'cli', ?2, 'trae route', 0, 'user', ?3, ?4, ?3, ?4)",
+                rusqlite::params![sid, r"\\?\D:\test\traecli-route", now / 1000, now],
+            )
+            .unwrap();
+        history_conn
+            .execute(
+                "INSERT INTO thread_history_projection_state (thread_id, active_turn_id) VALUES (?1, 'turn_1')",
+                rusqlite::params![sid],
+            )
+            .unwrap();
+        history_conn
+            .execute(
+                "INSERT INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type) \
+                 VALUES (?1, 'turn_1', 'i1', 1, ?2, '{}', 'commandExecution')",
+                rusqlite::params![sid, now],
+            )
+            .unwrap();
+
+        // 1. agent_type 为空时，UUID 先命中 traecli threads 表，不应被旧的 UUID→agy 兜底吞掉
+        let pty_1 = "pty_trae_route_none";
+        PTY_SPAWNS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap()
+            .insert(pty_1.to_string(), now - 1000);
+        mark_pty_active(pty_1);
+        let info = monitor
+            .poll_state_for_pty_with_conns_ext(
+                None,
+                None,
+                Some(&agy_conn),
+                None,
+                Some(&state_conn),
+                Some(&history_conn),
+                ws_dir,
+                pty_1,
+                None,
+            )
+            .unwrap();
+        assert_eq!(info.session_id, sid);
+        assert_eq!(info.state, AgentState::Running);
+        cleanup_pty(pty_1);
+
+        // 2. 显式指定 traecli：即使 agy 连接存在也绝不落给 agy
+        let pty_2 = "pty_trae_route_explicit";
+        PTY_SPAWNS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap()
+            .insert(pty_2.to_string(), now - 1000);
+        mark_pty_active(pty_2);
+        let info = monitor
+            .poll_state_for_pty_with_conns_ext(
+                None,
+                None,
+                Some(&agy_conn),
+                None,
+                Some(&state_conn),
+                Some(&history_conn),
+                ws_dir,
+                pty_2,
+                Some("traecli"),
+            )
+            .unwrap();
+        assert_eq!(info.session_id, sid);
+        cleanup_pty(pty_2);
+
+        // 3. 工作区级轮询显式 traecli 也能选中 traecli 会话
+        let info = monitor
+            .poll_state_with_all_conns(
+                None,
+                None,
+                None,
+                None,
+                Some(&state_conn),
+                Some(&history_conn),
+                ws_dir,
+                Some("traecli"),
+            )
+            .unwrap();
+        assert_eq!(info.session_id, sid);
+        assert_eq!(info.state, AgentState::Running);
     }
 }

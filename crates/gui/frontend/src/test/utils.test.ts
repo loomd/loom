@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, formatCommandLine, isUuidFormat, maskSensitiveEnvValue, mergeCliArgs, parseEnvText, projectPathKey, splitCommandLine } from "../utils";
+import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildTraecliResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, formatCommandLine, isTraecliText, isUuidFormat, maskSensitiveEnvValue, mergeCliArgs, parseEnvText, projectPathKey, splitCommandLine } from "../utils";
 
 describe("mergeCliArgs", () => {
   it("merges empty arrays", () => {
@@ -226,6 +226,31 @@ describe("buildZcodeResumeArgs", () => {
   });
 });
 
+describe("buildTraecliResumeArgs", () => {
+  it("appends --resume=<id> as a single arg and keeps --permission-mode", () => {
+    const raw = ["--permission-mode", "auto"];
+    expect(buildTraecliResumeArgs(raw, "b93fd167-1d49-4560-b609-26504f9da3ee")).toEqual([
+      "--permission-mode",
+      "auto",
+      "--resume=b93fd167-1d49-4560-b609-26504f9da3ee",
+    ]);
+  });
+
+  it("replaces existing --resume forms", () => {
+    const raw = ["--resume", "old-id", "--resume=older-id", "--permission-mode", "auto"];
+    expect(buildTraecliResumeArgs(raw, "new-id")).toEqual([
+      "--permission-mode",
+      "auto",
+      "--resume=new-id",
+    ]);
+  });
+
+  it("handles undefined or empty args cleanly", () => {
+    expect(buildTraecliResumeArgs(undefined, "abc")).toEqual(["--resume=abc"]);
+    expect(buildTraecliResumeArgs([], "abc")).toEqual(["--resume=abc"]);
+  });
+});
+
 describe("isUuidFormat", () => {
   it("identifies standard 36-character UUID strings", () => {
     expect(isUuidFormat("b93fd167-1d49-4560-b609-26504f9da3ee")).toBe(true);
@@ -254,6 +279,13 @@ describe("detectAgentTypeFromText", () => {
   it("识别 mcode 终端", () => {
     expect(detectAgentTypeFromText("mcode minimax-m3.1-flash")).toBe("mcode");
     expect(detectAgentTypeFromText("c:\\users\\me\\.minimax-code\\mcode.cmd")).toBe("mcode");
+  });
+
+  it("识别 traecli 终端（优先于 agy）", () => {
+    expect(detectAgentTypeFromText("C:\\Users\\me\\AppData\\Local\\Programs\\TraeCLI\\bin\\trae-cli.cmd --permission-mode auto")).toBe("traecli");
+    expect(detectAgentTypeFromText("traecli --resume=abc")).toBe("traecli");
+    expect(detectAgentTypeFromText("trae cli")).toBe("traecli");
+    expect(isTraecliText("Trae ds1214")).toBe(false);
   });
 
   it("识别 agy 与 opencode 终端", () => {

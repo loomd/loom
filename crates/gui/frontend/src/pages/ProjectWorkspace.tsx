@@ -29,7 +29,7 @@ const TEMPLATE_PRESET_COLORS = [
 ];
 import { EditorPlaceholder } from '../components/EditorPlaceholder';
 import { clearProjectTerminals, deleteProjectAgentHistory, getProjectAgentHistory, getProjectLayout, getProjectTerminals, getRestoreTerminals, pollAgentState, saveProjectAgentHistory, saveProjectLayout, saveProjectTerminals } from '../api';
-import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, isUuidFormat, type AgentType } from '../utils';
+import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildTraecliResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, isTraecliText, isUuidFormat, type AgentType } from '../utils';
 import { syncProjectShells, useProjectCompositeStates } from '../hooks/useProjectCompositeStates';
 import type { CompositeState } from '../hooks/useProjectCompositeStates';
 import type { Project, AgentStateInfo, PersistedTerminal, AgentHistoryEntry } from '../types';
@@ -74,11 +74,12 @@ export default function ProjectWorkspace({ project, isVisible, onUnregisterProje
 		terminals, showGrid, terminalSlots, handleAddRawTerminal, handleCloseTerminal,
 		handleOpenFile, updateTabDirty, removeTabById, moveTab, addTab,
 	} = tabsState;
-	const isAgentTerminal = useCallback((t: { isOpencode?: boolean; title?: string; command?: string; initialCommand?: string; args?: string[]; opencodeSessionId?: string }) => {
+	const isAgentTerminal = useCallback((t: { isOpencode?: boolean; agentType?: AgentType; title?: string; command?: string; initialCommand?: string; args?: string[]; opencodeSessionId?: string }) => {
 		if (t.isOpencode) return true;
+		if (t.agentType === 'traecli') return true;
 		if (t.opencodeSessionId) return true;
 		const str = `${t.title || ''} ${t.command || ''} ${t.initialCommand || ''} ${(t.args || []).join(' ')}`.toLowerCase();
-		return str.includes('opencode') || str.includes('mcode') || str.includes('minimax') || str.includes('agy') || str.includes('antigravity') || str.includes('zcode');
+		return isTraecliText(str) || str.includes('opencode') || str.includes('mcode') || str.includes('minimax') || str.includes('agy') || str.includes('antigravity') || str.includes('zcode');
 	}, []);
 
 	const [agentStateMap, setAgentStateMap] = useState<Record<string, AgentStateInfo>>({});
@@ -88,16 +89,19 @@ export default function ProjectWorkspace({ project, isVisible, onUnregisterProje
 	}, [agentStateMap]);
 
 	const getTerminalAgentType = useCallback((t: ConsoleTab): AgentType | undefined => {
+		if (t.agentType) return t.agentType;
 		const sessionId = t.opencodeSessionId || agentStateMapRef.current[t.id]?.session_id;
 		if (sessionId && sessionId.startsWith('mvs_')) return 'mcode';
 		if (sessionId && (sessionId.startsWith('ses_') || sessionId.startsWith('session_'))) return 'opencode';
 		// zcode 会话 ID 为 sess_<uuid> 前缀
 		if (sessionId && sessionId.startsWith('sess_')) return 'zcode';
-		// agy 会话 ID 为 36 位的标准 UUID 格式
-		if (sessionId && isUuidFormat(sessionId)) return 'agy';
 
 		const str = `${t.title || ''} ${t.command || ''} ${t.initialCommand || ''} ${(t.args || []).join(' ')}`;
-		return detectAgentTypeFromText(str);
+		const detected = detectAgentTypeFromText(str);
+		if (detected) return detected;
+		// agy 会话 ID 为 36 位的标准 UUID 格式（traecli 同样使用 UUID，故须先按文本识别 traecli）
+		if (sessionId && isUuidFormat(sessionId)) return 'agy';
+		return undefined;
 	}, []);
 
 	const opencodeTerms = useMemo(() => terminals.filter(t => isAgentTerminal(t)), [terminals, isAgentTerminal]);
@@ -181,18 +185,21 @@ const performRestore = useCallback((list: PersistedTerminal[], layout: GridLayou
     let initialCommand = p.initial_command;
     const command = p.command;
     const sessionId = p.opencode_session_id;
+    const restoreText = `${p.title || ''} ${command || ''} ${initialCommand || ''} ${(args || []).join(' ')}`;
+    const isTraecli = isTraecliText(restoreText);
     const isAgent = Boolean(
       p.is_opencode ||
+      isTraecli ||
       (sessionId != null && sessionId.length > 0) ||
       (p.title && (p.title.toLowerCase().includes('mcode') || p.title.toLowerCase().includes('opencode') || p.title.toLowerCase().includes('minimax') || p.title.toLowerCase().includes('agy') || p.title.toLowerCase().includes('antigravity') || p.title.toLowerCase().includes('zcode'))) ||
       (initialCommand && (initialCommand.toLowerCase().includes('mcode') || initialCommand.toLowerCase().includes('opencode') || initialCommand.toLowerCase().includes('minimax') || initialCommand.toLowerCase().includes('agy') || initialCommand.toLowerCase().includes('antigravity') || initialCommand.toLowerCase().includes('zcode')))
     );
 
     if (isAgent) {
-      const isAgy = (sessionId && isUuidFormat(sessionId)) ||
+      const isAgy = !isTraecli && ((sessionId && isUuidFormat(sessionId)) ||
         (p.title && (p.title.toLowerCase().includes('agy') || p.title.toLowerCase().includes('antigravity'))) ||
         (command && (command.toLowerCase().includes('agy') || command.toLowerCase().includes('antigravity'))) ||
-        (initialCommand && (initialCommand.toLowerCase().includes('agy') || initialCommand.toLowerCase().includes('antigravity')));
+        (initialCommand && (initialCommand.toLowerCase().includes('agy') || initialCommand.toLowerCase().includes('antigravity'))));
 
       const isZcode = !isAgy && ((sessionId && sessionId.startsWith('sess_')) ||
         (p.title && p.title.toLowerCase().includes('zcode')) ||
@@ -204,7 +211,17 @@ const performRestore = useCallback((list: PersistedTerminal[], layout: GridLayou
         (command && (command.toLowerCase().includes('mcode') || command.toLowerCase().includes('minimax'))) ||
         (initialCommand && (initialCommand.toLowerCase().includes('mcode') || initialCommand.toLowerCase().includes('minimax'))));
 
-      if (isAgy) {
+      if (isTraecli) {
+        if (sessionId) {
+          if (command && isTraecliText(command)) {
+            args = buildTraecliResumeArgs(args, sessionId);
+          } else {
+            initialCommand = `traecli --resume=${sessionId}`;
+          }
+        } else if (!command && !initialCommand) {
+          initialCommand = 'traecli';
+        }
+      } else if (isAgy) {
         if (sessionId) {
           if (command && (command.toLowerCase().includes('agy') || command.toLowerCase().includes('antigravity'))) {
             args = buildAgyResumeArgs(args, sessionId);
@@ -258,6 +275,7 @@ const performRestore = useCallback((list: PersistedTerminal[], layout: GridLayou
       args,
       env: p.env,
       isOpencode: isAgent,
+      agentType: isTraecli ? 'traecli' : undefined,
       opencodeSessionId: sessionId,
       initialCommand,
     });
@@ -349,20 +367,23 @@ useEffect(() => {
 
       let initCmd = t.initialCommand;
       if (isAgent && !t.command) {
-        const isAgy = (agentSessionId && isUuidFormat(agentSessionId)) ||
+        const isTraecli = t.agentType === 'traecli' || isTraecliText(`${t.title || ''} ${initCmd || ''} ${(t.args || []).join(' ')}`);
+        const isAgy = !isTraecli && ((agentSessionId && isUuidFormat(agentSessionId)) ||
           (t.title && (t.title.toLowerCase().includes('agy') || t.title.toLowerCase().includes('antigravity'))) ||
-          (initCmd && (initCmd.toLowerCase().includes('agy') || initCmd.toLowerCase().includes('antigravity')));
+          (initCmd && (initCmd.toLowerCase().includes('agy') || initCmd.toLowerCase().includes('antigravity'))));
 
-        const isZcode = !isAgy && ((agentSessionId && agentSessionId.startsWith('sess_')) ||
+        const isZcode = !isTraecli && !isAgy && ((agentSessionId && agentSessionId.startsWith('sess_')) ||
           (t.title && t.title.toLowerCase().includes('zcode')) ||
           (initCmd && initCmd.toLowerCase().includes('zcode')));
 
-        const isMcode = !isAgy && !isZcode && ((agentSessionId && agentSessionId.startsWith('mvs_')) ||
+        const isMcode = !isTraecli && !isAgy && !isZcode && ((agentSessionId && agentSessionId.startsWith('mvs_')) ||
           (t.title && (t.title.toLowerCase().includes('mcode') || t.title.toLowerCase().includes('minimax'))) ||
           (initCmd && (initCmd.toLowerCase().includes('mcode') || initCmd.toLowerCase().includes('minimax'))));
 
         if (agentSessionId) {
-          if (isAgy) {
+          if (isTraecli) {
+            initCmd = `traecli --resume=${agentSessionId}`;
+          } else if (isAgy) {
             initCmd = `agy --conversation ${agentSessionId}`;
           } else if (isZcode) {
             initCmd = `zcode --resume ${agentSessionId}`;
@@ -372,7 +393,9 @@ useEffect(() => {
             initCmd = `opencode -s ${agentSessionId}`;
           }
         } else if (!initCmd) {
-          if (isAgy) {
+          if (isTraecli) {
+            initCmd = 'traecli';
+          } else if (isAgy) {
             initCmd = 'agy';
           } else if (isZcode) {
             initCmd = 'zcode';
@@ -1065,9 +1088,10 @@ const closeActiveByShortcut = useCallback(() => {
                         if (diff < 86400) return t('proj.history.hoursAgo', { n: Math.floor(diff / 3600) });
                         return t('proj.history.daysAgo', { n: Math.floor(diff / 86400) });
                       })();
-                      const isAgy = entry.agent_type === 'agy' || isUuidFormat(entry.session_id);
-                      const isZcode = !isAgy && (entry.agent_type === 'zcode' || entry.session_id.startsWith('sess_'));
-                      const isMcode = !isAgy && !isZcode && (entry.agent_type === 'mcode' || entry.session_id.startsWith('mvs_'));
+                      const isTraecli = entry.agent_type === 'traecli' || isTraecliText(`${entry.title || ''} ${entry.command || ''} ${(entry.args || []).join(' ')}`);
+                      const isAgy = !isTraecli && (entry.agent_type === 'agy' || isUuidFormat(entry.session_id));
+                      const isZcode = !isTraecli && !isAgy && (entry.agent_type === 'zcode' || entry.session_id.startsWith('sess_'));
+                      const isMcode = !isTraecli && !isAgy && !isZcode && (entry.agent_type === 'mcode' || entry.session_id.startsWith('mvs_'));
                       const isRealTitle = !!(entry.session_title && !entry.session_title.startsWith('New session - '));
                       const displayTitle = isRealTitle ? entry.session_title! : (entry.title || entry.session_id);
                       return (
@@ -1075,9 +1099,10 @@ const closeActiveByShortcut = useCallback(() => {
                           key={entry.session_id}
                           onClick={() => {
                             const newId = crypto.randomUUID();
-                            const isEntryAgy = entry.agent_type === 'agy' || isUuidFormat(entry.session_id);
-                            const isEntryZcode = !isEntryAgy && (entry.agent_type === 'zcode' || entry.session_id.startsWith('sess_'));
-                            const isEntryMcode = !isEntryAgy && !isEntryZcode && (entry.agent_type === 'mcode' || entry.session_id.startsWith('mvs_'));
+                            const isEntryTraecli = entry.agent_type === 'traecli' || isTraecliText(`${entry.title || ''} ${entry.command || ''} ${(entry.args || []).join(' ')}`);
+                            const isEntryAgy = !isEntryTraecli && (entry.agent_type === 'agy' || isUuidFormat(entry.session_id));
+                            const isEntryZcode = !isEntryTraecli && !isEntryAgy && (entry.agent_type === 'zcode' || entry.session_id.startsWith('sess_'));
+                            const isEntryMcode = !isEntryTraecli && !isEntryAgy && !isEntryZcode && (entry.agent_type === 'mcode' || entry.session_id.startsWith('mvs_'));
                             let command = entry.command;
                             let args = entry.args ? [...entry.args] : undefined;
                             let initialCommand: string | undefined = undefined;
@@ -1087,6 +1112,9 @@ const closeActiveByShortcut = useCallback(() => {
                             let customEnvs: Record<string, string> | undefined = entry.env ? { ...entry.env } : undefined;
                             if (!customEnvs || Object.keys(customEnvs).length === 0) {
                               const matchingTpl = data.templates.find(t => {
+                                if (isEntryTraecli) {
+                                  return isTraecliText(t.name) || /\btrae\b/.test(t.name.toLowerCase());
+                                }
                                 if (isEntryAgy) {
                                   return t.name.toLowerCase().includes('agy') || t.name.toLowerCase().includes('antigravity');
                                 }
@@ -1103,7 +1131,16 @@ const closeActiveByShortcut = useCallback(() => {
                               }
                             }
 
-                            if (isEntryAgy) {
+                            if (isEntryTraecli) {
+                              if (command && isTraecliText(command)) {
+                                args = buildTraecliResumeArgs(args, sessionId);
+                              } else if (!command) {
+                                command = 'traecli';
+                                args = buildTraecliResumeArgs(args, sessionId);
+                              } else {
+                                initialCommand = `traecli --resume=${sessionId}`;
+                              }
+                            } else if (isEntryAgy) {
                               if (command && (command.toLowerCase().includes('agy') || command.toLowerCase().includes('antigravity'))) {
                                 args = buildAgyResumeArgs(args, sessionId);
                               } else if (!command) {
@@ -1153,6 +1190,7 @@ const closeActiveByShortcut = useCallback(() => {
                               env: customEnvs,
                               initialCommand,
                               isOpencode: true,
+                              agentType: isEntryTraecli ? 'traecli' : undefined,
                               opencodeSessionId: sessionId,
                             });
                             setActiveTabId(newId);
@@ -1172,13 +1210,13 @@ const closeActiveByShortcut = useCallback(() => {
                             transition: 'none',
                           }}
                         >
-                          <AgentIcon command={isAgy ? 'agy' : isZcode ? 'zcode' : isMcode ? 'mcode' : 'opencode'} name={entry.title} size={18} />
+                          <AgentIcon command={isTraecli ? 'traecli' : isAgy ? 'agy' : isZcode ? 'zcode' : isMcode ? 'mcode' : 'opencode'} name={entry.title} size={18} />
                           <span style={{ flex: 1, minWidth: 0 }}>
                             <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500, color: 'var(--text-primary)' }}>
                               {displayTitle}
                             </span>
                             <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: '1px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {isAgy ? 'agy' : isZcode ? 'zcode' : isMcode ? 'mcode' : 'opencode'} · {entry.title} · {timeAgo}
+                              {isTraecli ? 'traecli' : isAgy ? 'agy' : isZcode ? 'zcode' : isMcode ? 'mcode' : 'opencode'} · {entry.title} · {timeAgo}
                             </span>
                           </span>
                         </button>

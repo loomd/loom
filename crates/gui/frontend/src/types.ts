@@ -119,7 +119,7 @@ export interface ScanResult {
   tool_id: string | null;
 }
 
-export type AgentState = 'running' | 'waiting' | 'error' | 'agent_call' | 'question';
+export type AgentState = 'thinking' | 'running' | 'waiting' | 'error' | 'agent_call' | 'question';
 
 export interface AgentStateInfo {
   state: AgentState;
@@ -193,7 +193,7 @@ export interface AgentHistoryEntry {
   session_id: string;
   title: string;
   session_title?: string;
-  agent_type: string; // "mcode" | "opencode"
+  agent_type: string; // "mcode" | "opencode" | "agy" | "zcode" | "traecli"
   cwd: string;
   command?: string;
   args?: string[];
