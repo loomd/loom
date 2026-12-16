@@ -1,4 +1,5 @@
 // TypeScript types matching Rust core models exactly
+import type { AgentType } from './utils';
 
 export type Page = "workspace" | "settings" | "agents" | "hermes" | "console";
 
@@ -125,6 +126,7 @@ export interface AgentStateInfo {
   state: AgentState;
   session_id: string;
   session_title?: string;
+  agent_type?: AgentType;
 }
 
 /** 后端在系统通知被点击时回传的定位信息 */

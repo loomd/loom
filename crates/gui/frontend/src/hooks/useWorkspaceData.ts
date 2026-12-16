@@ -160,7 +160,10 @@ export function useWorkspaceData(
         tpl.name.toLowerCase().includes('zcode') ||
         (mergedArgs.some(a => a.toLowerCase().includes('opencode') || a.toLowerCase().includes('mcode') || a.toLowerCase().includes('minimax') || a.toLowerCase().includes('agy') || a.toLowerCase().includes('antigravity') || a.toLowerCase().includes('zcode')))
       );
-      if (isTraecli) newTab.agentType = 'traecli';
+      if (isTraecli) {
+        newTab.agentType = 'traecli';
+        newTab.isOpencode = true;
+      }
       if (isOpencode) newTab.isOpencode = true;
       tabActions.addTab(newTab, tpl.targetSlotIndex);
       tabActions.setActiveTabId(newSessionId);

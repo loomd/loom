@@ -520,6 +520,8 @@ pub struct AgentStateInfo {
     pub session_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_type: Option<String>,
 }
 
 /// 全局持久化缓存的只读 SQLite 数据库连接，避免每次轮询高频打开与销毁连接导致系统堆碎片与损坏
@@ -936,19 +938,20 @@ impl TraeRolloutSummary {
     fn mark_event_activity(&mut self, kind: TraeActivity) {
         self.saw_activity = true;
         self.last_activity = kind;
-        if self.lifecycle != TraeLifecycle::Active {
+        if matches!(self.lifecycle, TraeLifecycle::Unknown | TraeLifecycle::Error) {
             self.lifecycle = TraeLifecycle::Active;
         }
     }
 
     /// item_completed 可能是批量落盘补发的旧 item（如 reasoning 在 function_call 之后才落盘），
-    /// 只在尚无活动类型时补位，避免把已进入工具执行的 Running 覆盖回 Thinking。
+    /// 只在尚无活动类型时补位，避免把已进入工具执行的 Running 覆盖回 Thinking；
+    /// 且绝不把已进入终态（Completed / Aborted / Error）的回合重新翻活。
     fn mark_passive_activity(&mut self, kind: TraeActivity) {
         self.saw_activity = true;
         if self.last_activity == TraeActivity::None {
             self.last_activity = kind;
         }
-        if self.lifecycle != TraeLifecycle::Active {
+        if self.lifecycle == TraeLifecycle::Unknown {
             self.lifecycle = TraeLifecycle::Active;
         }
     }
@@ -1028,7 +1031,6 @@ fn parse_traecli_rollout_lines(lines: &[String]) -> Option<TraeRolloutSummary> {
                         } else {
                             TraeActivity::Running
                         };
-                        summary.pending_question_event = false;
                         summary.mark_passive_activity(kind);
                     }
                     _ if is_traecli_question_event(ev_type) => {
@@ -1088,7 +1090,11 @@ fn parse_traecli_rollout_lines(lines: &[String]) -> Option<TraeRolloutSummary> {
                             summary.pending_agent_calls.remove(cid);
                         }
                         summary.pending_question_event = false;
-                        summary.mark_event_activity(TraeActivity::Thinking);
+                        summary.saw_activity = true;
+                        summary.last_activity = TraeActivity::Thinking;
+                        if summary.lifecycle == TraeLifecycle::Unknown {
+                            summary.lifecycle = TraeLifecycle::Active;
+                        }
                     }
                     _ => {}
                 }
@@ -1280,7 +1286,8 @@ pub fn get_session_title(agent_type: &str, session_id: &str) -> Option<String> {
     let explicit_agy = agent_type.eq_ignore_ascii_case("agy")
         || agent_type.eq_ignore_ascii_case("antigravity");
 
-    AgentMonitor::with_cached_conns(|op_conn, mc_conn, agy_conn, zcode_conn, trae_state_conn, _trae_history_conn| {
+    let use_filtered = explicit_trae || explicit_zcode || explicit_mcode || explicit_opencode || explicit_agy;
+    AgentMonitor::with_cached_conns_for(use_filtered.then_some(agent_type), |op_conn, mc_conn, agy_conn, zcode_conn, trae_state_conn, _trae_history_conn| {
         let is_zcode = !explicit_trae && !explicit_agy && (explicit_zcode || is_zcode_session_id(session_id));
         let is_mcode = !explicit_trae
             && !explicit_agy
@@ -1716,10 +1723,11 @@ impl AgentMonitor {
         Self::find_versioned_sqlite(&dir, "thread_history_")
     }
 
-    /// 获取缓存的只读 SQLite 数据库连接执行闭包。
-    /// 采用连接单例与全局锁，避免高频并发打开与关闭连接造成堆碎片和损坏。
+    /// 按需获取缓存的只读 SQLite 数据库连接执行闭包。
+    /// 采用连接单例与按 Agent 分离锁，避免高频并发打开/关闭连接造成堆碎片，并避免显式指定单 Agent 时全量锁住 6 个数据源。
     #[allow(clippy::type_complexity)]
-    pub fn with_cached_conns<R>(
+    fn with_cached_conns_for<R>(
+        agent_type: Option<&str>,
         f: impl FnOnce(
             Option<&Connection>,
             Option<&Connection>,
@@ -1729,105 +1737,147 @@ impl AgentMonitor {
             Option<&Connection>,
         ) -> R,
     ) -> R {
-        let opencode_cell = OPENCODE_CACHED_CONN.get_or_init(|| Mutex::new(None));
-        let mcode_cell = MCODE_CACHED_CONN.get_or_init(|| Mutex::new(None));
-        let agy_cell = AGY_CACHED_CONN.get_or_init(|| Mutex::new(None));
-        let zcode_cell = ZCODE_CACHED_CONN.get_or_init(|| Mutex::new(None));
-        let trae_state_cell = TRAECLI_STATE_CACHED_CONN.get_or_init(|| Mutex::new(None));
-        let trae_history_cell = TRAECLI_HISTORY_CACHED_CONN.get_or_init(|| Mutex::new(None));
+        let need_opencode = agent_type.is_none_or(|t| t.eq_ignore_ascii_case("opencode"));
+        let need_mcode = agent_type.is_none_or(|t| t.eq_ignore_ascii_case("mcode"));
+        let need_agy = agent_type
+            .is_none_or(|t| t.eq_ignore_ascii_case("agy") || t.eq_ignore_ascii_case("antigravity"));
+        let need_zcode = agent_type.is_none_or(|t| t.eq_ignore_ascii_case("zcode"));
+        let need_trae = agent_type.is_none_or(is_traecli_agent_type);
 
         // 固定加锁顺序以避免死锁：opencode → mcode → agy → zcode → trae_state → trae_history
-        let mut opencode_guard = opencode_cell.lock().unwrap();
-        let mut mcode_guard = mcode_cell.lock().unwrap();
-        let mut agy_guard = agy_cell.lock().unwrap();
-        let mut zcode_guard = zcode_cell.lock().unwrap();
-        let mut trae_state_guard = trae_state_cell.lock().unwrap();
-        let mut trae_history_guard = trae_history_cell.lock().unwrap();
+        let mut opencode_guard = need_opencode.then(|| {
+            OPENCODE_CACHED_CONN
+                .get_or_init(|| Mutex::new(None))
+                .lock()
+                .unwrap()
+        });
+        let mut mcode_guard = need_mcode.then(|| {
+            MCODE_CACHED_CONN
+                .get_or_init(|| Mutex::new(None))
+                .lock()
+                .unwrap()
+        });
+        let mut agy_guard = need_agy.then(|| {
+            AGY_CACHED_CONN
+                .get_or_init(|| Mutex::new(None))
+                .lock()
+                .unwrap()
+        });
+        let mut zcode_guard = need_zcode.then(|| {
+            ZCODE_CACHED_CONN
+                .get_or_init(|| Mutex::new(None))
+                .lock()
+                .unwrap()
+        });
+        let mut trae_state_guard = need_trae.then(|| {
+            TRAECLI_STATE_CACHED_CONN
+                .get_or_init(|| Mutex::new(None))
+                .lock()
+                .unwrap()
+        });
+        let mut trae_history_guard = need_trae.then(|| {
+            TRAECLI_HISTORY_CACHED_CONN
+                .get_or_init(|| Mutex::new(None))
+                .lock()
+                .unwrap()
+        });
 
         // 维护 opencode 连接缓存
-        if let Some(path) = Self::get_db_path() {
-            let valid = match opencode_guard.as_ref() {
-                Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
-                None => false,
-            };
-            if !valid {
-                *opencode_guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+        if let Some(guard) = opencode_guard.as_mut() {
+            if let Some(path) = Self::get_db_path() {
+                let valid = match guard.as_ref() {
+                    Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
+                    None => false,
+                };
+                if !valid {
+                    **guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+                }
+            } else {
+                **guard = None;
             }
-        } else {
-            *opencode_guard = None;
         }
 
         // 维护 mcode 连接缓存
-        if let Some(path) = Self::get_mcode_db_path() {
-            let valid = match mcode_guard.as_ref() {
-                Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
-                None => false,
-            };
-            if !valid {
-                *mcode_guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+        if let Some(guard) = mcode_guard.as_mut() {
+            if let Some(path) = Self::get_mcode_db_path() {
+                let valid = match guard.as_ref() {
+                    Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
+                    None => false,
+                };
+                if !valid {
+                    **guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+                }
+            } else {
+                **guard = None;
             }
-        } else {
-            *mcode_guard = None;
         }
 
         // 维护 agy 连接缓存
-        if let Some(path) = Self::get_agy_db_path() {
-            let valid = match agy_guard.as_ref() {
-                Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
-                None => false,
-            };
-            if !valid {
-                *agy_guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+        if let Some(guard) = agy_guard.as_mut() {
+            if let Some(path) = Self::get_agy_db_path() {
+                let valid = match guard.as_ref() {
+                    Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
+                    None => false,
+                };
+                if !valid {
+                    **guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+                }
+            } else {
+                **guard = None;
             }
-        } else {
-            *agy_guard = None;
         }
 
         // 维护 zcode 连接缓存
-        if let Some(path) = Self::get_zcode_db_path() {
-            let valid = match zcode_guard.as_ref() {
-                Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
-                None => false,
-            };
-            if !valid {
-                *zcode_guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+        if let Some(guard) = zcode_guard.as_mut() {
+            if let Some(path) = Self::get_zcode_db_path() {
+                let valid = match guard.as_ref() {
+                    Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
+                    None => false,
+                };
+                if !valid {
+                    **guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+                }
+            } else {
+                **guard = None;
             }
-        } else {
-            *zcode_guard = None;
         }
 
         // 维护 traecli state 连接缓存
-        if let Some(path) = Self::get_traecli_state_db_path() {
-            let valid = match trae_state_guard.as_ref() {
-                Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
-                None => false,
-            };
-            if !valid {
-                *trae_state_guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+        if let Some(guard) = trae_state_guard.as_mut() {
+            if let Some(path) = Self::get_traecli_state_db_path() {
+                let valid = match guard.as_ref() {
+                    Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
+                    None => false,
+                };
+                if !valid {
+                    **guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+                }
+            } else {
+                **guard = None;
             }
-        } else {
-            *trae_state_guard = None;
         }
 
         // 维护 traecli history 连接缓存
-        if let Some(path) = Self::get_traecli_history_db_path() {
-            let valid = match trae_history_guard.as_ref() {
-                Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
-                None => false,
-            };
-            if !valid {
-                *trae_history_guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+        if let Some(guard) = trae_history_guard.as_mut() {
+            if let Some(path) = Self::get_traecli_history_db_path() {
+                let valid = match guard.as_ref() {
+                    Some((cached_path, conn)) => cached_path == &path && conn.execute_batch("").is_ok(),
+                    None => false,
+                };
+                if !valid {
+                    **guard = Self::open_readonly_conn(&path).ok().map(|c| (path, c));
+                }
+            } else {
+                **guard = None;
             }
-        } else {
-            *trae_history_guard = None;
         }
 
-        let op_conn = opencode_guard.as_ref().map(|(_, c)| c);
-        let mc_conn = mcode_guard.as_ref().map(|(_, c)| c);
-        let agy_conn = agy_guard.as_ref().map(|(_, c)| c);
-        let zcode_conn = zcode_guard.as_ref().map(|(_, c)| c);
-        let trae_state_conn = trae_state_guard.as_ref().map(|(_, c)| c);
-        let trae_history_conn = trae_history_guard.as_ref().map(|(_, c)| c);
+        let op_conn = opencode_guard.as_ref().and_then(|g| g.as_ref().map(|(_, c)| c));
+        let mc_conn = mcode_guard.as_ref().and_then(|g| g.as_ref().map(|(_, c)| c));
+        let agy_conn = agy_guard.as_ref().and_then(|g| g.as_ref().map(|(_, c)| c));
+        let zcode_conn = zcode_guard.as_ref().and_then(|g| g.as_ref().map(|(_, c)| c));
+        let trae_state_conn = trae_state_guard.as_ref().and_then(|g| g.as_ref().map(|(_, c)| c));
+        let trae_history_conn = trae_history_guard.as_ref().and_then(|g| g.as_ref().map(|(_, c)| c));
 
         f(
             op_conn,
@@ -2082,7 +2132,7 @@ impl AgentMonitor {
                AND COALESCE(thread_source, '') <> 'subagent' \
                AND source NOT LIKE '{\"subagent\"%' \
                AND LOWER(REPLACE(cwd, '\\', '/')) LIKE ?1 \
-             ORDER BY ts DESC LIMIT 20",
+             ORDER BY ts DESC LIMIT 200",
         ) {
             Ok(s) => s,
             Err(_) => return Vec::new(),
@@ -2107,6 +2157,9 @@ impl AgentMonitor {
                 .and_then(|conn| query_traecli_history(conn, &id))
                 .is_some_and(|info| info.active);
             list.push((id, ts, started));
+            if list.len() >= 20 {
+                break;
+            }
         }
         list
     }
@@ -2127,9 +2180,11 @@ impl AgentMonitor {
             state: AgentState::Waiting,
             session_id: String::new(),
             session_title: None,
+            agent_type: None,
         };
 
-        Self::with_cached_conns(
+        Self::with_cached_conns_for(
+            agent_type,
             |opencode_conn, mcode_conn, agy_conn, zcode_conn, trae_state_conn, trae_history_conn| {
                 if opencode_conn.is_none()
                     && mcode_conn.is_none()
@@ -2192,6 +2247,7 @@ impl AgentMonitor {
             state: AgentState::Waiting,
             session_id: String::new(),
             session_title: None,
+            agent_type: None,
         };
 
         let is_agy = agent_type.is_none_or(|t| t.eq_ignore_ascii_case("agy") || t.eq_ignore_ascii_case("antigravity"));
@@ -2310,9 +2366,11 @@ impl AgentMonitor {
             state: AgentState::Waiting,
             session_id: String::new(),
             session_title: None,
+            agent_type: None,
         };
 
-        Self::with_cached_conns(
+        Self::with_cached_conns_for(
+            agent_type,
             |opencode_conn, mcode_conn, agy_conn, zcode_conn, trae_state_conn, trae_history_conn| {
                 if opencode_conn.is_none()
                     && mcode_conn.is_none()
@@ -2380,6 +2438,7 @@ impl AgentMonitor {
             state: AgentState::Waiting,
             session_id: String::new(),
             session_title: None,
+            agent_type: None,
         };
 
         let now = now_ms();
@@ -2695,8 +2754,10 @@ impl AgentMonitor {
 
         // 4. Apply claim / transfer if a candidate was selected
         if let Some((sid, _ts, _src, info)) = chosen_session {
-            let mut owners_guard = owners.lock().unwrap();
-            let prev_owner = owners_guard.insert(sid.clone(), pty_session_id.to_string());
+            let prev_owner = {
+                let mut owners_guard = owners.lock().unwrap();
+                owners_guard.insert(sid.clone(), pty_session_id.to_string())
+            };
             if let Some(prev) = prev_owner {
                 if prev != pty_session_id {
                     eprintln!("[AgentPoll:pty={}] transferred session {} ownership from {} to {}", pty_session_id, sid, prev, pty_session_id);
@@ -2705,7 +2766,6 @@ impl AgentMonitor {
             } else {
                 eprintln!("[AgentPoll:pty={}] claimed session {}", pty_session_id, sid);
             }
-            drop(owners_guard);
 
             cache.lock().unwrap().insert(pty_session_id.to_string(), (sid, now));
             return Some(info);
@@ -3004,6 +3064,7 @@ impl AgentMonitor {
             state,
             session_id: session_id.to_string(),
             session_title: meta.session_title,
+            agent_type: Some("traecli".to_string()),
         };
         set_last_known_state(session_id, &info);
         Some(info)
@@ -3107,6 +3168,7 @@ impl AgentMonitor {
             state,
             session_id: session_id.to_string(),
             session_title,
+            agent_type: Some("zcode".to_string()),
         };
         set_last_known_state(session_id, &info);
         Some(info)
@@ -3182,6 +3244,7 @@ impl AgentMonitor {
             state,
             session_id: conversation_id.to_string(),
             session_title,
+            agent_type: Some("agy".to_string()),
         };
         set_last_known_state(conversation_id, &info);
         Some(info)
@@ -3209,6 +3272,7 @@ impl AgentMonitor {
                         state: AgentState::Question,
                         session_id: session_id.to_string(),
                         session_title,
+                        agent_type: Some("mcode".to_string()),
                     };
                     set_last_known_state(session_id, &info);
                     return Some(info);
@@ -3225,6 +3289,7 @@ impl AgentMonitor {
                         state: AgentState::AgentCall,
                         session_id: session_id.to_string(),
                         session_title,
+                        agent_type: Some("mcode".to_string()),
                     };
                     set_last_known_state(session_id, &info);
                     return Some(info);
@@ -3274,6 +3339,7 @@ impl AgentMonitor {
             state,
             session_id: session_id.to_string(),
             session_title,
+            agent_type: Some("mcode".to_string()),
         };
         set_last_known_state(session_id, &info);
         Some(info)
@@ -3299,7 +3365,7 @@ impl AgentMonitor {
                 if let Some(known) = get_last_known_state(session_id) {
                     return Some(known);
                 }
-                return Some(AgentStateInfo { state: AgentState::Waiting, session_id: session_id.to_string(), session_title });
+                return Some(AgentStateInfo { state: AgentState::Waiting, session_id: session_id.to_string(), session_title, agent_type: Some("opencode".to_string()) });
             }
         };
         let mut rows = match stmt.query(rusqlite::params![session_id]) {
@@ -3309,7 +3375,7 @@ impl AgentMonitor {
                 if let Some(known) = get_last_known_state(session_id) {
                     return Some(known);
                 }
-                return Some(AgentStateInfo { state: AgentState::Waiting, session_id: session_id.to_string(), session_title });
+                return Some(AgentStateInfo { state: AgentState::Waiting, session_id: session_id.to_string(), session_title, agent_type: Some("opencode".to_string()) });
             }
         };
 
@@ -3328,7 +3394,7 @@ impl AgentMonitor {
 
         if parts.is_empty() {
             eprintln!("[AgentPoll] no parts, Waiting, session: {}", session_id);
-            return Some(AgentStateInfo { state: AgentState::Waiting, session_id: session_id.to_string(), session_title });
+            return Some(AgentStateInfo { state: AgentState::Waiting, session_id: session_id.to_string(), session_title, agent_type: Some("opencode".to_string()) });
         }
 
         // Scan parts for active tool status
@@ -3349,11 +3415,11 @@ impl AgentMonitor {
 
         if question_running {
             eprintln!("[AgentPoll] Question, session: {}", session_id);
-            return Some(AgentStateInfo { state: AgentState::Question, session_id: session_id.to_string(), session_title });
+            return Some(AgentStateInfo { state: AgentState::Question, session_id: session_id.to_string(), session_title, agent_type: Some("opencode".to_string()) });
         }
         if task_running {
             eprintln!("[AgentPoll] AgentCall, session: {}", session_id);
-            return Some(AgentStateInfo { state: AgentState::AgentCall, session_id: session_id.to_string(), session_title });
+            return Some(AgentStateInfo { state: AgentState::AgentCall, session_id: session_id.to_string(), session_title, agent_type: Some("opencode".to_string()) });
         }
 
         // Check if latest part is step-finish with reason="stop" -> Waiting
@@ -3363,13 +3429,13 @@ impl AgentMonitor {
             let reason = val.get("reason").and_then(|r| r.as_str());
             if part_type == Some("step-finish") && reason == Some("stop") {
                 eprintln!("[AgentPoll] step-finish stop, Waiting, session: {}", session_id);
-                return Some(AgentStateInfo { state: AgentState::Waiting, session_id: session_id.to_string(), session_title });
+                return Some(AgentStateInfo { state: AgentState::Waiting, session_id: session_id.to_string(), session_title, agent_type: Some("opencode".to_string()) });
             }
         }
 
         let state = Self::parse_state(latest_data);
         eprintln!("[AgentPoll] parse_state: {:?}, parts={}, session: {}", state, parts.len(), session_id);
-        let info = AgentStateInfo { state, session_id: session_id.to_string(), session_title };
+        let info = AgentStateInfo { state, session_id: session_id.to_string(), session_title, agent_type: Some("opencode".to_string()) };
         set_last_known_state(session_id, &info);
         Some(info)
     }
@@ -5589,6 +5655,7 @@ mod tests {
             .unwrap();
         assert_eq!(info.session_id, sid);
         assert_eq!(info.state, AgentState::Running);
+        assert_eq!(info.agent_type.as_deref(), Some("traecli"));
         cleanup_pty(pty_1);
 
         // 2. 显式指定 traecli：即使 agy 连接存在也绝不落给 agy
@@ -5613,6 +5680,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(info.session_id, sid);
+        assert_eq!(info.agent_type.as_deref(), Some("traecli"));
         cleanup_pty(pty_2);
 
         // 3. 工作区级轮询显式 traecli 也能选中 traecli 会话
@@ -5630,5 +5698,82 @@ mod tests {
             .unwrap();
         assert_eq!(info.session_id, sid);
         assert_eq!(info.state, AgentState::Running);
+        assert_eq!(info.agent_type.as_deref(), Some("traecli"));
+    }
+
+    #[test]
+    fn test_traecli_rollout_delayed_items_and_prefix_limit() {
+        let ts = "2026-12-16T06:05:08.000Z";
+
+        // 1. 延迟落盘的 item_completed 不能抹掉刚发出的 request_user_input
+        let lines = vec![
+            trae_line(ts, 1, "event_msg", r#"{"type":"task_started"}"#),
+            trae_line(
+                ts,
+                2,
+                "event_msg",
+                r#"{"type":"request_user_input","request_id":"r1"}"#,
+            ),
+            trae_line(
+                ts,
+                3,
+                "event_msg",
+                r#"{"type":"item_completed","item":{"type":"Reasoning"}}"#,
+            ),
+        ];
+        let summary = parse_traecli_rollout_lines(&lines).unwrap();
+        assert!(summary.has_pending_question());
+
+        // 2. task_complete / turn_aborted 之后延迟补发的 item_completed / function_call_output 不得把回合翻活
+        let lines = vec![
+            trae_line(ts, 1, "event_msg", r#"{"type":"task_started"}"#),
+            trae_line(ts, 2, "event_msg", r#"{"type":"task_complete"}"#),
+            trae_line(
+                ts,
+                3,
+                "event_msg",
+                r#"{"type":"item_completed","item":{"type":"Reasoning"}}"#,
+            ),
+            trae_line(
+                ts,
+                4,
+                "response_item",
+                r#"{"type":"function_call_output","call_id":"c1","output":"ok"}"#,
+            ),
+        ];
+        let summary = parse_traecli_rollout_lines(&lines).unwrap();
+        assert_eq!(summary.lifecycle, TraeLifecycle::Completed);
+
+        // 3. 超过 20 条同前缀其它工作区记录时，目标工作区仍能命中不被挤掉
+        let (state_conn, history_conn) = setup_test_traecli_dbs();
+        let now = now_ms();
+        for i in 0..25 {
+            state_conn
+                .execute(
+                    "INSERT INTO threads (id, rollout_path, source, cwd, title, archived, thread_source, updated_at, updated_at_ms, created_at, created_at_ms) \
+                     VALUES (?1, '', 'cli', ?2, ?1, 0, 'user', ?3, ?4, ?3, ?4)",
+                    rusqlite::params![
+                        format!("other-{}", i),
+                        r"D:\Work\Loom2",
+                        (now + i) / 1000,
+                        now + i
+                    ],
+                )
+                .unwrap();
+        }
+        state_conn
+            .execute(
+                "INSERT INTO threads (id, rollout_path, source, cwd, title, archived, thread_source, updated_at, updated_at_ms, created_at, created_at_ms) \
+                 VALUES ('target-1', '', 'cli', ?1, 'target', 0, 'user', ?2, ?3, ?2, ?3)",
+                rusqlite::params![r"\\?\D:\Work\Loom", (now - 1000) / 1000, now - 1000],
+            )
+            .unwrap();
+        let candidates = AgentMonitor::find_candidate_traecli_sessions(
+            &state_conn,
+            Some(&history_conn),
+            r"D:\Work\Loom",
+        );
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].0, "target-1");
     }
 }

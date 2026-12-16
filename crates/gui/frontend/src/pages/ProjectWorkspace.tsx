@@ -29,7 +29,7 @@ const TEMPLATE_PRESET_COLORS = [
 ];
 import { EditorPlaceholder } from '../components/EditorPlaceholder';
 import { clearProjectTerminals, deleteProjectAgentHistory, getProjectAgentHistory, getProjectLayout, getProjectTerminals, getRestoreTerminals, pollAgentState, saveProjectAgentHistory, saveProjectLayout, saveProjectTerminals } from '../api';
-import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildTraecliResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, isTraecliText, isUuidFormat, type AgentType } from '../utils';
+import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildTraecliResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, isTraecliText, isUuidFormat, resolveTraecliCommand, type AgentType } from '../utils';
 import { syncProjectShells, useProjectCompositeStates } from '../hooks/useProjectCompositeStates';
 import type { CompositeState } from '../hooks/useProjectCompositeStates';
 import type { Project, AgentStateInfo, PersistedTerminal, AgentHistoryEntry } from '../types';
@@ -87,10 +87,13 @@ export default function ProjectWorkspace({ project, isVisible, onUnregisterProje
 	useEffect(() => {
 		agentStateMapRef.current = agentStateMap;
 	}, [agentStateMap]);
+	const cliToolsRef = useRef<Array<{ name?: string; path?: string }>>([]);
 
 	const getTerminalAgentType = useCallback((t: ConsoleTab): AgentType | undefined => {
 		if (t.agentType) return t.agentType;
-		const sessionId = t.opencodeSessionId || agentStateMapRef.current[t.id]?.session_id;
+		const stateInfo = agentStateMapRef.current[t.id];
+		if (stateInfo?.agent_type) return stateInfo.agent_type;
+		const sessionId = t.opencodeSessionId || stateInfo?.session_id;
 		if (sessionId && sessionId.startsWith('mvs_')) return 'mcode';
 		if (sessionId && (sessionId.startsWith('ses_') || sessionId.startsWith('session_'))) return 'opencode';
 		// zcode 会话 ID 为 sess_<uuid> 前缀
@@ -201,25 +204,26 @@ const performRestore = useCallback((list: PersistedTerminal[], layout: GridLayou
         (command && (command.toLowerCase().includes('agy') || command.toLowerCase().includes('antigravity'))) ||
         (initialCommand && (initialCommand.toLowerCase().includes('agy') || initialCommand.toLowerCase().includes('antigravity'))));
 
-      const isZcode = !isAgy && ((sessionId && sessionId.startsWith('sess_')) ||
+      const isZcode = !isTraecli && !isAgy && ((sessionId && sessionId.startsWith('sess_')) ||
         (p.title && p.title.toLowerCase().includes('zcode')) ||
         (command && command.toLowerCase().includes('zcode')) ||
         (initialCommand && initialCommand.toLowerCase().includes('zcode')));
 
-      const isMcode = !isAgy && !isZcode && ((sessionId && sessionId.startsWith('mvs_')) ||
+      const isMcode = !isTraecli && !isAgy && !isZcode && ((sessionId && sessionId.startsWith('mvs_')) ||
         (p.title && (p.title.toLowerCase().includes('mcode') || p.title.toLowerCase().includes('minimax'))) ||
         (command && (command.toLowerCase().includes('mcode') || command.toLowerCase().includes('minimax'))) ||
         (initialCommand && (initialCommand.toLowerCase().includes('mcode') || initialCommand.toLowerCase().includes('minimax'))));
 
       if (isTraecli) {
+        const traeCmd = resolveTraecliCommand(cliToolsRef.current, `${command || ''} ${initialCommand || ''}`);
         if (sessionId) {
           if (command && isTraecliText(command)) {
             args = buildTraecliResumeArgs(args, sessionId);
           } else {
-            initialCommand = `traecli --resume=${sessionId}`;
+            initialCommand = `${traeCmd} --resume=${sessionId}`;
           }
         } else if (!command && !initialCommand) {
-          initialCommand = 'traecli';
+          initialCommand = traeCmd;
         }
       } else if (isAgy) {
         if (sessionId) {
@@ -366,23 +370,24 @@ useEffect(() => {
         : undefined;
 
       let initCmd = t.initialCommand;
+      const detectedAgentType = agentStateMap[t.id]?.agent_type || t.agentType;
       if (isAgent && !t.command) {
-        const isTraecli = t.agentType === 'traecli' || isTraecliText(`${t.title || ''} ${initCmd || ''} ${(t.args || []).join(' ')}`);
-        const isAgy = !isTraecli && ((agentSessionId && isUuidFormat(agentSessionId)) ||
+        const isTraecli = detectedAgentType === 'traecli' || isTraecliText(`${t.title || ''} ${initCmd || ''} ${(t.args || []).join(' ')}`);
+        const isAgy = !isTraecli && (detectedAgentType === 'agy' || (agentSessionId && isUuidFormat(agentSessionId)) ||
           (t.title && (t.title.toLowerCase().includes('agy') || t.title.toLowerCase().includes('antigravity'))) ||
           (initCmd && (initCmd.toLowerCase().includes('agy') || initCmd.toLowerCase().includes('antigravity'))));
 
-        const isZcode = !isTraecli && !isAgy && ((agentSessionId && agentSessionId.startsWith('sess_')) ||
+        const isZcode = !isTraecli && !isAgy && (detectedAgentType === 'zcode' || (agentSessionId && agentSessionId.startsWith('sess_')) ||
           (t.title && t.title.toLowerCase().includes('zcode')) ||
           (initCmd && initCmd.toLowerCase().includes('zcode')));
 
-        const isMcode = !isTraecli && !isAgy && !isZcode && ((agentSessionId && agentSessionId.startsWith('mvs_')) ||
+        const isMcode = !isTraecli && !isAgy && !isZcode && (detectedAgentType === 'mcode' || (agentSessionId && agentSessionId.startsWith('mvs_')) ||
           (t.title && (t.title.toLowerCase().includes('mcode') || t.title.toLowerCase().includes('minimax'))) ||
           (initCmd && (initCmd.toLowerCase().includes('mcode') || initCmd.toLowerCase().includes('minimax'))));
 
         if (agentSessionId) {
           if (isTraecli) {
-            initCmd = `traecli --resume=${agentSessionId}`;
+            initCmd = `${resolveTraecliCommand(cliToolsRef.current, initCmd)} --resume=${agentSessionId}`;
           } else if (isAgy) {
             initCmd = `agy --conversation ${agentSessionId}`;
           } else if (isZcode) {
@@ -394,7 +399,7 @@ useEffect(() => {
           }
         } else if (!initCmd) {
           if (isTraecli) {
-            initCmd = 'traecli';
+            initCmd = resolveTraecliCommand(cliToolsRef.current);
           } else if (isAgy) {
             initCmd = 'agy';
           } else if (isZcode) {
@@ -536,7 +541,7 @@ const closeActiveByShortcut = useCallback(() => {
           if (info) {
             setAgentStateMap(prev => {
               const existing = prev[term.id];
-              if (existing && existing.state === info.state && existing.session_id === info.session_id) {
+              if (existing && existing.state === info.state && existing.session_id === info.session_id && existing.agent_type === info.agent_type) {
                 return prev;
               }
               const next: Record<string, AgentStateInfo> = {};
@@ -563,7 +568,7 @@ const closeActiveByShortcut = useCallback(() => {
                   sessionTitle: info.session_title ?? lastSaved?.sessionTitle,
                   savedAt: nowSec,
                 });
-                const resolvedAgentType = getTerminalAgentType(term) || 'mcode';
+                const resolvedAgentType = info.agent_type || getTerminalAgentType(term) || 'mcode';
                 const entry: AgentHistoryEntry = {
                   session_id: info.session_id,
                   title,
@@ -621,6 +626,9 @@ const closeActiveByShortcut = useCallback(() => {
 		() => new Map((data.cliTools || []).map((item) => [item.id, item])),
 		[data.cliTools]
 	);
+	useEffect(() => {
+		cliToolsRef.current = data.cliTools || [];
+	}, [data.cliTools]);
 
 	useEffect(() => {
 		if (!isVisible) return;
@@ -1135,10 +1143,11 @@ const closeActiveByShortcut = useCallback(() => {
                               if (command && isTraecliText(command)) {
                                 args = buildTraecliResumeArgs(args, sessionId);
                               } else if (!command) {
-                                command = 'traecli';
+                                const matchedTool = (data.cliTools || []).find((tool) => isTraecliText(`${tool.name || ''} ${tool.path || ''}`));
+                                command = matchedTool?.path || resolveTraecliCommand(data.cliTools);
                                 args = buildTraecliResumeArgs(args, sessionId);
                               } else {
-                                initialCommand = `traecli --resume=${sessionId}`;
+                                initialCommand = `${resolveTraecliCommand(data.cliTools)} --resume=${sessionId}`;
                               }
                             } else if (isEntryAgy) {
                               if (command && (command.toLowerCase().includes('agy') || command.toLowerCase().includes('antigravity'))) {

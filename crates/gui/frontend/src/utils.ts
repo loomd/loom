@@ -721,6 +721,42 @@ export function isTraecliText(text: string | undefined | null): boolean {
 }
 
 /**
+ * 解析可用的 traecli 启动命令名：
+ * 1) 若已有命令文本中显式包含 trae-cli / traecli / traex / trae-agent，优先保留；
+ * 2) 否则从已登记工具列表提取可执行文件名（去掉 Windows .cmd/.bat/.exe 后缀）；
+ * 3) 最后兜底为 'traecli'。
+ */
+export function resolveTraecliCommand(
+  cliTools?: ReadonlyArray<{ name?: string; path?: string }>,
+  existingText?: string | null,
+): string {
+  const text = (existingText || '').trim();
+  if (text) {
+    const match = text.match(/(?:^|[\s"'\\/])(trae-cli|traecli|traex|trae-agent)(?:\.(?:cmd|bat|exe))?(?:$|[\s"'])/i);
+    if (match?.[1]) {
+      return match[1].toLowerCase();
+    }
+  }
+  if (cliTools && cliTools.length > 0) {
+    const matched = cliTools.find((t) => isTraecliText(`${t.name || ''} ${t.path || ''}`));
+    if (matched?.path) {
+      const base = matched.path
+        .trim()
+        .split(/[\\/]/)
+        .pop()
+        ?.replace(/\.(cmd|bat|exe)$/i, '');
+      if (base && isTraecliText(base) && !/\s/.test(base)) {
+        return base;
+      }
+      if (matched.path.trim()) {
+        return /\s/.test(matched.path.trim()) ? `"${matched.path.trim()}"` : matched.path.trim();
+      }
+    }
+  }
+  return 'traecli';
+}
+
+/**
  * 从终端标题 / 启动命令 / 参数中识别 Agent 类型。
  *
  * 判定顺序必须与恢复会话时的优先级保持一致：traecli → agy → zcode → mcode → opencode。

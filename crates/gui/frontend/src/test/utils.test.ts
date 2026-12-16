@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildTraecliResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, formatCommandLine, isTraecliText, isUuidFormat, maskSensitiveEnvValue, mergeCliArgs, parseEnvText, projectPathKey, splitCommandLine } from "../utils";
+import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildTraecliResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, formatCommandLine, isTraecliText, isUuidFormat, maskSensitiveEnvValue, mergeCliArgs, parseEnvText, projectPathKey, resolveTraecliCommand, splitCommandLine } from "../utils";
 
 describe("mergeCliArgs", () => {
   it("merges empty arrays", () => {
@@ -286,6 +286,12 @@ describe("detectAgentTypeFromText", () => {
     expect(detectAgentTypeFromText("traecli --resume=abc")).toBe("traecli");
     expect(detectAgentTypeFromText("trae cli")).toBe("traecli");
     expect(isTraecliText("Trae ds1214")).toBe(false);
+  });
+
+  it("解析 traecli 可执行命令名（保留已有或从工具列表提取）", () => {
+    expect(resolveTraecliCommand(undefined, "trae-cli --resume=123")).toBe("trae-cli");
+    expect(resolveTraecliCommand([{ name: "Trae", path: "C:\\Tools\\trae-cli.cmd" }])).toBe("trae-cli");
+    expect(resolveTraecliCommand([{ name: "other", path: "opencode" }])).toBe("traecli");
   });
 
   it("识别 agy 与 opencode 终端", () => {
