@@ -799,6 +799,24 @@ export const skillHubSync = (
 export const skillHubCollect = (): Promise<HubCollectReport> =>
 	invoke("skill_hub_collect");
 
+export const skillHubSetGroup = (
+	names: string[],
+	group: string | null,
+): Promise<number> =>
+	invoke("skill_hub_set_group", { names, group });
+
+export const skillHubRenameGroup = (
+	oldGroup: string,
+	newGroup: string | null,
+): Promise<number> =>
+	invoke("skill_hub_rename_group", { oldGroup, newGroup });
+
+export const skillHubSetEnabledBatch = (
+	names: string[],
+	enabled: boolean,
+): Promise<number> =>
+	invoke("skill_hub_set_enabled_batch", { names, enabled });
+
 // ─── Plugin 中转站 (spec 107) ──────────────────────────
 
 export const pluginHubOverview = (): Promise<PluginHubOverview> =>

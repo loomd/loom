@@ -358,6 +358,14 @@ enum SkillHubCommand {
     Sync(SkillHubSyncArgs),
     /// 收集各 Agent 已启用的原生 Skill 导入中转站（只写 ~/.loom，不反写 Agent）
     Collect(McpHubJsonArgs),
+    /// 批量设置或清空 Skill 的自定义分组
+    Group(SkillHubGroupArgs),
+    /// 重命名或解散 Skill 自定义分组
+    GroupRename(SkillHubGroupRenameArgs),
+    /// 批量启用 Skill（按名称列表或 --group 整组）
+    Enable(SkillHubEnableArgs),
+    /// 批量停用 Skill（按名称列表或 --group 整组）
+    Disable(SkillHubEnableArgs),
 }
 
 #[derive(Debug, Args)]
@@ -374,6 +382,37 @@ struct SkillHubAddArgs {
     target: Vec<String>,
     #[arg(long, help = "创建为停用状态（不参与投递）")]
     disabled: bool,
+    #[arg(long, help = "所属自定义分组名称（可选）")]
+    group: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct SkillHubGroupArgs {
+    /// Skill 名称列表
+    #[arg(required = true)]
+    names: Vec<String>,
+    #[arg(long, help = "设置目标分组名称（缺省或 --clear 表示清空分组）")]
+    set: Option<String>,
+    #[arg(long, help = "移出自定义分组（设为未分组）")]
+    clear: bool,
+}
+
+#[derive(Debug, Args)]
+struct SkillHubGroupRenameArgs {
+    /// 原分组名称
+    old_group: String,
+    #[arg(long, help = "新分组名称")]
+    to: Option<String>,
+    #[arg(long, help = "解散该分组（组内 Skill 设为未分组）")]
+    dissolve: bool,
+}
+
+#[derive(Debug, Args)]
+struct SkillHubEnableArgs {
+    /// Skill 名称列表（与 --group 至少指定其一）
+    names: Vec<String>,
+    #[arg(long, help = "按自定义分组整组操作")]
+    group: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -1256,8 +1295,12 @@ fn cmd_skill_hub(args: &SkillHubArgs) -> Result<(), CliError> {
         Some(SkillHubCommand::Diff(a)) => skill_hub_diff(a),
         Some(SkillHubCommand::Sync(a)) => skill_hub_sync(a),
         Some(SkillHubCommand::Collect(a)) => skill_hub_collect(a),
+        Some(SkillHubCommand::Group(a)) => skill_hub_group(a),
+        Some(SkillHubCommand::GroupRename(a)) => skill_hub_group_rename(a),
+        Some(SkillHubCommand::Enable(a)) => skill_hub_set_enabled(a, true),
+        Some(SkillHubCommand::Disable(a)) => skill_hub_set_enabled(a, false),
         None => Err(CliError::InvalidInput(
-            "usage: loom skill-hub <list|add|rm|diff|sync|collect>".into(),
+            "usage: loom skill-hub <list|add|rm|diff|sync|collect|group|group-rename|enable|disable>".into(),
         )),
     }
 }
@@ -1287,8 +1330,8 @@ fn skill_hub_list(args: &McpHubJsonArgs) -> Result<(), CliError> {
         println!("(empty)");
         return Ok(());
     }
-    println!("{:<22} {:<8} {:<24} {:<8} Sync", "Name", "Files", "Targets", "Enabled");
-    println!("{}", "-".repeat(96));
+    println!("{:<22} {:<14} {:<8} {:<24} {:<8} Sync", "Name", "Group", "Files", "Targets", "Enabled");
+    println!("{}", "-".repeat(110));
     for s in &overview.skills {
         let sync = s
             .states
@@ -1297,8 +1340,9 @@ fn skill_hub_list(args: &McpHubJsonArgs) -> Result<(), CliError> {
             .collect::<Vec<_>>()
             .join(" ");
         println!(
-            "{:<22} {:<8} {:<24} {:<8} {}",
+            "{:<22} {:<14} {:<8} {:<24} {:<8} {}",
             s.name,
+            s.group.as_deref().unwrap_or("-"),
             if s.dir_path.is_empty() { "-".to_string() } else { s.file_count.to_string() },
             s.targets.join(","),
             if s.enabled { "yes" } else { "no" },
@@ -1319,7 +1363,75 @@ fn skill_hub_add(args: &SkillHubAddArgs) -> Result<(), CliError> {
         !args.disabled,
     )
     .map_err(CliError::ToolExecFailed)?;
+    if let Some(group) = args.group.as_deref() {
+        let resolved_name = std::path::Path::new(&md_path)
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| args.name.trim().to_string());
+        skill_hub::skill_hub_set_group(&[resolved_name], Some(group)).map_err(CliError::ToolExecFailed)?;
+    }
     println!("Skill '{}' saved at {} (run `loom skill-hub sync` to fan out)", args.name.trim(), md_path);
+    Ok(())
+}
+
+fn skill_hub_group(args: &SkillHubGroupArgs) -> Result<(), CliError> {
+    let target_group = if args.clear {
+        None
+    } else {
+        args.set.as_deref()
+    };
+    let updated = skill_hub::skill_hub_set_group(&args.names, target_group).map_err(CliError::ToolExecFailed)?;
+    match target_group.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(g) => println!("Updated {} skill(s) into group '{}'.", updated, g),
+        None => println!("Cleared group on {} skill(s).", updated),
+    }
+    Ok(())
+}
+
+fn skill_hub_group_rename(args: &SkillHubGroupRenameArgs) -> Result<(), CliError> {
+    let next = if args.dissolve {
+        None
+    } else {
+        args.to.as_deref()
+    };
+    if !args.dissolve && next.map(str::trim).unwrap_or("").is_empty() {
+        return Err(CliError::InvalidInput(
+            "specify --to <NEW_GROUP> or --dissolve".into(),
+        ));
+    }
+    let updated = skill_hub::skill_hub_rename_group(&args.old_group, next)
+        .map_err(CliError::ToolExecFailed)?;
+    match next.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(g) => println!("Renamed group '{}' -> '{}' ({} skill(s) updated).", args.old_group.trim(), g, updated),
+        None => println!("Dissolved group '{}' ({} skill(s) moved to ungrouped).", args.old_group.trim(), updated),
+    }
+    Ok(())
+}
+
+fn skill_hub_set_enabled(args: &SkillHubEnableArgs, enabled: bool) -> Result<(), CliError> {
+    let mut target_names = args.names.clone();
+    if let Some(group_name) = args.group.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let overview = skill_hub::skill_hub_overview().map_err(CliError::ToolExecFailed)?;
+        for s in overview.skills {
+            if s.group.as_deref() == Some(group_name) && !target_names.contains(&s.name) {
+                target_names.push(s.name);
+            }
+        }
+    }
+    if target_names.is_empty() {
+        return Err(CliError::InvalidInput(
+            "provide skill names or --group <GROUP> matching at least one skill".into(),
+        ));
+    }
+    let updated = skill_hub::skill_hub_set_enabled_batch(&target_names, enabled)
+        .map_err(CliError::ToolExecFailed)?;
+    println!(
+        "{} {} skill(s) (updated {}, run `loom skill-hub sync` to take effect).",
+        if enabled { "Enabled" } else { "Disabled" },
+        target_names.len(),
+        updated
+    );
     Ok(())
 }
 
@@ -1808,6 +1920,42 @@ mod tests {
         fn template_add_missing_agent_rejects() {
             let err = Cli::try_parse_from(["loom", "template", "add", "--name", "t1"]).unwrap_err();
             assert!(err.kind() == clap::error::ErrorKind::MissingRequiredArgument);
+        }
+
+        #[test]
+        fn skill_hub_group_and_enable_commands() {
+            let cli = Cli::try_parse_from([
+                "loom", "skill-hub", "group", "s1", "s2", "--set", "Workflow",
+            ])
+            .unwrap();
+            assert!(matches!(
+                cli.command,
+                Some(AppCommand::SkillHub(SkillHubArgs {
+                    command: Some(SkillHubCommand::Group(_)),
+                }))
+            ));
+
+            let cli2 = Cli::try_parse_from([
+                "loom", "skill-hub", "group-rename", "Workflow", "--to", "Core",
+            ])
+            .unwrap();
+            assert!(matches!(
+                cli2.command,
+                Some(AppCommand::SkillHub(SkillHubArgs {
+                    command: Some(SkillHubCommand::GroupRename(_)),
+                }))
+            ));
+
+            let cli3 = Cli::try_parse_from([
+                "loom", "skill-hub", "disable", "--group", "Core",
+            ])
+            .unwrap();
+            assert!(matches!(
+                cli3.command,
+                Some(AppCommand::SkillHub(SkillHubArgs {
+                    command: Some(SkillHubCommand::Disable(_)),
+                }))
+            ));
         }
 
         #[test]

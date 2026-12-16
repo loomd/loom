@@ -222,6 +222,7 @@ describe("McpSkillConsolePage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     eventHandlers.clear();
+    window.localStorage.clear();
   });
 
   it("renders MCP & Skill hubs and isolates per-card force sync", async () => {
@@ -1087,6 +1088,251 @@ describe("McpSkillConsolePage", () => {
     expect(mockInvoke).toHaveBeenCalledWith("plugin_hub_delete", {
       name: "zcode-async",
       purgeExclusive: true,
+    });
+  });
+
+  it("defaults Skill Hub to compact view and supports search, status filters, and enabled/disabled sorting", async () => {
+    const mockInvoke = setupDefaultInvoke();
+    const multiSkillHub = {
+      hub_file: "~/.loom/skill-hub.json",
+      ledger_file: "~/.loom/skill-ledger.json",
+      skills_dir: "~/.loom/skills",
+      skills: [
+        {
+          name: "alpha-disabled",
+          dir_path: "~/.loom/skills/alpha-disabled",
+          skill_md_path: "~/.loom/skills/alpha-disabled/SKILL.md",
+          description: "Legacy workflow helper",
+          version: "0.1.0",
+          enabled: false,
+          targets: ["all"],
+          file_count: 1,
+          states: [{ agent: "zcode", state: "clean", detail: "" }],
+        },
+        {
+          name: "zeta-enabled",
+          dir_path: "~/.loom/skills/zeta-enabled",
+          skill_md_path: "~/.loom/skills/zeta-enabled/SKILL.md",
+          description: "Active release automation",
+          version: "1.2.0",
+          enabled: true,
+          targets: ["zcode"],
+          file_count: 3,
+          states: [{ agent: "zcode", state: "synced", detail: "" }],
+        },
+        {
+          name: "beta-conflict",
+          dir_path: "~/.loom/skills/beta-conflict",
+          skill_md_path: "~/.loom/skills/beta-conflict/SKILL.md",
+          description: "Needs manual conflict resolution",
+          version: "0.9.0",
+          enabled: true,
+          targets: ["zcode"],
+          file_count: 1,
+          states: [{ agent: "zcode", state: "conflict", detail: "drifted" }],
+        },
+      ],
+    };
+
+    const origImpl = mockInvoke.getMockImplementation() as
+      | ((cmd: string, args?: unknown) => Promise<unknown>)
+      | undefined;
+    mockInvoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "skill_hub_overview") return Promise.resolve(multiSkillHub);
+      return origImpl ? origImpl(cmd, args) : Promise.resolve(undefined);
+    });
+
+    const { container } = renderConsole(true);
+    await act(async () => {});
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Skill 技能" }));
+    });
+
+    // 默认紧凑视图 + 默认启用优先排序（已启用的 beta-conflict、zeta-enabled 在前，停用的 alpha-disabled 在后）
+    const getCardNames = () =>
+      Array.from(container.querySelectorAll(".ext-item-card .ext-card-name")).map((el) => el.textContent);
+
+    expect(container.querySelectorAll(".ext-item-card.is-compact").length).toBe(3);
+    expect(screen.queryByText(/来源: ~\/\.loom\/skills\/zeta-enabled/)).toBeNull();
+    expect(getCardNames()).toEqual(["beta-conflict", "zeta-enabled", "alpha-disabled"]);
+
+    // 切换排序为「停用优先」，alpha-disabled 排到第一位
+    const sortSelect = screen.getByLabelText("排序方式") as HTMLSelectElement;
+    await act(async () => {
+      fireEvent.change(sortSelect, { target: { value: "disabled-first" } });
+    });
+    expect(getCardNames()).toEqual(["alpha-disabled", "beta-conflict", "zeta-enabled"]);
+
+    // 点击单个紧凑行的展开按钮，原地展开全量扇出与源路径
+    const expandBtns = screen.getAllByRole("button", { name: "展开详情" });
+    await act(async () => {
+      fireEvent.click(expandBtns[0]);
+    });
+    expect(screen.getByText(/来源: ~\/\.loom\/skills\/alpha-disabled/)).toBeTruthy();
+
+    // 切换状态过滤胶囊「已停用」
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /已停用/ }));
+    });
+    expect(getCardNames()).toEqual(["alpha-disabled"]);
+
+    // 切回「全部」，再用搜索框过滤关键字并测试空结果重置
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^全部/ }));
+    });
+    const searchInput = screen.getByPlaceholderText("搜索名称、描述、插件或路径 (Ctrl+F)");
+    await act(async () => {
+      fireEvent.change(searchInput, { target: { value: "release" } });
+    });
+    expect(getCardNames()).toEqual(["zeta-enabled"]);
+
+    await act(async () => {
+      fireEvent.change(searchInput, { target: { value: "non-existent-skill" } });
+    });
+    expect(screen.getByText("没有匹配当前筛选条件的 Skill（共 3 项）")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "重置筛选" }));
+    });
+    expect(getCardNames()).toEqual(["alpha-disabled", "beta-conflict", "zeta-enabled"]);
+
+    // 切换到「详情」视图模式，所有卡片取消紧凑态并直接显示完整路径
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "详情" }));
+    });
+    expect(container.querySelectorAll(".ext-item-card.is-compact").length).toBe(0);
+    expect(screen.getByText(/来源: ~\/\.loom\/skills\/zeta-enabled/)).toBeTruthy();
+  });
+
+  it("supports custom Skill groups, group-level controls, modal assignment, and batch management", async () => {
+    const mockInvoke = setupDefaultInvoke();
+    const groupedSkillHub = {
+      hub_file: "~/.loom/skill-hub.json",
+      ledger_file: "~/.loom/skill-ledger.json",
+      skills_dir: "~/.loom/skills",
+      skills: [
+        {
+          name: "git-flow",
+          dir_path: "~/.loom/skills/git-flow",
+          skill_md_path: "~/.loom/skills/git-flow/SKILL.md",
+          description: "Git branching rules",
+          version: "1.0.0",
+          enabled: true,
+          targets: ["all"],
+          group: "Workflow",
+          file_count: 1,
+          states: [{ agent: "zcode", state: "synced", detail: "" }],
+        },
+        {
+          name: "solo-skill",
+          dir_path: "~/.loom/skills/solo-skill",
+          skill_md_path: "~/.loom/skills/solo-skill/SKILL.md",
+          description: "Standalone helper",
+          version: "0.2.0",
+          enabled: true,
+          targets: ["zcode"],
+          group: null,
+          file_count: 1,
+          states: [{ agent: "zcode", state: "synced", detail: "" }],
+        },
+      ],
+    };
+
+    const origImpl = mockInvoke.getMockImplementation() as
+      | ((cmd: string, args?: unknown) => Promise<unknown>)
+      | undefined;
+    mockInvoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "skill_hub_overview") return Promise.resolve(groupedSkillHub);
+      if (cmd === "skill_hub_upsert") return Promise.resolve("~/.loom/skills/solo-skill/SKILL.md");
+      if (cmd === "skill_hub_set_group") return Promise.resolve(1);
+      if (cmd === "skill_hub_rename_group") return Promise.resolve(1);
+      if (cmd === "skill_hub_set_enabled_batch") return Promise.resolve(1);
+      return origImpl ? origImpl(cmd, args) : Promise.resolve(undefined);
+    });
+
+    const { container } = renderConsole(true);
+    await act(async () => {});
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Skill 技能" }));
+    });
+
+    // 应渲染自定义分组与「未分组」区块
+    expect(container.querySelectorAll(".ext-skill-group-section").length).toBe(2);
+    expect(screen.getByRole("button", { name: "Workflow" })).toBeTruthy();
+
+    // 整组停用
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "全部停用" }));
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_set_enabled_batch", {
+      names: ["git-flow"],
+      enabled: false,
+    });
+
+    // 重命名分组
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "重命名" }));
+    });
+    const renameInput = container.querySelector(".ext-skill-group-rename-row input") as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(renameInput, { target: { value: "Core" } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "确认" }));
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_rename_group", {
+      oldGroup: "Workflow",
+      newGroup: "Core",
+    });
+
+    // 解散分组二次确认
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "解散分组" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "确认解散" }));
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_rename_group", {
+      oldGroup: "Workflow",
+      newGroup: null,
+    });
+
+    // 打开未分组 Skill 的「配置目标」弹窗并设置分组
+    const configButtons = screen.getAllByRole("button", { name: "配置目标" });
+    await act(async () => {
+      fireEvent.click(configButtons[1]);
+    });
+    const modalGroupInput = screen.getByPlaceholderText("输入或选择分组名，留空为未分组");
+    await act(async () => {
+      fireEvent.change(modalGroupInput, { target: { value: "Workflow" } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_set_group", {
+      names: ["solo-skill"],
+      group: "Workflow",
+    });
+
+    // 批量管理模式：勾选后移入新分组
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "批量管理" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("solo-skill"));
+    });
+    const batchGroupInput = screen.getByPlaceholderText("目标分组名...");
+    await act(async () => {
+      fireEvent.change(batchGroupInput, { target: { value: "Docs" } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "移入分组" }));
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_set_group", {
+      names: ["solo-skill"],
+      group: "Docs",
     });
   });
 });

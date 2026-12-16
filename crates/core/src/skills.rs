@@ -56,7 +56,8 @@ Templates define how to launch an agent/tool in the Loom workspace (parameters, 
 
 ### 5. Cross-Agent MCP, Skill & Plugin Hub
 - Manage MCP hub (`~/.loom/mcp.json`): `loom mcp-hub <list|add|rm|diff|sync|collect|probe>`
-- Manage Skill hub (`~/.loom/skills/`): `loom skill-hub <list|add|rm|diff|sync|collect>`
+- Manage Skill hub (`~/.loom/skills/`): `loom skill-hub <list|add|rm|diff|sync|collect|group|group-rename|enable|disable>`
+  - Supports custom groups via `--group <name>` on `add`, `loom skill-hub group <names...> --set <group>|--clear`, `group-rename <old> --to <new>|--dissolve`, and batch `enable`/`disable` by names or `--group`.
 - Manage Plugin hub (`~/.loom/plugins.json`): `loom plugin-hub <list|add|import|rm|diff|sync>`
 "#,
         LOOM_SKILL_VERSION
@@ -129,16 +130,23 @@ Skill 中转站真身目录位于 `./skills/<skill-name>/`，分发配置为 `./
 
 ### 2. 创建或更新 Skill
 - **方式 A（单文件快速创建）**：
-  `loom skill-hub add <name> --description "<适用场景描述>" --body "<Markdown 正文>" --target all`
+  `loom skill-hub add <name> --description "<适用场景描述>" --body "<Markdown 正文>" --target all [--group "<分组名>"]`
 - **方式 B（多文件完整 Skill，含 `references/` / `scripts/`）**：
   直接在 `./skills/<name>/` 下编写 `SKILL.md`（带 `name`、`description` frontmatter）及附属文件，再执行 `loom skill-hub list`（会自动纳管）或 `loom skill-hub add <name> --target all` 配置目标。
 - **方式 C（从现有目录导入）**：
-  `loom skill-hub add <name> --from <source_dir> --target all`
+  `loom skill-hub add <name> --from <source_dir> --target all [--group "<分组名>"]`
 
 ### 3. 同步、强覆与回收
 - 同步全部或指定条目：`loom skill-hub sync [--skill <name>] [--agent <agent>] --json`
 - 确认覆盖外部改动：`loom skill-hub sync --skill <name> --force`
 - 删除并从各 Agent 精确回收：`loom skill-hub rm <name>` 后执行 `loom skill-hub sync --skill <name>`
+
+### 4. 自定义分组与批量启停管理
+`loom skill-hub list --json` 返回的 `group` 字段表示自定义分组名（`null` 表示未分组，仅用于中转站整理与整组管理，不影响各 Agent 物理同步目录）：
+- 批量归入分组：`loom skill-hub group <skill1> <skill2> --set "<分组名>"`
+- 批量移出分组：`loom skill-hub group <skill1> <skill2> --clear`
+- 重命名或解散分组：`loom skill-hub group-rename "<旧分组名>" --to "<新分组名>"`（或 `--dissolve` 解散为未分组）
+- 批量启用或停用（按名称或整组）：`loom skill-hub enable --group "<分组名>"` / `loom skill-hub disable --group "<分组名>"`（或直接传 `<skill1> <skill2>`，修改后运行 `loom skill-hub sync` 生效）
 
 ---
 

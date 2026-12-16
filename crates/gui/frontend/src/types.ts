@@ -452,6 +452,7 @@ export interface HubSkillView {
   version: string | null;
   enabled: boolean;
   targets: string[];
+  group?: string | null;
   file_count: number;
   states: AgentSyncState[];
 }

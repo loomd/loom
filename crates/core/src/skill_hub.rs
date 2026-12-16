@@ -30,6 +30,8 @@ pub struct HubSkillEntry {
     pub enabled: bool,
     #[serde(default = "default_targets")]
     pub targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -45,6 +47,7 @@ impl Default for HubSkillEntry {
         Self {
             enabled: true,
             targets: default_targets(),
+            group: None,
         }
     }
 }
@@ -417,6 +420,7 @@ pub struct HubSkillView {
     pub version: Option<String>,
     pub enabled: bool,
     pub targets: Vec<String>,
+    pub group: Option<String>,
     pub file_count: usize,
     pub states: Vec<AgentSyncState>,
 }
@@ -467,6 +471,7 @@ pub fn skill_hub_overview() -> Result<SkillHubOverview, String> {
                         version,
                         enabled: ent.enabled,
                         targets: ent.targets.clone(),
+                        group: ent.group.clone(),
                         file_count: count_dir_files(&dir),
                         states,
                     }
@@ -479,6 +484,7 @@ pub fn skill_hub_overview() -> Result<SkillHubOverview, String> {
                     version: None,
                     enabled: false,
                     targets: Vec::new(),
+                    group: None,
                     file_count: 0,
                     states,
                 },
@@ -694,9 +700,93 @@ pub fn skill_hub_upsert(
     }
 
     let mut hub = load_skill_hub()?;
-    hub.skills.insert(name, HubSkillEntry { enabled, targets });
+    let existing_group = hub.skills.get(&name).and_then(|e| e.group.clone());
+    hub.skills.insert(
+        name,
+        HubSkillEntry {
+            enabled,
+            targets,
+            group: existing_group,
+        },
+    );
     save_skill_hub(&hub)?;
     Ok(md_path.to_string_lossy().to_string())
+}
+
+fn normalize_skill_group(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(raw_str) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw_str.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().any(|c| c.is_control()) || trimmed.chars().count() > 64 {
+        return Err("Skill group name must be 1..64 printable characters".to_string());
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+/// 批量设置或清空 Skill 中转站条目的自定义分组（不影响目录与同步台账）。
+pub fn skill_hub_set_group(names: &[String], group: Option<&str>) -> Result<usize, String> {
+    let next_group = normalize_skill_group(group)?;
+    let mut hub = load_skill_hub()?;
+    reconcile_disk_skills(&mut hub)?;
+    let mut updated = 0usize;
+    for raw in names {
+        let name = validate_skill_name(raw)?;
+        if let Some(entry) = hub.skills.get_mut(&name) {
+            if entry.group != next_group {
+                entry.group = next_group.clone();
+                updated += 1;
+            }
+        }
+    }
+    if updated > 0 {
+        save_skill_hub(&hub)?;
+    }
+    Ok(updated)
+}
+
+/// 重命名或解散（`new_group = None`）Skill 中转站自定义分组。
+pub fn skill_hub_rename_group(old_group: &str, new_group: Option<&str>) -> Result<usize, String> {
+    let old_trimmed = old_group.trim();
+    if old_trimmed.is_empty() {
+        return Ok(0);
+    }
+    let next_group = normalize_skill_group(new_group)?;
+    let mut hub = load_skill_hub()?;
+    let mut updated = 0usize;
+    for entry in hub.skills.values_mut() {
+        if entry.group.as_deref() == Some(old_trimmed) && entry.group != next_group {
+            entry.group = next_group.clone();
+            updated += 1;
+        }
+    }
+    if updated > 0 {
+        save_skill_hub(&hub)?;
+    }
+    Ok(updated)
+}
+
+/// 批量设置 Skill 中转站条目的启用状态（支持整组启停或勾选批量启停）。
+pub fn skill_hub_set_enabled_batch(names: &[String], enabled: bool) -> Result<usize, String> {
+    let mut hub = load_skill_hub()?;
+    reconcile_disk_skills(&mut hub)?;
+    let mut updated = 0usize;
+    for raw in names {
+        let name = validate_skill_name(raw)?;
+        if let Some(entry) = hub.skills.get_mut(&name) {
+            if entry.enabled != enabled {
+                entry.enabled = enabled;
+                updated += 1;
+            }
+        }
+    }
+    if updated > 0 {
+        save_skill_hub(&hub)?;
+    }
+    Ok(updated)
 }
 
 /// 从中转站删除 Skill（同步删掉 `~/.loom/skills/<name>` 与 metadata，台账快照保留待下次 sync 回收）。
@@ -1139,7 +1229,14 @@ pub fn skill_hub_collect() -> Result<HubCollectReport, String> {
     for (name, (_, src_dir, origin)) in pending {
         copy_skill_dir_atomic(&src_dir, &skills_root, &name)?;
         let targets = origin.iter().map(|(a, _)| a.clone()).collect();
-        hub.skills.insert(name.clone(), HubSkillEntry { enabled: true, targets });
+        hub.skills.insert(
+            name.clone(),
+            HubSkillEntry {
+                enabled: true,
+                targets,
+                group: None,
+            },
+        );
         let snaps = ledger.snapshots.entry(name.clone()).or_default();
         for (agent, fp) in origin {
             snaps.insert(agent, fp);
@@ -1405,5 +1502,39 @@ mod tests {
         // Second run is a no-op
         assert_eq!(migrate_legacy_global_skills().unwrap(), 0);
         std::env::remove_var("LOOM_CONFIG_PATH");
+    }
+
+    #[test]
+    fn test_skill_hub_groups_and_batch_enabled() {
+        let _guard = crate::ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let _sb = SkillSandbox::new("groups");
+
+        skill_hub_upsert("git-flow", Some("Git workflow"), Some("# Git"), None, vec!["all".into()], true).unwrap();
+        skill_hub_upsert("ui-polish", Some("UI polish"), Some("# UI"), None, vec!["all".into()], true).unwrap();
+
+        // 设置分组并验证 upsert 保留既有分组
+        let changed = skill_hub_set_group(&["git-flow".into(), "ui-polish".into()], Some("Workflow")).unwrap();
+        assert_eq!(changed, 2);
+
+        skill_hub_upsert("git-flow", None, None, None, vec!["zcode".into()], true).unwrap();
+        let overview = skill_hub_overview().unwrap();
+        let git_view = overview.skills.iter().find(|s| s.name == "git-flow").unwrap();
+        assert_eq!(git_view.group.as_deref(), Some("Workflow"));
+        assert_eq!(git_view.targets, vec!["zcode".to_string()]);
+
+        // 重命名分组
+        assert_eq!(skill_hub_rename_group("Workflow", Some("Core")).unwrap(), 2);
+        let overview = skill_hub_overview().unwrap();
+        assert!(overview.skills.iter().all(|s| s.group.as_deref() == Some("Core")));
+
+        // 批量停用与启用
+        assert_eq!(skill_hub_set_enabled_batch(&["git-flow".into(), "ui-polish".into()], false).unwrap(), 2);
+        let overview = skill_hub_overview().unwrap();
+        assert!(overview.skills.iter().all(|s| !s.enabled));
+
+        // 解散分组
+        assert_eq!(skill_hub_rename_group("Core", None).unwrap(), 2);
+        let overview = skill_hub_overview().unwrap();
+        assert!(overview.skills.iter().all(|s| s.group.is_none()));
     }
 }

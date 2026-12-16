@@ -788,6 +788,9 @@ describe("api - File Explorer", () => {
       skillHubDelete,
       skillHubSync,
       skillHubCollect,
+      skillHubSetGroup,
+      skillHubRenameGroup,
+      skillHubSetEnabledBatch,
     } = await import("../api");
 
     mockInvoke.mockResolvedValueOnce({ hub_file: "", ledger_file: "", skills_dir: "", skills: [] });
@@ -816,6 +819,18 @@ describe("api - File Explorer", () => {
     mockInvoke.mockResolvedValueOnce({ imported: 1, names: ["s"], skipped_existing: 0, skipped_disabled: 0, conflicts: 0, failed: 0 });
     await skillHubCollect();
     expect(mockInvoke).toHaveBeenCalledWith("skill_hub_collect");
+
+    mockInvoke.mockResolvedValueOnce(2);
+    await skillHubSetGroup(["a", "b"], "Workflow");
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_set_group", { names: ["a", "b"], group: "Workflow" });
+
+    mockInvoke.mockResolvedValueOnce(2);
+    await skillHubRenameGroup("Workflow", "Core");
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_rename_group", { oldGroup: "Workflow", newGroup: "Core" });
+
+    mockInvoke.mockResolvedValueOnce(2);
+    await skillHubSetEnabledBatch(["a", "b"], false);
+    expect(mockInvoke).toHaveBeenCalledWith("skill_hub_set_enabled_batch", { names: ["a", "b"], enabled: false });
   });
 
   it("mcpRegistry API helpers call expected Tauri commands", async () => {

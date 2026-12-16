@@ -2858,6 +2858,34 @@ async fn skill_hub_collect() -> Result<loom_core::mcp_hub::HubCollectReport, Str
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn skill_hub_set_group(names: Vec<String>, group: Option<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        loom_core::skill_hub::skill_hub_set_group(&names, group.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn skill_hub_rename_group(old_group: String, new_group: Option<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        loom_core::skill_hub::skill_hub_rename_group(&old_group, new_group.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn skill_hub_set_enabled_batch(names: Vec<String>, enabled: bool) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        loom_core::skill_hub::skill_hub_set_enabled_batch(&names, enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 // ─── Plugin 中转站 (plugin_hub, spec 107) ──────────────────────────
 
 #[tauri::command]
@@ -3555,6 +3583,9 @@ fn main() {
             skill_hub_diff,
             skill_hub_sync,
             skill_hub_collect,
+            skill_hub_set_group,
+            skill_hub_rename_group,
+            skill_hub_set_enabled_batch,
             plugin_hub_overview,
             plugin_hub_get,
             plugin_hub_upsert,

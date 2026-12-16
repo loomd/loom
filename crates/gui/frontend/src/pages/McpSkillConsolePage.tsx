@@ -37,6 +37,9 @@ import {
   skillHubDelete,
   skillHubSync,
   skillHubCollect,
+  skillHubSetGroup,
+  skillHubRenameGroup,
+  skillHubSetEnabledBatch,
   pluginHubOverview,
   pluginHubGet,
   pluginHubUpsert,
@@ -152,6 +155,74 @@ function summarizeHubStates(items: { states: AgentSyncState[] }[]) {
     }
   }
   return { total: items.length, conflicts, pending };
+}
+
+type SkillHubFilterStatus = 'all' | 'enabled' | 'disabled' | 'attention';
+type SkillHubSortBy = 'enabled-first' | 'disabled-first' | 'issues-first' | 'name-asc' | 'name-desc';
+type SkillHubViewMode = 'compact' | 'detailed';
+type SkillHubGroupBy = 'custom' | 'none';
+
+const SKILL_HUB_VIEW_KEY = 'loom.ext.skillHub.viewMode';
+const SKILL_HUB_SORT_KEY = 'loom.ext.skillHub.sortBy';
+const SKILL_HUB_GROUP_BY_KEY = 'loom.ext.skillHub.groupBy';
+
+function readStoredSkillGroupBy(): SkillHubGroupBy {
+  try {
+    const raw = window.localStorage.getItem(SKILL_HUB_GROUP_BY_KEY);
+    if (raw === 'custom' || raw === 'none') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'custom';
+}
+
+function readStoredSkillViewMode(): SkillHubViewMode {
+  try {
+    const raw = window.localStorage.getItem(SKILL_HUB_VIEW_KEY);
+    if (raw === 'compact' || raw === 'detailed') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'compact';
+}
+
+function readStoredSkillSortBy(): SkillHubSortBy {
+  try {
+    const raw = window.localStorage.getItem(SKILL_HUB_SORT_KEY);
+    if (
+      raw === 'enabled-first' ||
+      raw === 'disabled-first' ||
+      raw === 'issues-first' ||
+      raw === 'name-asc' ||
+      raw === 'name-desc'
+    ) {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'enabled-first';
+}
+
+function summarizeSkillStates(skill: HubSkillView) {
+  let conflicts = 0;
+  let pending = 0;
+  let synced = 0;
+  let clean = 0;
+  for (const st of skill.states) {
+    if (st.state === 'conflict' || st.state === 'env_missing' || st.state === 'invalid') {
+      conflicts += 1;
+    } else if (st.state === 'pending' || st.state === 'pending_update' || st.state === 'pending_remove') {
+      pending += 1;
+    } else if (st.state === 'synced') {
+      synced += 1;
+    } else if (st.state === 'clean') {
+      clean += 1;
+    }
+  }
+  const activeCount = skill.states.length - clean;
+  const needsAttention = skill.dir_path === '' || conflicts > 0 || pending > 0;
+  return { conflicts, pending, synced, activeCount, needsAttention };
 }
 
 function ConsoleModalShell({
@@ -602,15 +673,17 @@ interface SkillHubDraft {
   skill?: HubSkillView;
 }
 
-/** Skill 中转站配置弹窗（spec 095-087h）：新增时支持填写描述与初始正文；编辑目标仅更新 targets/enabled，不动已有正文。 */
+/** Skill 中转站配置弹窗（spec 095-087h / 109）：新增时支持填写描述与初始正文；编辑目标更新 targets/enabled/group，不动已有正文。 */
 function HubSkillModal({
   draft,
   agents,
+  availableGroups,
   onClose,
   onSaved,
 }: {
   draft: SkillHubDraft;
   agents: string[];
+  availableGroups: string[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -621,6 +694,7 @@ function HubSkillModal({
   const [body, setBody] = useState('');
   const [targets, setTargets] = useState<string[]>(draft.skill ? draft.skill.targets : ['all']);
   const [enabled, setEnabled] = useState(draft.skill?.enabled ?? true);
+  const [group, setGroup] = useState(draft.skill?.group ?? '');
   const [saving, setSaving] = useState(false);
 
   const toggleTarget = (agent: string) => {
@@ -650,6 +724,11 @@ function HubSkillModal({
       } else {
         // 配置目标模式传 null, null，绝不覆盖已有 SKILL.md 与附属文件。
         await skillHubUpsert(trimmedName, targets, enabled, null, null);
+      }
+      const prevGroup = (draft.skill?.group ?? '').trim() || null;
+      const nextGroup = group.trim() || null;
+      if (nextGroup !== prevGroup) {
+        await skillHubSetGroup([trimmedName], nextGroup);
       }
       onSaved();
     } catch (e) {
@@ -697,6 +776,42 @@ function HubSkillModal({
           </div>
         </>
       )}
+      <div className="form-group">
+        <label className="form-label">{t('console.skillHub.group.field')}</label>
+        <input
+          className="input"
+          list="ext-skill-modal-group-list"
+          value={group}
+          placeholder={t('console.skillHub.group.placeholder')}
+          onChange={(e) => setGroup(e.target.value)}
+        />
+        <datalist id="ext-skill-modal-group-list">
+          {availableGroups.map((g) => (
+            <option key={g} value={g} />
+          ))}
+        </datalist>
+        {(availableGroups.length > 0 || group.trim().length > 0) && (
+          <div className="ext-chip-wrap" style={{ marginTop: 6 }}>
+            <button
+              type="button"
+              className={`ext-target-chip ${!group.trim() ? 'active' : ''}`}
+              onClick={() => setGroup('')}
+            >
+              {t('console.skillHub.group.ungrouped')}
+            </button>
+            {availableGroups.map((g) => (
+              <button
+                key={g}
+                type="button"
+                className={`ext-target-chip ${group.trim() === g ? 'active' : ''}`}
+                onClick={() => setGroup(g)}
+              >
+                {g}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       <HubTargetChips agents={agents} targets={targets} onToggle={toggleTarget} />
       <label className="ext-toggle-row">
         <span>{t('console.hub.enabledLabel')}</span>
@@ -1113,12 +1228,29 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
   const [hubSyncing, setHubSyncing] = useState(false);
   const [hubCollecting, setHubCollecting] = useState(false);
   const [armedHub, setArmedHub] = useState<string | null>(null);
-  // Skill 中转站（spec 095-087h）
+  // Skill 中转站（spec 095-087h / 108）
   const [skillHub, setSkillHub] = useState<SkillHubOverview | null>(null);
   const [skillHubDraft, setSkillHubDraft] = useState<SkillHubDraft | null>(null);
   const [skillHubSyncing, setSkillHubSyncing] = useState(false);
   const [skillHubCollecting, setSkillHubCollecting] = useState(false);
   const [armedSkillHub, setArmedSkillHub] = useState<string | null>(null);
+  const [skillSearch, setSkillSearch] = useState('');
+  const [skillFilterStatus, setSkillFilterStatus] = useState<SkillHubFilterStatus>('all');
+  const [skillFilterGroup, setSkillFilterGroup] = useState<string>('all');
+  const [skillFilterPlugin, setSkillFilterPlugin] = useState<string>('all');
+  const [skillFilterTarget, setSkillFilterTarget] = useState<string>('all');
+  const [skillSortBy, setSkillSortBy] = useState<SkillHubSortBy>(readStoredSkillSortBy);
+  const [skillViewMode, setSkillViewMode] = useState<SkillHubViewMode>(readStoredSkillViewMode);
+  const [skillGroupBy, setSkillGroupBy] = useState<SkillHubGroupBy>(readStoredSkillGroupBy);
+  const [expandedHubSkills, setExpandedHubSkills] = useState<Record<string, boolean>>({});
+  const [collapsedSkillGroups, setCollapsedSkillGroups] = useState<Record<string, boolean>>({});
+  const [renamingSkillGroup, setRenamingSkillGroup] = useState<{ oldName: string; value: string } | null>(null);
+  const [armedDissolveGroup, setArmedDissolveGroup] = useState<string | null>(null);
+  const [skillBatchMode, setSkillBatchMode] = useState(false);
+  const [selectedHubSkills, setSelectedHubSkills] = useState<string[]>([]);
+  const [batchGroupInput, setBatchGroupInput] = useState('');
+  const [batchBusy, setBatchBusy] = useState(false);
+  const skillSearchInputRef = useRef<HTMLInputElement | null>(null);
   // Plugin 中转站（spec 107）
   const [pluginHub, setPluginHub] = useState<PluginHubOverview | null>(null);
   const [pluginHubDraft, setPluginHubDraft] = useState<PluginHubDraft | null>(null);
@@ -1638,15 +1770,16 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
 
   // 确认态 3 秒自动解除；解除只靠超时或再次点击，不再用 onMouseLeave（误触来源）。
   useEffect(() => {
-    if (!armedHub && !armedSkillHub && !armedPluginHub && !armedDelete) return;
+    if (!armedHub && !armedSkillHub && !armedPluginHub && !armedDelete && !armedDissolveGroup) return;
     const timer = setTimeout(() => {
       setArmedHub(null);
       setArmedSkillHub(null);
       setArmedPluginHub(null);
       setArmedDelete(null);
+      setArmedDissolveGroup(null);
     }, 3000);
     return () => clearTimeout(timer);
-  }, [armedHub, armedSkillHub, armedPluginHub, armedDelete]);
+  }, [armedHub, armedSkillHub, armedPluginHub, armedDelete, armedDissolveGroup]);
 
   const renderNote = (row: AgentMcpStatus) => {
     if (!row.note_code) return null;
@@ -1685,6 +1818,334 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
     }
     return { mcpToPlugins: mMap, skillToPlugins: sMap };
   }, [pluginHub]);
+
+  const handleSkillViewModeChange = useCallback((mode: SkillHubViewMode) => {
+    setSkillViewMode(mode);
+    try {
+      window.localStorage.setItem(SKILL_HUB_VIEW_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleSkillSortChange = useCallback((sort: SkillHubSortBy) => {
+    setSkillSortBy(sort);
+    try {
+      window.localStorage.setItem(SKILL_HUB_SORT_KEY, sort);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleSkillGroupByChange = useCallback((mode: SkillHubGroupBy) => {
+    setSkillGroupBy(mode);
+    try {
+      window.localStorage.setItem(SKILL_HUB_GROUP_BY_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const toggleHubSkillExpanded = useCallback((name: string) => {
+    setExpandedHubSkills((prev) => ({ ...prev, [name]: !prev[name] }));
+  }, []);
+
+  const toggleSkillGroupCollapsed = useCallback((groupKey: string) => {
+    setCollapsedSkillGroups((prev) => ({ ...prev, [groupKey]: !prev[groupKey] }));
+  }, []);
+
+  const toggleSelectedHubSkill = useCallback((name: string) => {
+    setSelectedHubSkills((prev) =>
+      prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name],
+    );
+  }, []);
+
+  const resetSkillHubFilters = useCallback(() => {
+    setSkillSearch('');
+    setSkillFilterStatus('all');
+    setSkillFilterGroup('all');
+    setSkillFilterPlugin('all');
+    setSkillFilterTarget('all');
+  }, []);
+
+  useEffect(() => {
+    if (!active || rightView !== 'console' || tab !== 'skill' || skillAgent !== 'hub') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+        const targetEl = e.target as HTMLElement | null;
+        if (targetEl?.closest('.xterm, .monaco-editor')) return;
+        const input = skillSearchInputRef.current;
+        if (!input) return;
+        e.preventDefault();
+        input.focus();
+        input.select();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [active, rightView, tab, skillAgent]);
+
+  const {
+    skillHubStats,
+    skillGroupOptions,
+    skillPluginOptions,
+    skillTargetOptions,
+    filteredHubSkills,
+    hasActiveSkillFilters,
+    groupedHubSections,
+    isGroupedSkillView,
+  } = useMemo(() => {
+    const all = skillHub?.skills ?? [];
+    let enabledCount = 0;
+    let disabledCount = 0;
+    let attentionCount = 0;
+    const groupSet = new Set<string>();
+    const pluginSet = new Set<string>();
+    const targetSet = new Set<string>();
+    for (const row of skills ?? []) {
+      if (row.editable) targetSet.add(row.agent);
+    }
+    for (const s of all) {
+      if (s.enabled) enabledCount += 1;
+      else disabledCount += 1;
+      if (summarizeSkillStates(s).needsAttention) attentionCount += 1;
+      const g = s.group?.trim();
+      if (g) groupSet.add(g);
+      for (const p of skillToPlugins.get(s.name) ?? []) pluginSet.add(p);
+      for (const tgt of s.targets) {
+        if (tgt && tgt !== 'all') targetSet.add(tgt);
+      }
+    }
+
+    const tokens = skillSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const filtered = all.filter((s) => {
+      const summary = summarizeSkillStates(s);
+      if (skillFilterStatus === 'enabled' && !s.enabled) return false;
+      if (skillFilterStatus === 'disabled' && s.enabled) return false;
+      if (skillFilterStatus === 'attention' && !summary.needsAttention) return false;
+
+      const groupName = s.group?.trim() ?? '';
+      if (skillFilterGroup === '__ungrouped__' && groupName) return false;
+      if (skillFilterGroup !== 'all' && skillFilterGroup !== '__ungrouped__' && groupName !== skillFilterGroup) {
+        return false;
+      }
+
+      const plugins = skillToPlugins.get(s.name) ?? [];
+      if (skillFilterPlugin === '__standalone__' && plugins.length > 0) return false;
+      if (skillFilterPlugin !== 'all' && skillFilterPlugin !== '__standalone__' && !plugins.includes(skillFilterPlugin)) {
+        return false;
+      }
+
+      if (skillFilterTarget !== 'all') {
+        const matchesTarget =
+          s.targets.includes('all') ||
+          s.targets.includes(skillFilterTarget) ||
+          s.states.some((st) => st.agent === skillFilterTarget && st.state !== 'clean');
+        if (!matchesTarget) return false;
+      }
+
+      if (tokens.length > 0) {
+        const haystack = [
+          s.name,
+          s.description ?? '',
+          s.group ?? '',
+          s.dir_path,
+          s.targets.join(' '),
+          plugins.join(' '),
+        ]
+          .join(' ')
+          .toLowerCase();
+        for (const tok of tokens) {
+          if (!haystack.includes(tok)) return false;
+        }
+      }
+      return true;
+    });
+
+    const sorted = [...filtered].sort((a, b) => {
+      if (skillSortBy === 'enabled-first') {
+        if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      }
+      if (skillSortBy === 'disabled-first') {
+        if (a.enabled !== b.enabled) return a.enabled ? 1 : -1;
+        return a.name.localeCompare(b.name);
+      }
+      if (skillSortBy === 'issues-first') {
+        const sa = summarizeSkillStates(a);
+        const sb = summarizeSkillStates(b);
+        const rankA = a.dir_path === '' || sa.conflicts > 0 ? 0 : sa.pending > 0 ? 1 : 2;
+        const rankB = b.dir_path === '' || sb.conflicts > 0 ? 0 : sb.pending > 0 ? 1 : 2;
+        if (rankA !== rankB) return rankA - rankB;
+        if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      }
+      if (skillSortBy === 'name-desc') {
+        return b.name.localeCompare(a.name);
+      }
+      return a.name.localeCompare(b.name);
+    });
+
+    const groupOpts = Array.from(groupSet).sort((a, b) => a.localeCompare(b));
+    const useGrouped = skillGroupBy === 'custom' && groupOpts.length > 0;
+    const sections: {
+      key: string;
+      label: string;
+      isNamed: boolean;
+      skills: HubSkillView[];
+      enabledCount: number;
+    }[] = [];
+
+    if (useGrouped) {
+      const byGroup = new Map<string, HubSkillView[]>();
+      const ungrouped: HubSkillView[] = [];
+      for (const item of sorted) {
+        const g = item.group?.trim();
+        if (g) {
+          const list = byGroup.get(g) ?? [];
+          list.push(item);
+          byGroup.set(g, list);
+        } else {
+          ungrouped.push(item);
+        }
+      }
+      for (const gName of Array.from(byGroup.keys()).sort((a, b) => a.localeCompare(b))) {
+        const list = byGroup.get(gName)!;
+        sections.push({
+          key: gName,
+          label: gName,
+          isNamed: true,
+          skills: list,
+          enabledCount: list.filter((x) => x.enabled).length,
+        });
+      }
+      if (ungrouped.length > 0) {
+        sections.push({
+          key: '__ungrouped__',
+          label: '',
+          isNamed: false,
+          skills: ungrouped,
+          enabledCount: ungrouped.filter((x) => x.enabled).length,
+        });
+      }
+    }
+
+    return {
+      skillHubStats: {
+        total: all.length,
+        enabled: enabledCount,
+        disabled: disabledCount,
+        attention: attentionCount,
+      },
+      skillGroupOptions: groupOpts,
+      skillPluginOptions: Array.from(pluginSet).sort((a, b) => a.localeCompare(b)),
+      skillTargetOptions: Array.from(targetSet).sort((a, b) => a.localeCompare(b)),
+      filteredHubSkills: sorted,
+      hasActiveSkillFilters:
+        tokens.length > 0 ||
+        skillFilterStatus !== 'all' ||
+        skillFilterGroup !== 'all' ||
+        skillFilterPlugin !== 'all' ||
+        skillFilterTarget !== 'all',
+      groupedHubSections: sections,
+      isGroupedSkillView: useGrouped,
+    };
+  }, [
+    skillHub,
+    skills,
+    skillToPlugins,
+    skillSearch,
+    skillFilterStatus,
+    skillFilterGroup,
+    skillFilterPlugin,
+    skillFilterTarget,
+    skillSortBy,
+    skillGroupBy,
+  ]);
+
+  const handleBatchAssignGroup = useCallback(
+    async (names: string[], nextGroup: string | null) => {
+      if (names.length === 0 || batchBusy) return;
+      setBatchBusy(true);
+      try {
+        const updated = await skillHubSetGroup(names, nextGroup);
+        toast.success(t('console.skillHub.group.msgUpdated', { count: String(updated) }));
+        setSelectedHubSkills([]);
+        if (nextGroup) setBatchGroupInput('');
+        await loadSkillHub();
+      } catch (e) {
+        toast.error(String(e));
+      } finally {
+        setBatchBusy(false);
+      }
+    },
+    [batchBusy, loadSkillHub, t, toast],
+  );
+
+  const handleBatchSetEnabled = useCallback(
+    async (names: string[], enabled: boolean) => {
+      if (names.length === 0 || batchBusy) return;
+      setBatchBusy(true);
+      try {
+        const updated = await skillHubSetEnabledBatch(names, enabled);
+        toast.success(t('console.skillHub.group.msgBatchEnabled', { count: String(updated) }));
+        await loadSkillHub();
+      } catch (e) {
+        toast.error(String(e));
+      } finally {
+        setBatchBusy(false);
+      }
+    },
+    [batchBusy, loadSkillHub, t, toast],
+  );
+
+  const handleCommitRenameGroup = useCallback(async () => {
+    if (!renamingSkillGroup || batchBusy) return;
+    const trimmed = renamingSkillGroup.value.trim();
+    if (!trimmed || trimmed === renamingSkillGroup.oldName) {
+      setRenamingSkillGroup(null);
+      return;
+    }
+    setBatchBusy(true);
+    try {
+      await skillHubRenameGroup(renamingSkillGroup.oldName, trimmed);
+      toast.success(
+        t('console.skillHub.group.msgRenamed', {
+          from: renamingSkillGroup.oldName,
+          to: trimmed,
+        }),
+      );
+      setRenamingSkillGroup(null);
+      await loadSkillHub();
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setBatchBusy(false);
+    }
+  }, [batchBusy, loadSkillHub, renamingSkillGroup, t, toast]);
+
+  const handleDissolveSkillGroup = useCallback(
+    async (groupName: string) => {
+      if (batchBusy) return;
+      if (armedDissolveGroup !== groupName) {
+        setArmedDissolveGroup(groupName);
+        return;
+      }
+      setArmedDissolveGroup(null);
+      setBatchBusy(true);
+      try {
+        await skillHubRenameGroup(groupName, null);
+        toast.success(t('console.skillHub.group.msgDissolved', { name: groupName }));
+        if (skillFilterGroup === groupName) setSkillFilterGroup('all');
+        await loadSkillHub();
+      } catch (e) {
+        toast.error(String(e));
+      } finally {
+        setBatchBusy(false);
+      }
+    },
+    [armedDissolveGroup, batchBusy, loadSkillHub, skillFilterGroup, t, toast],
+  );
 
   const openStore = () => {
     setOpenedStoreSnapshot(storeSnapshotRef.current);
@@ -2337,98 +2798,567 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
                     onCollect={handleSkillHubCollect}
                     onSync={() => handleSkillHubSync(false, null)}
                   />
-                  {skillHub.skills.length === 0 && (
-                    <div className="ext-empty-card">{t('console.skillHub.empty')}</div>
-                  )}
-                  {skillHub.skills.map((s) => {
-                    const hasConflict = s.states.some((st) => st.state === 'conflict');
-                    const isOrphan = s.dir_path === '';
-                    return (
-                      <div
-                        key={s.name}
-                        className={`ext-item-card ${hasConflict ? 'has-conflict' : ''} ${!s.enabled ? 'is-disabled' : ''}`}
-                      >
-                        <div className="ext-card-head">
-                          <div className="ext-card-title-block">
-                            <div className="ext-card-title-row">
-                              <span className="ext-card-name">{s.name}</span>
-                              {isOrphan ? (
-                                <span className="ext-badge warn">{t('console.hub.deletedBadge')}</span>
-                              ) : (
-                                <>
-                                  <span className={`ext-badge ${s.enabled ? 'ok' : 'warn'}`}>
-                                    {s.enabled ? t('console.enabled') : t('console.disabled')}
-                                  </span>
-                                  {s.version && <span className="ext-badge">v{s.version}</span>}
-                                  {s.file_count > 1 && (
-                                    <span className="ext-badge">
-                                      {t('console.skillHub.files', { count: String(s.file_count) })}
-                                    </span>
-                                  )}
-                                </>
-                              )}
-                              <span className="ext-badge">
-                                {t('console.hub.targets')}: {s.targets.join(', ')}
-                              </span>
-                              {(skillToPlugins.get(s.name)?.length ?? 0) > 0 && (
-                                <span className="ext-badge sky">
-                                  {t('console.pluginHub.belongsTo', { names: skillToPlugins.get(s.name)!.join(', ') })}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <div className="ext-card-actions">
-                            {hasConflict && (
-                              <button
-                                type="button"
-                                className={`ext-act-btn is-armed ${armedSkillHub === `force:${s.name}` ? 'is-danger-armed' : ''}`}
-                                onClick={() => handleSkillHubForce(s)}
-                              >
-                                {armedSkillHub === `force:${s.name}` ? t('console.hub.forceConfirm') : t('console.hub.force')}
-                              </button>
-                            )}
-                            {!isOrphan && (
-                              <button
-                                type="button"
-                                className="ext-act-btn"
-                                onClick={() => setSkillHubDraft({ mode: 'edit', skill: s })}
-                              >
-                                {t('console.skillHub.configure')}
-                              </button>
-                            )}
-                            {!isOrphan && s.dir_path && (
-                              <button
-                                type="button"
-                                className="ext-act-btn"
-                                onClick={() =>
-                                  setSkillInspector({
-                                    scopeLabel: 'Skill Hub',
-                                    dirPath: s.dir_path,
-                                  })
-                                }
-                              >
-                                {t('console.skill.inspect')}
-                              </button>
-                            )}
+                  {skillHub.skills.length > 0 && (
+                    <div className="ext-skill-controls">
+                      <div className="ext-skill-search-row">
+                        <div className="ext-skill-search-wrap">
+                          <svg
+                            className="ext-skill-search-icon"
+                            width="13"
+                            height="13"
+                            viewBox="0 0 16 16"
+                            aria-hidden="true"
+                          >
+                            <circle cx="7" cy="7" r="4.6" stroke="currentColor" strokeWidth="1.5" fill="none" />
+                            <path d="M10.6 10.6 L14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                          </svg>
+                          <input
+                            ref={skillSearchInputRef}
+                            type="text"
+                            className="input ext-skill-search-input"
+                            value={skillSearch}
+                            placeholder={t('console.skillHub.searchPlaceholder')}
+                            aria-label={t('console.skillHub.searchPlaceholder')}
+                            onChange={(e) => setSkillSearch(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape' && skillSearch) {
+                                e.preventDefault();
+                                setSkillSearch('');
+                              }
+                            }}
+                          />
+                          {skillSearch && (
                             <button
                               type="button"
-                              className={`ext-act-btn is-armed ${armedSkillHub === `del:${s.name}` ? 'is-danger-armed' : ''}`}
-                              onClick={() => handleSkillHubDelete(s)}
+                              className="ext-skill-search-clear"
+                              title={t('console.skillHub.clearSearch')}
+                              aria-label={t('console.skillHub.clearSearch')}
+                              onClick={() => setSkillSearch('')}
                             >
-                              {armedSkillHub === `del:${s.name}` ? t('console.delete.confirm') : t('console.delete')}
+                              <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
+                                <path d="M2 2 L10 10 M10 2 L2 10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                              </svg>
+                            </button>
+                          )}
+                        </div>
+                        <select
+                          className="input ext-store-sort-select"
+                          aria-label={t('console.skillHub.sortLabel')}
+                          value={skillSortBy}
+                          onChange={(e) => handleSkillSortChange(e.target.value as SkillHubSortBy)}
+                        >
+                          <option value="enabled-first">{t('console.skillHub.sort.enabledFirst')}</option>
+                          <option value="disabled-first">{t('console.skillHub.sort.disabledFirst')}</option>
+                          <option value="issues-first">{t('console.skillHub.sort.issuesFirst')}</option>
+                          <option value="name-asc">{t('console.skillHub.sort.nameAsc')}</option>
+                          <option value="name-desc">{t('console.skillHub.sort.nameDesc')}</option>
+                        </select>
+                        <div className="ext-skill-view-seg" role="group" aria-label="Skill view mode">
+                          <button
+                            type="button"
+                            className={`ext-skill-view-btn ${skillViewMode === 'compact' ? 'active' : ''}`}
+                            onClick={() => handleSkillViewModeChange('compact')}
+                          >
+                            {t('console.skillHub.view.compact')}
+                          </button>
+                          <button
+                            type="button"
+                            className={`ext-skill-view-btn ${skillViewMode === 'detailed' ? 'active' : ''}`}
+                            onClick={() => handleSkillViewModeChange('detailed')}
+                          >
+                            {t('console.skillHub.view.detailed')}
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className={`ext-skill-ctrl-btn ${skillGroupBy === 'custom' ? 'active' : ''}`}
+                          onClick={() =>
+                            handleSkillGroupByChange(skillGroupBy === 'custom' ? 'none' : 'custom')
+                          }
+                        >
+                          {t('console.skillHub.group.toggleBtn')}
+                        </button>
+                        <button
+                          type="button"
+                          className={`ext-skill-ctrl-btn ${skillBatchMode ? 'active' : ''}`}
+                          onClick={() => {
+                            setSkillBatchMode((prev) => {
+                              if (prev) setSelectedHubSkills([]);
+                              return !prev;
+                            });
+                          }}
+                        >
+                          {t('console.skillHub.batch.toggleBtn')}
+                        </button>
+                      </div>
+                      <div className="ext-skill-filter-row">
+                        <div className="ext-store-cat-rail">
+                          {(
+                            [
+                              ['all', skillHubStats.total, 'console.skillHub.filter.all'],
+                              ['enabled', skillHubStats.enabled, 'console.skillHub.filter.enabled'],
+                              ['disabled', skillHubStats.disabled, 'console.skillHub.filter.disabled'],
+                              ['attention', skillHubStats.attention, 'console.skillHub.filter.attention'],
+                            ] as const
+                          ).map(([key, count, labelKey]) => (
+                            <button
+                              key={key}
+                              type="button"
+                              className={`ext-store-cat-chip ${skillFilterStatus === key ? 'active' : ''}`}
+                              onClick={() => setSkillFilterStatus(key)}
+                            >
+                              <span>{t(labelKey)}</span>
+                              <span className="ext-skill-chip-count">{count}</span>
+                            </button>
+                          ))}
+                        </div>
+                        <div className="ext-skill-filter-selects">
+                          {skillGroupOptions.length > 0 && (
+                            <select
+                              className="input ext-skill-mini-select"
+                              aria-label={t('console.skillHub.group.filterAll')}
+                              value={skillFilterGroup}
+                              onChange={(e) => setSkillFilterGroup(e.target.value)}
+                            >
+                              <option value="all">{t('console.skillHub.group.filterAll')}</option>
+                              {skillGroupOptions.map((g) => (
+                                <option key={g} value={g}>{g}</option>
+                              ))}
+                              <option value="__ungrouped__">{t('console.skillHub.group.ungrouped')}</option>
+                            </select>
+                          )}
+                          {skillPluginOptions.length > 0 && (
+                            <select
+                              className="input ext-skill-mini-select"
+                              aria-label={t('console.skillHub.filter.pluginAll')}
+                              value={skillFilterPlugin}
+                              onChange={(e) => setSkillFilterPlugin(e.target.value)}
+                            >
+                              <option value="all">{t('console.skillHub.filter.pluginAll')}</option>
+                              {skillPluginOptions.map((p) => (
+                                <option key={p} value={p}>{p}</option>
+                              ))}
+                              <option value="__standalone__">{t('console.skillHub.filter.pluginStandalone')}</option>
+                            </select>
+                          )}
+                          {skillTargetOptions.length > 1 && (
+                            <select
+                              className="input ext-skill-mini-select"
+                              aria-label={t('console.skillHub.filter.targetAll')}
+                              value={skillFilterTarget}
+                              onChange={(e) => setSkillFilterTarget(e.target.value)}
+                            >
+                              <option value="all">{t('console.skillHub.filter.targetAll')}</option>
+                              {skillTargetOptions.map((agent) => (
+                                <option key={agent} value={agent}>{agent}</option>
+                              ))}
+                            </select>
+                          )}
+                          {hasActiveSkillFilters && (
+                            <span className="ext-skill-result-count">
+                              {t('console.skillHub.showingCount', {
+                                shown: String(filteredHubSkills.length),
+                                total: String(skillHub.skills.length),
+                              })}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {skillBatchMode && (
+                        <div className="ext-skill-batch-bar">
+                          <span className="ext-skill-batch-count">
+                            {t('console.skillHub.batch.selected', { count: String(selectedHubSkills.length) })}
+                          </span>
+                          <button
+                            type="button"
+                            className="ext-act-btn"
+                            disabled={filteredHubSkills.length === 0}
+                            onClick={() =>
+                              setSelectedHubSkills(filteredHubSkills.map((item) => item.name))
+                            }
+                          >
+                            {t('console.skillHub.batch.selectAll')}
+                          </button>
+                          <button
+                            type="button"
+                            className="ext-act-btn"
+                            disabled={selectedHubSkills.length === 0}
+                            onClick={() => setSelectedHubSkills([])}
+                          >
+                            {t('console.skillHub.batch.clear')}
+                          </button>
+                          <div className="ext-skill-batch-actions">
+                            <input
+                              type="text"
+                              className="input ext-skill-batch-input"
+                              list="ext-skill-batch-group-list"
+                              value={batchGroupInput}
+                              placeholder={t('console.skillHub.batch.groupInput')}
+                              aria-label={t('console.skillHub.batch.groupInput')}
+                              onChange={(e) => setBatchGroupInput(e.target.value)}
+                            />
+                            <datalist id="ext-skill-batch-group-list">
+                              {skillGroupOptions.map((g) => (
+                                <option key={g} value={g} />
+                              ))}
+                            </datalist>
+                            <button
+                              type="button"
+                              className="ext-act-btn"
+                              disabled={batchBusy || selectedHubSkills.length === 0 || !batchGroupInput.trim()}
+                              onClick={() =>
+                                void handleBatchAssignGroup(selectedHubSkills, batchGroupInput.trim())
+                              }
+                            >
+                              {t('console.skillHub.batch.moveToGroup')}
+                            </button>
+                            <button
+                              type="button"
+                              className="ext-act-btn"
+                              disabled={batchBusy || selectedHubSkills.length === 0}
+                              onClick={() => void handleBatchAssignGroup(selectedHubSkills, null)}
+                            >
+                              {t('console.skillHub.batch.clearGroup')}
+                            </button>
+                            <button
+                              type="button"
+                              className="ext-act-btn"
+                              disabled={batchBusy || selectedHubSkills.length === 0}
+                              onClick={() => void handleBatchSetEnabled(selectedHubSkills, true)}
+                            >
+                              {t('console.skillHub.batch.enable')}
+                            </button>
+                            <button
+                              type="button"
+                              className="ext-act-btn"
+                              disabled={batchBusy || selectedHubSkills.length === 0}
+                              onClick={() => void handleBatchSetEnabled(selectedHubSkills, false)}
+                            >
+                              {t('console.skillHub.batch.disable')}
                             </button>
                           </div>
                         </div>
-                        {s.description && <div className="ext-desc-text">{s.description}</div>}
-                        <FanoutStatusBar states={s.states} />
-                        {s.dir_path && (
-                          <div className="ext-source-foot">
-                            {t('console.source')}: {s.dir_path}
+                      )}
+                    </div>
+                  )}
+                  {skillHub.skills.length === 0 && (
+                    <div className="ext-empty-card">{t('console.skillHub.empty')}</div>
+                  )}
+                  {skillHub.skills.length > 0 && filteredHubSkills.length === 0 && (
+                    <div className="ext-empty-card ext-skill-filtered-empty">
+                      <span>
+                        {t('console.skillHub.filteredEmpty', { total: String(skillHub.skills.length) })}
+                      </span>
+                      <button
+                        type="button"
+                        className="ext-btn-tool"
+                        onClick={resetSkillHubFilters}
+                      >
+                        {t('console.skillHub.resetFilters')}
+                      </button>
+                    </div>
+                  )}
+                  {(() => {
+                    const renderSkillCard = (s: HubSkillView, hideGroupBadge: boolean) => {
+                      const hasConflict = s.states.some((st) => st.state === 'conflict');
+                      const isOrphan = s.dir_path === '';
+                      const isCompact = skillViewMode === 'compact';
+                      const isExpanded = !isCompact || Boolean(expandedHubSkills[s.name]);
+                      const isChecked = selectedHubSkills.includes(s.name);
+                      const stateSummary = summarizeSkillStates(s);
+                      const stateTooltip = s.states
+                        .map((st) => `${st.agent}: ${t(`console.hub.state.${st.state}`)}${st.detail ? ` (${st.detail})` : ''}`)
+                        .join('\n');
+                      return (
+                        <div
+                          key={s.name}
+                          className={`ext-item-card ${isCompact ? 'is-compact' : ''} ${isExpanded ? 'is-expanded' : ''} ${hasConflict ? 'has-conflict' : ''} ${!s.enabled ? 'is-disabled' : ''}`}
+                        >
+                          <div className="ext-card-head">
+                            <div className="ext-card-title-block">
+                              <div className="ext-card-title-row">
+                                {skillBatchMode && (
+                                  <input
+                                    type="checkbox"
+                                    className="ext-skill-batch-check"
+                                    checked={isChecked}
+                                    aria-label={s.name}
+                                    onChange={() => toggleSelectedHubSkill(s.name)}
+                                  />
+                                )}
+                                {isCompact && (
+                                  <button
+                                    type="button"
+                                    className={`ext-skill-expand-btn ${isExpanded ? 'is-expanded' : ''}`}
+                                    aria-expanded={isExpanded}
+                                    aria-label={isExpanded ? t('console.skillHub.collapseDetails') : t('console.skillHub.expandDetails')}
+                                    title={isExpanded ? t('console.skillHub.collapseDetails') : t('console.skillHub.expandDetails')}
+                                    onClick={() => toggleHubSkillExpanded(s.name)}
+                                  >
+                                    <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
+                                      <path d="M4.2 2.5 L7.8 6 L4.2 9.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                                    </svg>
+                                  </button>
+                                )}
+                                <span className="ext-card-name">{s.name}</span>
+                                {isOrphan ? (
+                                  <span className="ext-badge warn">{t('console.hub.deletedBadge')}</span>
+                                ) : (
+                                  <>
+                                    <span className={`ext-badge ${s.enabled ? 'ok' : 'warn'}`}>
+                                      {s.enabled ? t('console.enabled') : t('console.disabled')}
+                                    </span>
+                                    {s.version && <span className="ext-badge">v{s.version}</span>}
+                                    {s.file_count > 1 && (
+                                      <span className="ext-badge">
+                                        {t('console.skillHub.files', { count: String(s.file_count) })}
+                                      </span>
+                                    )}
+                                  </>
+                                )}
+                                {!hideGroupBadge && s.group?.trim() && (
+                                  <span className="ext-badge purple">
+                                    {t('console.skillHub.group.badge', { name: s.group.trim() })}
+                                  </span>
+                                )}
+                                {isCompact && !isExpanded && (
+                                  <button
+                                    type="button"
+                                    title={stateTooltip || undefined}
+                                    className={`ext-skill-summary-pill ${
+                                      stateSummary.conflicts > 0
+                                        ? 'danger'
+                                        : stateSummary.pending > 0
+                                          ? 'warn'
+                                          : stateSummary.activeCount > 0
+                                            ? 'ok'
+                                            : 'muted'
+                                    }`}
+                                    onClick={() => toggleHubSkillExpanded(s.name)}
+                                  >
+                                    <span className="ext-state-dot" />
+                                    {stateSummary.conflicts > 0
+                                      ? t('console.skillHub.summary.issues', { count: String(stateSummary.conflicts) })
+                                      : stateSummary.pending > 0
+                                        ? t('console.skillHub.summary.pending', { count: String(stateSummary.pending) })
+                                        : stateSummary.activeCount > 0
+                                          ? t('console.skillHub.summary.synced', {
+                                              synced: String(stateSummary.synced),
+                                              total: String(stateSummary.activeCount),
+                                            })
+                                          : t('console.skillHub.summary.clean')}
+                                  </button>
+                                )}
+                                <span className="ext-badge">
+                                  {t('console.hub.targets')}: {s.targets.join(', ')}
+                                </span>
+                                {(skillToPlugins.get(s.name)?.length ?? 0) > 0 && (
+                                  <span className="ext-badge sky">
+                                    {t('console.pluginHub.belongsTo', { names: skillToPlugins.get(s.name)!.join(', ') })}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="ext-card-actions">
+                              {hasConflict && (
+                                <button
+                                  type="button"
+                                  className={`ext-act-btn is-armed ${armedSkillHub === `force:${s.name}` ? 'is-danger-armed' : ''}`}
+                                  onClick={() => handleSkillHubForce(s)}
+                                >
+                                  {armedSkillHub === `force:${s.name}` ? t('console.hub.forceConfirm') : t('console.hub.force')}
+                                </button>
+                              )}
+                              {!isOrphan && (
+                                <button
+                                  type="button"
+                                  className="ext-act-btn"
+                                  onClick={() => setSkillHubDraft({ mode: 'edit', skill: s })}
+                                >
+                                  {t('console.skillHub.configure')}
+                                </button>
+                              )}
+                              {!isOrphan && s.dir_path && (
+                                <button
+                                  type="button"
+                                  className="ext-act-btn"
+                                  onClick={() =>
+                                    setSkillInspector({
+                                      scopeLabel: 'Skill Hub',
+                                      dirPath: s.dir_path,
+                                    })
+                                  }
+                                >
+                                  {t('console.skill.inspect')}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className={`ext-act-btn is-armed ${armedSkillHub === `del:${s.name}` ? 'is-danger-armed' : ''}`}
+                                onClick={() => handleSkillHubDelete(s)}
+                              >
+                                {armedSkillHub === `del:${s.name}` ? t('console.delete.confirm') : t('console.delete')}
+                              </button>
+                            </div>
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                          {s.description && (
+                            <div
+                              className={`ext-desc-text ${isCompact && !isExpanded ? 'is-clamped' : ''}`}
+                              title={isCompact && !isExpanded ? s.description : undefined}
+                            >
+                              {s.description}
+                            </div>
+                          )}
+                          {isExpanded && (
+                            <>
+                              <FanoutStatusBar states={s.states} />
+                              {s.dir_path && (
+                                <div className="ext-source-foot">
+                                  {t('console.source')}: {s.dir_path}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      );
+                    };
+
+                    if (isGroupedSkillView) {
+                      return groupedHubSections.map((section) => {
+                        const isCollapsed = Boolean(collapsedSkillGroups[section.key]);
+                        const groupTitle = section.isNamed ? section.label : t('console.skillHub.group.ungrouped');
+                        const groupNames = section.skills.map((x) => x.name);
+                        const hasDisabledInGroup = section.skills.some((x) => !x.enabled);
+                        const hasEnabledInGroup = section.skills.some((x) => x.enabled);
+                        const isRenaming = renamingSkillGroup?.oldName === section.key;
+                        return (
+                          <div key={section.key} className="ext-skill-group-section">
+                            <div className="ext-skill-group-header">
+                              <div className="ext-skill-group-title-left">
+                                <button
+                                  type="button"
+                                  className={`ext-skill-expand-btn ${!isCollapsed ? 'is-expanded' : ''}`}
+                                  aria-expanded={!isCollapsed}
+                                  aria-label={`${groupTitle}: ${isCollapsed ? t('console.skillHub.expandDetails') : t('console.skillHub.collapseDetails')}`}
+                                  onClick={() => toggleSkillGroupCollapsed(section.key)}
+                                >
+                                  <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
+                                    <path d="M4.2 2.5 L7.8 6 L4.2 9.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                                  </svg>
+                                </button>
+                                {isRenaming ? (
+                                  <div className="ext-skill-group-rename-row">
+                                    <input
+                                      type="text"
+                                      className="input ext-skill-batch-input"
+                                      value={renamingSkillGroup.value}
+                                      autoFocus
+                                      onChange={(e) =>
+                                        setRenamingSkillGroup({
+                                          oldName: section.key,
+                                          value: e.target.value,
+                                        })
+                                      }
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          void handleCommitRenameGroup();
+                                        } else if (e.key === 'Escape') {
+                                          setRenamingSkillGroup(null);
+                                        }
+                                      }}
+                                    />
+                                    <button
+                                      type="button"
+                                      className="ext-act-btn"
+                                      disabled={batchBusy}
+                                      onClick={() => void handleCommitRenameGroup()}
+                                    >
+                                      {t('console.skillHub.group.renameConfirm')}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="ext-act-btn"
+                                      onClick={() => setRenamingSkillGroup(null)}
+                                    >
+                                      {t('console.modal.cancel')}
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="ext-skill-group-title-btn"
+                                      onClick={() => toggleSkillGroupCollapsed(section.key)}
+                                    >
+                                      {groupTitle}
+                                    </button>
+                                    <span className="ext-badge">
+                                      {t('console.skillHub.group.stats', {
+                                        count: String(section.skills.length),
+                                        enabled: String(section.enabledCount),
+                                      })}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                              {section.isNamed && !isRenaming && (
+                                <div className="ext-skill-group-actions">
+                                  {hasDisabledInGroup && (
+                                    <button
+                                      type="button"
+                                      className="ext-act-btn"
+                                      disabled={batchBusy}
+                                      onClick={() => void handleBatchSetEnabled(groupNames, true)}
+                                    >
+                                      {t('console.skillHub.group.enableAll')}
+                                    </button>
+                                  )}
+                                  {hasEnabledInGroup && (
+                                    <button
+                                      type="button"
+                                      className="ext-act-btn"
+                                      disabled={batchBusy}
+                                      onClick={() => void handleBatchSetEnabled(groupNames, false)}
+                                    >
+                                      {t('console.skillHub.group.disableAll')}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="ext-act-btn"
+                                    disabled={batchBusy}
+                                    onClick={() =>
+                                      setRenamingSkillGroup({ oldName: section.key, value: section.key })
+                                    }
+                                  >
+                                    {t('console.skillHub.group.rename')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`ext-act-btn is-armed ${armedDissolveGroup === section.key ? 'is-danger-armed' : ''}`}
+                                    disabled={batchBusy}
+                                    onClick={() => void handleDissolveSkillGroup(section.key)}
+                                  >
+                                    {armedDissolveGroup === section.key
+                                      ? t('console.skillHub.group.dissolveConfirm')
+                                      : t('console.skillHub.group.dissolve')}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                            {!isCollapsed && (
+                              <div className="ext-skill-group-items">
+                                {section.skills.map((s) => renderSkillCard(s, true))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      });
+                    }
+
+                    return filteredHubSkills.map((s) => renderSkillCard(s, false));
+                  })()}
                 </div>
               )}
 
@@ -2682,6 +3612,7 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
         <HubSkillModal
           draft={skillHubDraft}
           agents={(skills ?? []).filter((row) => row.editable).map((row) => row.agent)}
+          availableGroups={skillGroupOptions}
           onClose={() => setSkillHubDraft(null)}
           onSaved={() => {
             setSkillHubDraft(null);
