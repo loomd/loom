@@ -694,6 +694,9 @@ fn test_scan_path_env_dedup_and_existing_index() {
         let temp_dir = config_path.parent().unwrap().join("mock_bin");
         fs::create_dir_all(&temp_dir).unwrap();
         fs::write(temp_dir.join("alpha.exe"), b"").unwrap();
+        fs::write(temp_dir.join("claude.exe"), b"").unwrap();
+        fs::write(temp_dir.join("claude-code.cmd"), b"").unwrap();
+        fs::write(temp_dir.join("ccr.exe"), b"").unwrap();
         fs::write(temp_dir.join("notes.dll"), b"").unwrap();
 
         let prev_path = env::var_os("PATH");
@@ -703,7 +706,20 @@ fn test_scan_path_env_dedup_and_existing_index() {
 
         let first = scan_path_env().unwrap();
         assert!(first.iter().any(|t| t.name == "alpha"));
+        assert!(!first.iter().any(|t| t.name == "claude"));
+        assert!(!first.iter().any(|t| t.name == "claude-code"));
+        assert!(!first.iter().any(|t| t.name == "ccr"));
         assert!(!first.iter().any(|t| t.name == "notes"));
+
+        // Directory scan, manual import, and resolve_or_register must also filter/reject Claude Code CLI.
+        let dir_scanned = super::manager::scan_directory(temp_dir.to_string_lossy().to_string()).unwrap();
+        assert!(dir_scanned.iter().any(|t| t.name == "alpha"));
+        assert!(!dir_scanned.iter().any(|t| t.name == "claude"));
+        assert!(!dir_scanned.iter().any(|t| t.name == "claude-code"));
+        assert!(!dir_scanned.iter().any(|t| t.name == "ccr"));
+        assert!(super::manager::import_cli_tool(temp_dir.join("claude.exe").to_string_lossy().to_string()).is_err());
+        assert!(super::manager::resolve_or_register_cli_tool("claude".to_string()).is_err());
+        assert!(super::manager::resolve_or_register_cli_tool("ccr".to_string()).is_err());
 
         let saved_after_first = get_cli_tools().unwrap();
         let alpha_count = saved_after_first.iter().filter(|t| t.name == "alpha").count();
@@ -916,69 +932,80 @@ fn test_project_skills_scan_toggle_hub_flow_and_docs() {
         assert!(imported.in_hub);
         assert_eq!(imported.description.as_deref(), Some("From hub"));
 
-        // Create a .claude/skills entry directly on disk
-        let claude_skill = proj_dir.join(".claude").join("skills").join("claude-only");
-        fs::create_dir_all(claude_skill.join("references")).unwrap();
+        // Create a local .agents/skills entry directly on disk
+        let local_skill = proj_dir.join(".agents").join("skills").join("local-only");
+        fs::create_dir_all(local_skill.join("references")).unwrap();
         fs::write(
-            claude_skill.join("SKILL.md.disabled"),
-            "---\nname: claude-only\ndescription: Claude rule\nversion: 1.0.0\n---\n# Rule",
+            local_skill.join("SKILL.md.disabled"),
+            "---\nname: local-only\ndescription: Local rule\nversion: 1.0.0\n---\n# Rule",
         )
         .unwrap();
-        fs::write(claude_skill.join("references").join("note.md"), "note").unwrap();
+        fs::write(local_skill.join("references").join("note.md"), "note").unwrap();
 
         let skills = get_project_skills(project.id.clone()).unwrap();
         assert_eq!(skills.len(), 2);
-        let c_view = skills.iter().find(|s| s.name == "claude-only").unwrap();
-        assert_eq!(c_view.scope, "claude");
-        assert!(!c_view.enabled);
-        assert!(!c_view.in_hub);
-        assert_eq!(c_view.file_count, 2);
+        let l_view = skills.iter().find(|s| s.name == "local-only").unwrap();
+        assert_eq!(l_view.scope, "agents");
+        assert!(!l_view.enabled);
+        assert!(!l_view.in_hub);
+        assert_eq!(l_view.file_count, 2);
 
-        // Toggle .claude skill enabled
+        // Toggle .agents skill enabled
         toggle_project_skill(
             project.id.clone(),
-            "claude-only".to_string(),
+            "local-only".to_string(),
             true,
-            Some("claude".to_string()),
+            Some("agents".to_string()),
         )
         .unwrap();
-        assert!(claude_skill.join("SKILL.md").is_file());
+        assert!(local_skill.join("SKILL.md").is_file());
 
         // Toggle disabled then promote to Hub -> Hub copy should still have SKILL.md enabled
         toggle_project_skill(
             project.id.clone(),
-            "claude-only".to_string(),
+            "local-only".to_string(),
             false,
-            Some("claude".to_string()),
+            Some("agents".to_string()),
         )
         .unwrap();
         let promoted_md = promote_project_skill_to_hub(
             project.id.clone(),
-            "claude-only".to_string(),
-            Some("claude".to_string()),
+            "local-only".to_string(),
+            Some("agents".to_string()),
         )
         .unwrap();
         assert!(Path::new(&promoted_md).is_file());
 
-        // Scan project docs includes .github/copilot-instructions.md and .cursorrules
+        // Explicit legacy "claude" scope must be rejected
+        assert!(toggle_project_skill(
+            project.id.clone(),
+            "local-only".to_string(),
+            true,
+            Some("claude".to_string()),
+        )
+        .is_err());
+
+        // Scan project docs includes .github/copilot-instructions.md and .cursorrules, ignores CLAUDE.md
         fs::create_dir_all(proj_dir.join(".github")).unwrap();
-        fs::write(proj_dir.join("CLAUDE.md"), "# Claude").unwrap();
+        fs::write(proj_dir.join("AGENTS.md"), "# Agents").unwrap();
+        fs::write(proj_dir.join("CLAUDE.md"), "# Legacy").unwrap();
         fs::write(proj_dir.join(".cursorrules"), "rules").unwrap();
         fs::write(proj_dir.join(".github").join("copilot-instructions.md"), "# Copilot").unwrap();
         let docs = scan_project_agent_docs(project.id.clone()).unwrap();
         let rels: Vec<String> = docs.into_iter().map(|d| d.relative_path).collect();
-        assert!(rels.contains(&"./CLAUDE.md".to_string()));
+        assert!(rels.contains(&"./AGENTS.md".to_string()));
+        assert!(!rels.contains(&"./CLAUDE.md".to_string()));
         assert!(rels.contains(&"./.cursorrules".to_string()));
         assert!(rels.contains(&"./.github/copilot-instructions.md".to_string()));
 
         // Delete project skill
         delete_project_skill(
             project.id.clone(),
-            "claude-only".to_string(),
-            Some("claude".to_string()),
+            "local-only".to_string(),
+            Some("agents".to_string()),
         )
         .unwrap();
-        assert!(!claude_skill.exists());
+        assert!(!local_skill.exists());
 
         if let Some(val) = prev_hub {
             std::env::set_var("LOOM_SKILL_HUB_DIR", val);

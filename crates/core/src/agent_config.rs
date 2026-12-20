@@ -938,11 +938,17 @@ pub fn discover_agents() -> DiscoveryOverview {
     }
 }
 
-pub fn resolve_models_request(base_url: &str, api_key: &str, protocol: Option<&str>) -> (String, bool, bool) {
+fn reject_anthropic_protocol(protocol: &str) -> Result<(), String> {
+    if protocol.trim().eq_ignore_ascii_case("anthropic") {
+        return Err(i18n::msg("agent.anthropic_unsupported"));
+    }
+    Ok(())
+}
+
+pub fn resolve_models_request(base_url: &str, api_key: &str, protocol: Option<&str>) -> (String, bool) {
     let trimmed_base = base_url.trim().trim_end_matches('/');
     let proto = protocol.unwrap_or("openai").trim().to_ascii_lowercase();
     let is_gemini = proto == "gemini";
-    let is_anthropic = proto == "anthropic";
 
     let mut url = if trimmed_base.ends_with("/models") {
         trimmed_base.to_string()
@@ -964,7 +970,7 @@ pub fn resolve_models_request(base_url: &str, api_key: &str, protocol: Option<&s
         url = format!("{}{}{}key={}", url, separator, "", key);
     }
 
-    (url, is_gemini, is_anthropic)
+    (url, is_gemini)
 }
 
 pub fn fetch_models_blocking(
@@ -972,7 +978,10 @@ pub fn fetch_models_blocking(
     api_key: &str,
     protocol: Option<&str>,
 ) -> Result<Vec<FetchedModel>, String> {
-    let (url, is_gemini, is_anthropic) = resolve_models_request(base_url, api_key, protocol);
+    if let Some(proto) = protocol {
+        reject_anthropic_protocol(proto)?;
+    }
+    let (url, is_gemini) = resolve_models_request(base_url, api_key, protocol);
 
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(5))
@@ -983,13 +992,8 @@ pub fn fetch_models_blocking(
     let mut req = client.get(&url);
 
     let key = api_key.trim();
-    if !key.is_empty() {
-        if is_anthropic {
-            req = req.header("x-api-key", key);
-            req = req.header("anthropic-version", "2023-06-01");
-        } else if !is_gemini {
-            req = req.header("Authorization", format!("Bearer {}", key));
-        }
+    if !key.is_empty() && !is_gemini {
+        req = req.header("Authorization", format!("Bearer {}", key));
     }
 
     let resp = req
@@ -1073,52 +1077,45 @@ pub fn build_provider_config(
     base_url: &str,
     api_key: &str,
     selected_models: &[String],
+    supports_image: bool,
 ) -> serde_json::Value {
     let provider_key = if provider_name.is_empty() { "custom" } else { provider_name };
+
+    let input_modalities = if supports_image {
+        serde_json::json!(["text", "image"])
+    } else {
+        serde_json::json!(["text"])
+    };
 
     let mut provider_models = serde_json::Map::new();
     for m in selected_models {
         let mut model_obj = serde_json::Map::new();
         model_obj.insert("name".to_string(), serde_json::Value::String(m.clone()));
+        model_obj.insert(
+            "modalities".to_string(),
+            serde_json::json!({
+                "input": input_modalities,
+                "output": ["text"]
+            }),
+        );
         provider_models.insert(m.clone(), serde_json::Value::Object(model_obj));
     }
 
-    let proto = protocol.to_ascii_lowercase();
-    match proto.as_str() {
-        "anthropic" => {
-            serde_json::json!({
-                "name": provider_key,
-                "npm": "@ai-sdk/anthropic",
-                "options": {
-                    "baseURL": base_url,
-                    "apiKey": api_key
-                },
-                "models": provider_models
-            })
-        }
-        "gemini" => {
-            serde_json::json!({
-                "name": provider_key,
-                "npm": "@ai-sdk/google",
-                "options": {
-                    "baseURL": base_url,
-                    "apiKey": api_key
-                },
-                "models": provider_models
-            })
-        }
-        _ => {
-            serde_json::json!({
-                "name": provider_key,
-                "npmPackage": "@ai-sdk/openai",
-                "options": {
-                    "baseURL": base_url,
-                    "apiKey": api_key
-                },
-                "models": provider_models
-            })
-        }
-    }
+    let proto = protocol.trim().to_ascii_lowercase();
+    let npm = match proto.as_str() {
+        "gemini" => "@ai-sdk/google",
+        "openai-responses" | "responses" => "@ai-sdk/openai",
+        _ => "@ai-sdk/openai-compatible",
+    };
+    serde_json::json!({
+        "name": provider_key,
+        "npm": npm,
+        "options": {
+            "baseURL": base_url,
+            "apiKey": api_key
+        },
+        "models": provider_models
+    })
 }
 
 pub fn opencode_config_path() -> Result<PathBuf, String> {
@@ -1180,7 +1177,9 @@ pub fn write_opencode_config(
     base_url: &str,
     api_key: &str,
     selected_models: &[String],
+    supports_image: bool,
 ) -> Result<String, String> {
+    reject_anthropic_protocol(protocol)?;
     let config_file = opencode_config_path()?;
     if let Some(opencode_config_dir) = config_file.parent() {
         fs::create_dir_all(opencode_config_dir).map_err(|e| i18n::msgf("agent.create_config_dir_failed", &[("detail", &e.to_string())]))?;
@@ -1194,7 +1193,7 @@ pub fn write_opencode_config(
     };
 
     let provider_key = if provider_name.is_empty() { "custom" } else { provider_name };
-    let provider_config = build_provider_config(provider_name, protocol, base_url, api_key, selected_models);
+    let provider_config = build_provider_config(provider_name, protocol, base_url, api_key, selected_models, supports_image);
 
     if existing_config.get("provider").is_none() {
         existing_config["provider"] = serde_json::json!({});
@@ -1315,11 +1314,11 @@ pub fn build_mcode_provider_config(
     base_url: &str,
     api_key: &str,
     selected_models: &[String],
+    supports_image: bool,
 ) -> serde_yaml::Value {
     let provider_key = if provider_name.is_empty() { "custom" } else { provider_name };
-    let proto = protocol.to_ascii_lowercase();
-    let api_type = match proto.as_str() {
-        "anthropic" => "anthropic-messages",
+    let api_type = match protocol.trim().to_ascii_lowercase().as_str() {
+        "openai-responses" | "responses" => "openai-responses",
         _ => "openai-completions",
     };
 
@@ -1332,7 +1331,7 @@ pub fn build_mcode_provider_config(
         );
         model_fields.insert(
             serde_yaml::Value::String("attachment".to_string()),
-            serde_yaml::Value::Bool(true),
+            serde_yaml::Value::Bool(supports_image),
         );
         model_fields.insert(
             serde_yaml::Value::String("reasoning".to_string()),
@@ -1361,13 +1360,14 @@ pub fn build_mcode_provider_config(
             serde_yaml::Value::Mapping(limit_fields),
         );
 
+        let mut input_modalities = vec![serde_yaml::Value::String("text".to_string())];
+        if supports_image {
+            input_modalities.push(serde_yaml::Value::String("image".to_string()));
+        }
         let mut modalities_fields = serde_yaml::Mapping::new();
         modalities_fields.insert(
             serde_yaml::Value::String("input".to_string()),
-            serde_yaml::Value::Sequence(vec![
-                serde_yaml::Value::String("text".to_string()),
-                serde_yaml::Value::String("image".to_string()),
-            ]),
+            serde_yaml::Value::Sequence(input_modalities),
         );
         modalities_fields.insert(
             serde_yaml::Value::String("output".to_string()),
@@ -1474,7 +1474,9 @@ pub fn write_mcode_config_to_path(
     base_url: &str,
     api_key: &str,
     selected_models: &[String],
+    supports_image: bool,
 ) -> Result<String, String> {
+    reject_anthropic_protocol(protocol)?;
     if let Some(parent) = config_file.parent() {
         fs::create_dir_all(parent).map_err(|e| i18n::msgf("agent.create_config_dir_failed", &[("detail", &e.to_string())]))?;
     }
@@ -1505,7 +1507,7 @@ pub fn write_mcode_config_to_path(
     let custom_providers = root_map.get_mut(&custom_provider_key).unwrap().as_mapping_mut().unwrap();
 
     let provider_key = if provider_name.is_empty() { "custom" } else { provider_name };
-    let provider_config = build_mcode_provider_config(provider_name, protocol, base_url, api_key, selected_models);
+    let provider_config = build_mcode_provider_config(provider_name, protocol, base_url, api_key, selected_models, supports_image);
 
     custom_providers.insert(serde_yaml::Value::String(provider_key.to_string()), provider_config);
 
@@ -1525,9 +1527,10 @@ pub fn write_mcode_config(
     base_url: &str,
     api_key: &str,
     selected_models: &[String],
+    supports_image: bool,
 ) -> Result<String, String> {
     let config_file = mcode_config_path()?;
-    write_mcode_config_to_path(&config_file, provider_name, protocol, base_url, api_key, selected_models)
+    write_mcode_config_to_path(&config_file, provider_name, protocol, base_url, api_key, selected_models, supports_image)
 }
 
 /// 格式化 agy 的 Google Gemini API Base URL。
@@ -1675,11 +1678,11 @@ pub fn write_agy_config(
 }
 
 /// zcode 的接入协议映射。
-/// 官方 provider schema 只认 `anthropic-messages` / `openai-chat-completions` / `openai-responses`，
-/// 没有 Gemini 原生协议，因此 zcode 与 mcode 一样只支持 OpenAI 兼容与 Anthropic。
+/// 支持 OpenAI Chat Completions（`openai-chat-completions`）与 OpenAI Responses（`openai-responses`），
+/// 不再支持 Anthropic 或 Gemini 原生协议。
 pub fn build_zcode_api_type(protocol: &str) -> &'static str {
-    match protocol.to_ascii_lowercase().as_str() {
-        "anthropic" => "anthropic-messages",
+    match protocol.trim().to_ascii_lowercase().as_str() {
+        "openai-responses" | "responses" => "openai-responses",
         _ => "openai-chat-completions",
     }
 }
@@ -1716,7 +1719,9 @@ pub fn write_zcode_config_to_path(
     base_url: &str,
     api_key: &str,
     selected_models: &[String],
+    supports_image: bool,
 ) -> Result<String, String> {
+    reject_anthropic_protocol(protocol)?;
     if let Some(parent) = config_file.parent() {
         fs::create_dir_all(parent).map_err(|e| i18n::msgf("agent.create_config_dir_failed", &[("detail", &e.to_string())]))?;
     }
@@ -1817,7 +1822,7 @@ pub fn write_zcode_config_to_path(
                     "properties": {
                         "contextWindow": 200000,
                         "inputFormat": {
-                            "supportsImage": false,
+                            "supportsImage": supports_image,
                             "supportsVideo": false,
                             "supportsPdf": false
                         },
@@ -1875,9 +1880,10 @@ pub fn write_zcode_config(
     base_url: &str,
     api_key: &str,
     selected_models: &[String],
+    supports_image: bool,
 ) -> Result<String, String> {
     let config_file = zcode_config_path()?;
-    write_zcode_config_to_path(&config_file, provider_name, protocol, base_url, api_key, selected_models)
+    write_zcode_config_to_path(&config_file, provider_name, protocol, base_url, api_key, selected_models, supports_image)
 }
 
 #[cfg(test)]
@@ -1887,35 +1893,40 @@ mod tests {
     #[test]
     fn test_build_provider_config_openai() {
         let models = vec!["gpt-4o".to_string(), "gpt-4o-mini".to_string()];
-        let val = build_provider_config("openai_test", "openai", "https://api.openai.com/v1", "key123", &models);
+        let val = build_provider_config("openai_test", "openai", "https://api.openai.com/v1", "key123", &models, false);
         assert_eq!(val["name"], "openai_test");
-        assert_eq!(val["npmPackage"], "@ai-sdk/openai");
+        assert_eq!(val["npm"], "@ai-sdk/openai-compatible");
         assert_eq!(val["options"]["baseURL"], "https://api.openai.com/v1");
         assert_eq!(val["options"]["apiKey"], "key123");
-        assert!(val["models"]["gpt-4o"].is_object());
+        assert_eq!(val["models"]["gpt-4o"]["modalities"]["input"], serde_json::json!(["text"]));
+        assert_eq!(val["models"]["gpt-4o"]["modalities"]["output"], serde_json::json!(["text"]));
         assert!(val["models"]["gpt-4o-mini"].is_object());
+
+        let resp_val = build_provider_config("openai_resp", "openai-responses", "https://api.openai.com/v1", "key123", &models, true);
+        assert_eq!(resp_val["npm"], "@ai-sdk/openai");
+        assert_eq!(resp_val["models"]["gpt-4o"]["modalities"]["input"], serde_json::json!(["text", "image"]));
+        assert_eq!(resp_val["models"]["gpt-4o"]["modalities"]["output"], serde_json::json!(["text"]));
     }
 
     #[test]
-    fn test_build_provider_config_anthropic() {
-        let models = vec!["claude-3-5-sonnet".to_string()];
-        let val = build_provider_config("anthropic_test", "anthropic", "https://api.anthropic.com/v1", "key456", &models);
-        assert_eq!(val["name"], "anthropic_test");
-        assert_eq!(val["npm"], "@ai-sdk/anthropic");
-        assert_eq!(val["options"]["baseURL"], "https://api.anthropic.com/v1");
-        assert_eq!(val["options"]["apiKey"], "key456");
-        assert!(val["models"]["claude-3-5-sonnet"].is_object());
+    fn test_anthropic_protocol_rejected() {
+        let models = vec!["gpt-4o".to_string()];
+        assert!(fetch_models_blocking("https://api.example.com/v1", "key", Some("anthropic")).is_err());
+        assert!(write_opencode_config("test", "anthropic", "https://api.example.com/v1", "key", &models, false).is_err());
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(write_mcode_config_to_path(&tmp.path().join("config.yaml"), "test", "anthropic", "https://api.example.com/v1", "key", &models, false).is_err());
+        assert!(write_zcode_config_to_path(&tmp.path().join("provider_config.json"), "test", "anthropic", "https://api.example.com/v1", "key", &models, false).is_err());
     }
 
     #[test]
     fn test_build_provider_config_gemini() {
         let models = vec!["gemini-1.5-pro".to_string()];
-        let val = build_provider_config("gemini_test", "gemini", "https://generativelanguage.googleapis.com/v1beta", "key789", &models);
+        let val = build_provider_config("gemini_test", "gemini", "https://generativelanguage.googleapis.com/v1beta", "key789", &models, true);
         assert_eq!(val["name"], "gemini_test");
         assert_eq!(val["npm"], "@ai-sdk/google");
         assert_eq!(val["options"]["baseURL"], "https://generativelanguage.googleapis.com/v1beta");
         assert_eq!(val["options"]["apiKey"], "key789");
-        assert!(val["models"]["gemini-1.5-pro"].is_object());
+        assert_eq!(val["models"]["gemini-1.5-pro"]["modalities"]["input"], serde_json::json!(["text", "image"]));
     }
 
     #[test]
@@ -1929,8 +1940,6 @@ mod tests {
         assert_eq!(normalize_mcode_base_url("https://generativelanguage.googleapis.com/v1beta"), "https://generativelanguage.googleapis.com/v1beta");
         assert_eq!(normalize_mcode_base_url("https://generativelanguage.googleapis.com/v1alpha/"), "https://generativelanguage.googleapis.com/v1alpha");
         assert_eq!(normalize_mcode_base_url("https://api.example.com/v2"), "https://api.example.com/v2");
-        assert_eq!(normalize_mcode_base_url("https://api.anthropic.com"), "https://api.anthropic.com/v1");
-        assert_eq!(normalize_mcode_base_url("https://api.anthropic.com/v1"), "https://api.anthropic.com/v1");
         assert_eq!(normalize_mcode_base_url("https://api.deepseek.com/models"), "https://api.deepseek.com/v1");
         assert_eq!(normalize_mcode_base_url("https://api.deepseek.com/v1/models"), "https://api.deepseek.com/v1");
     }
@@ -1938,7 +1947,7 @@ mod tests {
     #[test]
     fn test_build_mcode_provider_config_openai() {
         let models = vec!["deepseek-chat".to_string(), "deepseek-reasoner".to_string()];
-        let val = build_mcode_provider_config("deepseek", "openai", "https://api.deepseek.com", "sk-ds123", &models);
+        let val = build_mcode_provider_config("deepseek", "openai", "https://api.deepseek.com", "sk-ds123", &models, false);
         let mapping = val.as_mapping().unwrap();
         assert_eq!(mapping.get(serde_yaml::Value::String("name".to_string())).unwrap().as_str().unwrap(), "deepseek");
         assert_eq!(mapping.get(serde_yaml::Value::String("kind".to_string())).unwrap().as_str().unwrap(), "custom");
@@ -1978,17 +1987,36 @@ mod tests {
             .collect();
         assert_eq!(effort_options, vec!["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
         assert!(!thinking.contains_key(serde_yaml::Value::String("budgets".to_string())));
+        assert!(!reasoner.get(serde_yaml::Value::String("attachment".to_string())).unwrap().as_bool().unwrap());
+        let modalities = reasoner.get(serde_yaml::Value::String("modalities".to_string())).unwrap().as_mapping().unwrap();
+        assert_eq!(
+            modalities.get(serde_yaml::Value::String("input".to_string())).unwrap().as_sequence().unwrap().len(),
+            1
+        );
+
+        let resp_val = build_mcode_provider_config("openai_resp", "openai-responses", "https://api.openai.com/v1", "sk-123", &models, true);
+        let resp_map = resp_val.as_mapping().unwrap();
+        assert_eq!(resp_map.get(serde_yaml::Value::String("api".to_string())).unwrap().as_str().unwrap(), "openai-responses");
+        let resp_model = resp_map
+            .get(serde_yaml::Value::String("models".to_string())).unwrap().as_mapping().unwrap()
+            .get(serde_yaml::Value::String("deepseek-chat".to_string())).unwrap().as_mapping().unwrap();
+        assert!(resp_model.get(serde_yaml::Value::String("attachment".to_string())).unwrap().as_bool().unwrap());
+        let resp_inputs: Vec<&str> = resp_model
+            .get(serde_yaml::Value::String("modalities".to_string())).unwrap().as_mapping().unwrap()
+            .get(serde_yaml::Value::String("input".to_string())).unwrap().as_sequence().unwrap()
+            .iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(resp_inputs, vec!["text", "image"]);
     }
 
     #[test]
-    fn test_build_mcode_provider_config_anthropic() {
-        let models = vec!["claude-3-5-sonnet-20241022".to_string()];
-        let val = build_mcode_provider_config("claude", "anthropic", "https://api.anthropic.com/v1", "sk-ant123", &models);
+    fn test_build_mcode_provider_config_ignores_anthropic() {
+        let models = vec!["deepseek-reasoner".to_string()];
+        let val = build_mcode_provider_config("custom", "anthropic", "https://api.example.com/v1", "sk-123", &models, false);
         let mapping = val.as_mapping().unwrap();
-        assert_eq!(mapping.get(serde_yaml::Value::String("api".to_string())).unwrap().as_str().unwrap(), "anthropic-messages");
+        assert_eq!(mapping.get(serde_yaml::Value::String("api".to_string())).unwrap().as_str().unwrap(), "openai-completions");
         let models_map = mapping.get(serde_yaml::Value::String("models".to_string())).unwrap().as_mapping().unwrap();
         let model_cfg = models_map
-            .get(serde_yaml::Value::String("claude-3-5-sonnet-20241022".to_string()))
+            .get(serde_yaml::Value::String("deepseek-reasoner".to_string()))
             .unwrap()
             .as_mapping()
             .unwrap();
@@ -2012,7 +2040,7 @@ mod tests {
         fs::write(&config_path, "defaultModel: minimax/MiniMax-M3\nversion: 1\n").unwrap();
 
         let models = vec!["gpt-4o".to_string()];
-        let res = write_mcode_config_to_path(&config_path, "custom_test", "openai", "https://api.test.com", "key_abc", &models);
+        let res = write_mcode_config_to_path(&config_path, "custom_test", "openai", "https://api.test.com", "key_abc", &models, false);
         assert!(res.is_ok());
 
         let written_content = fs::read_to_string(&config_path).unwrap();
@@ -2032,7 +2060,7 @@ mod tests {
         let config_path = tmp_dir.path().join("nested").join("config.yaml");
 
         let models = vec!["gemini-2.0-flash".to_string()];
-        let res = write_mcode_config_to_path(&config_path, "gemini_provider", "openai", "https://generativelanguage.googleapis.com", "key_gemini", &models);
+        let res = write_mcode_config_to_path(&config_path, "gemini_provider", "openai", "https://generativelanguage.googleapis.com", "key_gemini", &models, false);
         assert!(res.is_ok());
 
         let written_content = fs::read_to_string(&config_path).unwrap();
@@ -2045,14 +2073,14 @@ mod tests {
 
     #[test]
     fn test_resolve_models_request_gemini_with_v1beta() {
-        let (url, is_gemini, _) = resolve_models_request("http://127.0.0.1:8045/v1beta", "sk-123", Some("gemini"));
+        let (url, is_gemini) = resolve_models_request("http://127.0.0.1:8045/v1beta", "sk-123", Some("gemini"));
         assert!(is_gemini);
         assert_eq!(url, "http://127.0.0.1:8045/v1beta/models?key=sk-123");
     }
 
     #[test]
     fn test_resolve_models_request_gemini_without_version() {
-        let (url, is_gemini, _) = resolve_models_request("http://127.0.0.1:8045", "sk-123", Some("gemini"));
+        let (url, is_gemini) = resolve_models_request("http://127.0.0.1:8045", "sk-123", Some("gemini"));
         assert!(is_gemini);
         assert_eq!(url, "http://127.0.0.1:8045/v1beta/models?key=sk-123");
     }
@@ -2060,13 +2088,13 @@ mod tests {
     #[test]
     fn test_resolve_models_request_openai_with_v1beta() {
         // Even if protocol is None/openai, entering /v1beta should not produce /v1beta/v1/models
-        let (url, _, _) = resolve_models_request("http://127.0.0.1:8045/v1beta", "", None);
+        let (url, _) = resolve_models_request("http://127.0.0.1:8045/v1beta", "", None);
         assert_eq!(url, "http://127.0.0.1:8045/v1beta/models");
     }
 
     #[test]
     fn test_resolve_models_request_openai_with_v1() {
-        let (url, _, _) = resolve_models_request("https://api.openai.com/v1", "sk-test", Some("openai"));
+        let (url, _) = resolve_models_request("https://api.openai.com/v1", "sk-test", Some("openai"));
         assert_eq!(url, "https://api.openai.com/v1/models");
     }
 
@@ -2130,8 +2158,10 @@ mod tests {
     fn test_build_zcode_api_type() {
         assert_eq!(build_zcode_api_type("openai"), "openai-chat-completions");
         assert_eq!(build_zcode_api_type("OpenAI"), "openai-chat-completions");
-        assert_eq!(build_zcode_api_type("anthropic"), "anthropic-messages");
-        // zcode 的 provider schema 没有 Gemini 原生协议
+        assert_eq!(build_zcode_api_type("openai-responses"), "openai-responses");
+        assert_eq!(build_zcode_api_type("responses"), "openai-responses");
+        // 不再支持 Anthropic 或 Gemini 原生协议
+        assert_eq!(build_zcode_api_type("anthropic"), "openai-chat-completions");
         assert_eq!(build_zcode_api_type("gemini"), "openai-chat-completions");
     }
 
@@ -2184,6 +2214,7 @@ mod tests {
             "https://api.example.com/v1",
             "sk-test-key",
             &models,
+            false,
         )
         .unwrap();
         assert_eq!(written, config_path.to_string_lossy().to_string());
@@ -2269,21 +2300,23 @@ mod tests {
         let config_path = tmp_dir.path().join("provider_config.json");
 
         let models = vec!["gpt-4o".to_string()];
-        write_zcode_config_to_path(&config_path, "loom", "openai", "https://a.example.com/v1", "k1", &models).unwrap();
-        write_zcode_config_to_path(&config_path, "loom", "anthropic", "https://b.example.com", "k2", &models).unwrap();
+        write_zcode_config_to_path(&config_path, "loom", "openai", "https://a.example.com/v1", "k1", &models, false).unwrap();
+        assert!(write_zcode_config_to_path(&config_path, "loom", "anthropic", "https://b.example.com", "k2", &models, false).is_err());
+        write_zcode_config_to_path(&config_path, "loom", "openai-responses", "https://b.example.com/v1", "k2", &models, true).unwrap();
 
         let content = fs::read_to_string(&config_path).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&content).unwrap();
         let rules = parsed["config"]["providerConfigRules"]["providerRules"].as_array().unwrap();
         // 同名 Provider 只保留一条，且被新配置覆盖
         assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0]["config"]["api"]["type"], "anthropic-messages");
-        assert_eq!(rules[0]["config"]["api"]["baseUrl"], "https://b.example.com");
+        assert_eq!(rules[0]["config"]["api"]["type"], "openai-responses");
+        assert_eq!(rules[0]["config"]["api"]["baseUrl"], "https://b.example.com/v1");
         assert_eq!(rules[0]["config"]["access"]["apiKey"], "k2");
 
-        // 同名模型的规则也不应重复
+        // 同名模型的规则也不应重复，且图片输入开关生效
         let manual = parsed["config"]["modelConfigRules"]["manualProviderModelRules"].as_array().unwrap();
         assert_eq!(manual.len(), 1);
+        assert_eq!(manual[0]["config"]["properties"]["inputFormat"]["supportsImage"], true);
     }
 
     #[test]

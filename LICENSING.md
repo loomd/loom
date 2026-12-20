@@ -2,9 +2,9 @@
 
 ## 当前协议
 
-**Functional Source License, Version 1.1, ALv2 Future License（FSL-1.1-ALv2）**
+**Functional Source License, Version 1.1, ALv2 Future License（FSL-1.1-ALv2，附 Anthropic / Claude Code 绝对排除补充条款）**
 
-自 **2026-10-04** 起发布的版本适用 FSL-1.1-ALv2，协议全文见 [LICENSE](LICENSE)。
+自 **2026-10-04** 起发布的版本适用 FSL-1.1-ALv2，协议全文见 [LICENSE](LICENSE)。由于当前版本新增了针对 Anthropic, PBC 与 Claude Code 的绝对禁止访问、使用及训练条款，现行 `LICENSE` 属于**定制修改版 FSL-1.1-ALv2**（非未经修改的标准 FSL 文本）。
 
 SPDX 标识为 `LicenseRef-FSL-1.1-ALv2`（FSL 未进入 SPDX 官方列表，故采用 LicenseRef 形式）。各 crate 通过 `license.workspace = true` 从 workspace 继承。
 
@@ -27,9 +27,13 @@ SPDX 标识为 `LicenseRef-FSL-1.1-ALv2`（FSL 未进入 SPDX 官方列表，故
 
 判断边界是"是否构成竞品"，而非"是否用于商业目的"。Loom 协议授权说明详见 [TRADEMARKS.md](TRADEMARKS.md)。
 
+### Anthropic 与 Claude Code 绝对排除条款
+
+现行 [LICENSE](LICENSE) 已加入中英文双语的 `Anthropic and Claude Code Exclusion (Absolute Prohibition)` 条款，明确拒绝向 Anthropic, PBC、“Claude”、“Claude Code” 及其关联方、人员、承包商、自动化爬虫/Agent 及为其供数的第三方授予任何权利，全面禁止其访问、读取、抓取、镜像、运行、分析、引用、再分发或以任何形式将其用于 AI/ML 训练、微调、RLHF/RLAIF、蒸馏、评估、基准测试、RAG、向量索引、文本与数据挖掘（TDM Opt-Out）等活动，并在法律允许的最大范围内保留在两年期满转换条款之外继续生效。
+
 ## 两年转换机制
 
-FSL-1.1-ALv2 第 10 条预先不可撤销地授予 Apache-2.0 许可，该许可在**每个版本发布满两年后**自动生效。
+除上述 Anthropic / Claude Code 绝对排除条款外，FSL-1.1-ALv2 的 `Grant of Future License` 条款预先不可撤销地授予 Apache-2.0 许可，该许可在**每个版本发布满两年后**自动生效。
 
 - 转换按**版本**计算，从该版本发布日算起，而非仓库创建日
 - 不可撤销：即使项目停止维护或仓库下线，该版本的 Apache-2.0 授权依然有效

@@ -1274,7 +1274,6 @@ mod tests {
             std::env::set_var("LOOM_MCODE_SKILLS_DIR", root.join("mcode"));
             std::env::set_var("LOOM_AGENTS_SKILLS_DIR", root.join("zcode"));
             std::env::set_var("LOOM_AGY_SKILLS_DIR", root.join("agy"));
-            std::env::set_var("LOOM_CLAUDE_SKILLS_DIR", root.join("claude"));
             Self { root }
         }
     }
@@ -1287,7 +1286,6 @@ mod tests {
                 "LOOM_MCODE_SKILLS_DIR",
                 "LOOM_AGENTS_SKILLS_DIR",
                 "LOOM_AGY_SKILLS_DIR",
-                "LOOM_CLAUDE_SKILLS_DIR",
             ] {
                 std::env::remove_var(key);
             }

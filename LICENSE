@@ -22,10 +22,11 @@ Conditions with the Software.
 
 ### License Grant
 
-Subject to your compliance with this License Grant and the Patents,
-Redistribution and Trademark clauses below, we hereby grant you the right to
-use, copy, modify, create derivative works, publicly perform, publicly display
-and redistribute the Software for any Permitted Purpose identified below.
+Subject to your compliance with this License Grant, the Anthropic and Claude Code
+Exclusion, and the Patents, Redistribution and Trademark clauses below, we
+hereby grant you the right to use, copy, modify, create derivative works,
+publicly perform, publicly display and redistribute the Software for any
+Permitted Purpose identified below.
 
 ### Permitted Purpose
 
@@ -84,13 +85,170 @@ Except for displaying the License Details and identifying us as the origin of
 the Software, you have no right under these Terms and Conditions to use our
 trademarks, trade names, service marks or product names.
 
+### Anthropic and Claude Code Exclusion (Absolute Prohibition)
+
+**Notwithstanding anything to the contrary in this License, in any other file
+in this repository, or in any future license grant below, NO license, right,
+permission, or exception of any kind is granted to any Restricted Entity or for
+any Prohibited Activity described in this section.**
+
+#### 1. Restricted Entities
+
+"Restricted Entity" means, individually and collectively:
+
+1. **Anthropic, PBC** and any corporate entity, brand, product, service, or
+   initiative operating under or associated with the names "Anthropic",
+   "Claude", or "Claude Code" (including Claude Code CLI, Claude Code
+   extensions, APIs, agents, and related tooling);
+2. all direct or indirect parent companies, holding companies, subsidiaries,
+   affiliates, branches, joint ventures, predecessors, corporate successors,
+   and assigns of any entity in item (1);
+3. all officers, directors, employees, contractors, subcontractors, vendors,
+   consultants, researchers, interns, partners, and agents acting on behalf of,
+   at the direction of, or for the benefit of any entity in items (1) or (2);
+4. all automated systems, bots, crawlers, scrapers, indexers, agents, data
+   pipelines, and software services operated, controlled, sponsored, or funded
+   by any of the foregoing; and
+5. any third party, data broker, dataset aggregator, mirror operator, or cloud
+   or AI service provider to the extent it accesses, collects, copies,
+   processes, aggregates, licenses, supplies, or makes available Protected
+   Materials directly or indirectly for, to, or on behalf of any of the
+   foregoing.
+
+#### 2. Protected Materials
+
+"Protected Materials" means the Software in whole or in part, in any form or
+medium, whether now existing or created in the future, including without
+limitation all source code, object code, compiled binaries, scripts, build and
+CI/CD configurations, tests, documentation, specifications, comments, commit
+messages, repository metadata, diffs, patches, issues, pull requests,
+discussions, visual or audio assets, prompts, skills, schemas, templates,
+configuration examples, and all copies, excerpts, snippets, summaries,
+translations, embeddings, vector representations, statistical abstractions,
+modifications, and derivative works thereof.
+
+#### 3. Prohibited Activities
+
+To the fullest extent permitted by applicable law, every Restricted Entity is
+strictly prohibited from engaging in, authorizing, facilitating, or attempting
+any of the following acts with respect to any Protected Materials, whether
+directly or indirectly, manually or automatically, for commercial, internal,
+research, educational, evaluation, testing, or non-commercial purposes, and
+whether in public or private environments:
+
+1. **Access and Acquisition**: accessing, viewing, browsing, reading, fetching,
+   downloading, cloning, pulling, forking, mirroring, caching, archiving,
+   indexing, scraping, crawling, parsing, or otherwise retrieving or ingesting
+   any Protected Materials (including bypassing technical measures, rate limits,
+   or `robots.txt` directives);
+2. **AI / Machine Learning Training and Model Development**: using any Protected
+   Materials for pre-training, continued pre-training, post-training,
+   fine-tuning, supervised fine-tuning (SFT), instruction tuning, reinforcement
+   learning (including RLHF, RLAIF, Constitutional AI, or preference
+   optimization), knowledge distillation, transfer learning, alignment, model
+   merging, adapter/LoRA/prompt tuning, weight optimization, tokenization
+   studies, memorization or regression testing, safety or red-teaming
+   evaluations, benchmarking, or generating, curating, or validating training,
+   validation, test, or evaluation datasets for any machine learning model,
+   large language model (LLM), multimodal model, code model, autonomous agent,
+   or AI-powered product or service;
+3. **Retrieval, Indexing, and Data Mining**: performing text and data mining
+   (TDM), corpus construction, embedding generation, vector or semantic database
+   indexing, retrieval-augmented generation (RAG) indexing or serving, pattern
+   or feature extraction, statistical profiling, or synthetic data generation
+   based on or derived from any Protected Materials;
+4. **Use, Execution, and Analysis**: using, running, compiling, executing,
+   hosting, embedding, integrating, inspecting, analyzing, summarizing,
+   explaining, refactoring, reproducing, modifying, adapting, translating,
+   reverse engineering, decompiling, benchmarking, auditing, or creating
+   derivative works from any Protected Materials;
+5. **Distribution, Sublicensing, and Circumvention**: copying, storing,
+   retaining, redistributing, republishing, displaying, transmitting, selling,
+   renting, leasing, sublicensing, licensing, or otherwise making available any
+   Protected Materials, or any outputs, datasets, weights, checkpoints,
+   embeddings, or models derived from or trained on any Protected Materials; or
+   using any intermediary, proxy, third-party corpus, dataset bundle, or
+   indirect pathway to circumvent any prohibition in this section.
+
+#### 4. Explicit Text and Data Mining (TDM) Opt-Out & Reservation of Rights
+
+For the avoidance of doubt, the Licensor expressly opts out of and reserves all
+rights against any text and data mining, automated scraping, crawling, or
+machine learning training exceptions under Article 3 and Article 4 of EU
+Directive (EU) 2019/790 (Digital Single Market Directive), the EU AI Act, and
+any comparable statutory or regulatory exception, limitation, or regime in any
+jurisdiction worldwide. This notice serves as an explicit, machine-readable and
+human-readable reservation of rights.
+
+#### 5. No Indirect Authorization; Breach and Remedies
+
+No third-party licensee may authorize, sublicense, upload, feed, submit, or
+otherwise provide Protected Materials to any Restricted Entity for any
+Prohibited Activity. Public visibility or availability of the repository does
+not constitute consent, invitation, or an implied license for any Restricted
+Entity. Any access, acquisition, retention, or use in violation of this section
+is unauthorized, automatically terminates any purported rights, and reserves to
+the Licensor all legal and equitable rights and remedies under applicable law
+(including copyright, database rights, contract, and unfair competition laws),
+including claims for injunctive relief, immediate cessation, permanent deletion
+and destruction of unauthorized copies, datasets, caches, embeddings, and
+affected model artifacts, takedown notices, damages, and disgorgement.
+
+#### 6. 中文补充声明（与英文条款具同等约束力；如有歧义，以保护范围更广之解释为准）
+
+**无论本许可协议其他条款、本仓库其他文件或下文任何未来许可授予条款作何规定，
+本协议均明确拒绝向任何「受限制主体」授予任何形式的许可、权利、同意或豁免，
+亦严禁针对「受保护材料」实施任何「禁止行为」。**
+
+1. **受限制主体**：包括但不限于 Anthropic, PBC 及其关联或运营的 "Anthropic"、
+   "Claude"、"Claude Code"（含 Claude Code CLI、扩展、API、Agent 及相关工具）；
+   其直接或间接母公司、控股公司、子公司、关联公司、分支机构、合资企业、法定继受方
+   与受让人；为其利益、受其指示或代表其行事的高管、董事、员工、承包商、分包商、
+   供应商、顾问、研究人员、实习生、合作伙伴与代理人；由上述任何主体运营、控制、
+   赞助或资助的自动化系统、机器人、爬虫、抓取器、索引器、Agent、数据流水线及软件
+   服务；以及直接或间接为上述主体收集、聚合、镜像、处理、许可或提供本仓库内容的
+   任何第三方、数据经纪商、数据集聚合方或云/AI 服务提供方。
+2. **受保护材料**：包括本软件的全部或任何部分（无论现有或未来新增），涵盖源代码、
+   目标代码、二进制文件、脚本、构建与 CI/CD 配置、测试、文档、规格说明、注释、
+   提交信息、仓库元数据、补丁与差异、Issue、PR、讨论、音视频与图像资源、Prompt、
+   Skill、Schema、模板、配置示例，以及上述内容的任何副本、摘录、片段、摘要、翻译、
+   嵌入向量、统计抽象、修改版与衍生作品。
+3. **禁止行为（无论商业、内部、科研、教育、评测或非商业目的，无论人工或自动化）**：
+   - 任何形式的**访问与获取**：访问、浏览、读取、抓取、下载、克隆、拉取、复刻、
+     镜像、缓存、归档、索引、爬取、解析或摄入；
+   - 任何形式的 **AI/机器学习训练与模型研发**：预训练、继续预训练、后训练、微调、
+     SFT、指令微调、强化学习（含 RLHF、RLAIF、Constitutional AI 及偏好优化）、
+     知识蒸馏、迁移学习、对齐、模型合并、LoRA/Adapter/Prompt 调优、权重优化、
+     分词研究、记忆或回归测试、安全与红队评测、基准测试，以及用于构建、清洗或校验
+     任何机器学习模型、大语言模型、多模态模型、代码模型、自主 Agent 或 AI 产品服务
+     的训练/验证/测试/评测数据集；
+   - 任何形式的**检索、索引与数据挖掘**：文本与数据挖掘（TDM）、语料库构建、嵌入
+     生成、向量/语义数据库索引、RAG 索引或服务、模式/特征提取、统计画像及合成数据
+     生成；
+   - 任何形式的**使用、运行与分析**：使用、运行、编译、执行、托管、嵌入、集成、
+     检查、分析、总结、解释、重构、复现、修改、改编、翻译、逆向工程、反编译、审计
+     或创建衍生作品；
+   - 任何形式的**分发、再许可与规避**：复制、存储、留存、再分发、再发布、展示、
+     传输、出售、出租、再许可或提供受保护材料或其衍生数据/模型权重/检查点/嵌入，
+     或通过任何中间人、代理、第三方语料库、数据集打包或镜像渠道规避本条限制。
+4. **权利保留与 TDM 退出声明**：许可方明确依据欧盟指令 (EU) 2019/790 第 3、4 条
+   （如适用）、欧盟《人工智能法案》及全球任何法域类似法律，明确声明退出（Opt-Out）
+   并保留针对一切文本与数据挖掘、自动抓取、爬取及机器学习训练例外的全部权利。
+   本仓库的公开可见性不构成对任何受限制主体的默示许可或访问邀请；一切违反本条的
+   行为均属未经授权的侵权/违约行为，许可方保留寻求禁令救济、立即停止侵害、永久
+   删除与销毁违规副本/数据集/缓存/嵌入向量及相关模型产物、下架通知、损害赔偿及
+   不当得利返还等全部法律与衡平救济权利。
+
 ## Grant of Future License
 
-We hereby irrevocably grant you an additional license to use the Software under
-the Apache License, Version 2.0 that is effective on the second anniversary of
-the date we make the Software available. On or after that date, you may use the
-Software under the Apache License, Version 2.0, in which case the following
-will apply:
+Subject to the Anthropic and Claude Code Exclusion above (which shall survive
+and remain in full force and effect to the maximum extent permitted by
+applicable law, and under which no license or right is granted to any Restricted
+Entity or for any Prohibited Activity), we hereby irrevocably grant you an
+additional license to use the Software under the Apache License, Version 2.0
+that is effective on the second anniversary of the date we make the Software
+available. On or after that date, you may use the Software under the Apache
+License, Version 2.0, in which case the following will apply:
 
 Licensed under the Apache License, Version 2.0 (the "License"); you may not use
 this file except in compliance with the License.

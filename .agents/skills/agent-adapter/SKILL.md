@@ -64,7 +64,7 @@ flowchart TD
 - [ ] **Base URL 规范化**：实现 `normalize_<agent>_base_url`（如去除多余的 `/v1`、`/v1beta`、`/models` 等）。
 - [ ] **引导页适配** (`AgentManagementPage.tsx`)：
   - 更新 Agent 切换 Selector 与展示名称、图标。
-  - 协议支持矩阵约束（明确其是否支持 Gemini、OpenAI 兼容或 Anthropic 协议）。
+  - 协议支持矩阵约束（明确其是否支持 Gemini 或 OpenAI 兼容协议；项目已不再支持 Anthropic 协议）。
   - 保存后自动创建 Loom 运行模板（`Template`），并注入预设的环境变量与执行参数。
 
 ### 3. 后端 SQLite 只读监控管道 (`crates/gui/src-tauri/src/agent_monitor.rs`)

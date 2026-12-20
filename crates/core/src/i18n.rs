@@ -172,6 +172,8 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     // ---- Agent 配置 ----
     ("agent.http_client_failed", "构建 HTTP 客户端失败: {detail}", "Failed to build HTTP client: {detail}"),
     ("agent.unsupported", "不支持的 Agent: {name}", "Unsupported agent: {name}"),
+    ("agent.anthropic_unsupported", "不再支持 Anthropic 协议类型", "Anthropic protocol is no longer supported"),
+    ("storage.validation.cli_filtered", "不再支持该 CLI 工具: {name}", "This CLI tool is no longer supported: {name}"),
     ("agent.version_parse_failed", "无法从更新器清单中解析版本号", "Failed to parse version from updater manifest"),
     ("agent.version_parse_failed_response", "无法从响应中解析版本号", "Failed to parse version from response"),
     ("agent.http_status", "HTTP {status}", "HTTP {status}"),

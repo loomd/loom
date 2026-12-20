@@ -157,7 +157,7 @@ pub fn infer_transport(entry: &Value) -> McpTransport {
     if entry.get("command").and_then(Value::as_array).is_some() {
         return McpTransport::Stdio;
     }
-    // mcode/Claude 形态：command 为字符串 + args 数组。
+    // mcode/标准 stdio 形态：command 为字符串 + args 数组。
     if entry
         .get("command")
         .and_then(Value::as_str)
@@ -219,7 +219,7 @@ fn entry_target(entry: &Value) -> String {
                     .collect::<Vec<_>>()
                     .join(" ");
             }
-            // mcode/Claude 形态：command 字符串 + args 数组
+            // mcode/标准 stdio 形态：command 字符串 + args 数组
             if let Some(cmd) = entry.get("command").and_then(Value::as_str) {
                 if !cmd.trim().is_empty() {
                     let mut parts = vec![cmd.to_string()];
@@ -485,7 +485,7 @@ pub fn validate_entry(adapter: &AgentMcpAdapter, name: &str, entry: &mut Value) 
         return Err(i18n::msg("mcp.entry_target_missing"));
     }
     if matches!(adapter.agent, "mcode" | "agy" | "zcode") {
-        // mcode（MiniMax Code）/ zcode / agy（Antigravity CLI）均为 Claude 风格 schema：
+        // mcode（MiniMax Code）/ zcode / agy（Antigravity CLI）均为标准 stdio 风格 schema：
         // 字符串 command + args 数组 + env。区别：mcode 显式携带 type（stdio/sse），
         // zcode 严格 schema 要求 type（stdio/http/sse），agy 不写 type。
         // command 与 url 并存时按远程优先处理，与 opencode 分支语义对齐。
@@ -1048,7 +1048,7 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_entry_mcode_claude_shape() {
+    fn test_validate_entry_mcode_stdio_shape() {
         let adapter = mcp_adapters().into_iter().find(|a| a.agent == "mcode").unwrap();
         // 前端统一传 command 数组，mcode 归一化为字符串 command + args。
         let mut entry = serde_json::json!({"command": ["cmd", "/c", "npx -y x"], "env": {"K": "V"}});
@@ -1132,7 +1132,7 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_entry_agy_claude_shape() {
+    fn test_validate_entry_agy_stdio_shape() {
         let adapter = mcp_adapters().into_iter().find(|a| a.agent == "agy").unwrap();
         // 数组 command 归一化为字符串 + args，且 agy 不注入 type 字段。
         let mut entry = serde_json::json!({"command": ["python.exe", "-m", "srv"], "env": {"K": "V"}});

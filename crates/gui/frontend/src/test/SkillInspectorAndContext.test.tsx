@@ -172,9 +172,9 @@ describe("ProjectContextPanel", () => {
           {
             name: "local-skill",
             enabled: true,
-            scope: "claude",
-            dir_path: "D:/repo/.claude/skills/local-skill",
-            skill_md_path: "D:/repo/.claude/skills/local-skill/SKILL.md",
+            scope: "agents",
+            dir_path: "D:/repo/.agents/skills/local-skill",
+            skill_md_path: "D:/repo/.agents/skills/local-skill/SKILL.md",
             description: "Local workflow",
             version: "1.0.0",
             file_count: 1,
@@ -187,14 +187,14 @@ describe("ProjectContextPanel", () => {
       if (cmd === "skill_inspect_dir") {
         return Promise.resolve({
           name: "local-skill",
-          dir_path: "D:/repo/.claude/skills/local-skill",
+          dir_path: "D:/repo/.agents/skills/local-skill",
           description: "Local workflow",
           version: "1.0.0",
           state: "enabled",
           files: [
             {
               rel_path: "SKILL.md",
-              abs_path: "D:/repo/.claude/skills/local-skill/SKILL.md",
+              abs_path: "D:/repo/.agents/skills/local-skill/SKILL.md",
               is_main: true,
               size: 40,
             },
@@ -266,7 +266,7 @@ describe("ProjectContextPanel", () => {
       projectId: "proj-1",
       skillName: "local-skill",
       enabled: false,
-      scope: "claude",
+      scope: "agents",
     });
 
     // Select skill and promote to Hub
@@ -279,7 +279,7 @@ describe("ProjectContextPanel", () => {
     expect(mockInvoke).toHaveBeenCalledWith("promote_project_skill_to_hub", {
       projectId: "proj-1",
       skillName: "local-skill",
-      scope: "claude",
+      scope: "agents",
     });
 
     // Open Hub Picker & import skill

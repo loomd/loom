@@ -249,7 +249,6 @@ describe('loom CLI E2E tests', () => {
       LOOM_AGENTS_SKILLS_DIR: path.join(sandbox, 'agents', 'skills'),
       LOOM_OPENCODE_SKILLS_DIR: path.join(sandbox, 'opencode', 'skills'),
       LOOM_AGY_SKILLS_DIR: path.join(sandbox, 'agy', 'skills'),
-      LOOM_CLAUDE_SKILLS_DIR: path.join(sandbox, 'claude', 'skills'),
     };
     try {
       // 1) mcp-hub: add -> list -> sync -> rm -> sync

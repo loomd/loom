@@ -1,8 +1,6 @@
 import ampSvg from '../assets/agents/amp.svg';
-import anthropicSvg from '../assets/agents/anthropic.svg';
 import antigravitySvg from '../assets/agents/antigravity.svg';
 import bedrockSvg from '../assets/agents/bedrock.svg';
-import claudecodeSvg from '../assets/agents/claudecode.svg';
 import clineSvg from '../assets/agents/cline.svg';
 import codebuddySvg from '../assets/agents/codebuddy.svg';
 import codegeexSvg from '../assets/agents/codegeex.svg';
@@ -61,7 +59,6 @@ const BRAND_CATALOG: Record<string, Omit<AgentBrandInfo, 'id'>> = {
   minimax: { label: 'MiniMax (mcode)', src: minimaxSvg, mono: false },
   zhipu: { label: 'ZCode (Zhipu)', src: zhipuSvg, mono: false },
   opencode: { label: 'OpenCode', src: opencodeSvg, mono: true },
-  claudecode: { label: 'Claude Code', src: claudecodeSvg, mono: false },
   codex: { label: 'OpenAI Codex', src: codexSvg, mono: false },
   geminicli: { label: 'Gemini CLI', src: geminicliSvg, mono: false },
   copilot: { label: 'GitHub Copilot', src: copilotSvg, mono: false },
@@ -93,7 +90,6 @@ const BRAND_CATALOG: Record<string, Omit<AgentBrandInfo, 'id'>> = {
   hermes: { label: 'Hermes Agent', src: hermesSvg, mono: true },
   manus: { label: 'Manus', src: manusSvg, mono: true },
   openai: { label: 'OpenAI', src: openaiSvg, mono: true },
-  anthropic: { label: 'Anthropic', src: anthropicSvg, mono: true },
   aider: { label: 'Aider', inline: 'aider', mono: true },
   droid: { label: 'Factory Droid', inline: 'droid', mono: true },
   auggie: { label: 'Augment', inline: 'auggie', mono: true },
@@ -118,10 +114,6 @@ const EXACT_ALIAS_MAP: Record<string, keyof typeof BRAND_CATALOG> = {
   glm: 'zhipu',
   opencode: 'opencode',
   'opencode-ai': 'opencode',
-  claude: 'claudecode',
-  'claude-code': 'claudecode',
-  claudecode: 'claudecode',
-  ccr: 'claudecode',
   codex: 'codex',
   gemini: 'geminicli',
   'gemini-cli': 'geminicli',
@@ -175,7 +167,6 @@ const EXACT_ALIAS_MAP: Record<string, keyof typeof BRAND_CATALOG> = {
   'hermes-agent': 'hermes',
   manus: 'manus',
   openai: 'openai',
-  anthropic: 'anthropic',
   aider: 'aider',
   droid: 'droid',
   factory: 'droid',
@@ -196,7 +187,6 @@ const SUBSTRING_RULES: Array<[RegExp, keyof typeof BRAND_CATALOG]> = [
   [/\bmcode\b|minimax/, 'minimax'],
   [/\bzcode\b|zhipu/, 'zhipu'],
   [/opencode/, 'opencode'],
-  [/claudecode|claude-code|\bclaude\b/, 'claudecode'],
   [/\bcodex\b/, 'codex'],
   [/geminicli|gemini-cli|\bgemini\b/, 'geminicli'],
   [/copilot/, 'copilot'],
@@ -235,7 +225,6 @@ const SUBSTRING_RULES: Array<[RegExp, keyof typeof BRAND_CATALOG]> = [
   [/\bcontinue\b/, 'continue'],
   [/\bwarp\b/, 'warp'],
   [/\bopenai\b/, 'openai'],
-  [/\banthropic\b/, 'anthropic'],
 ];
 
 const STANDARD_SHELLS = new Set([

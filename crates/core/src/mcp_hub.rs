@@ -290,7 +290,7 @@ pub fn to_agent_entry(agent: &str, server: &HubServer, vars: Option<&BTreeMap<St
                 insert_map(&mut obj, "env", &env);
             }
             _ => {
-                // agy：Claude 风格但无 type 字段。
+                // agy：标准 stdio 风格但无 type 字段。
                 obj.insert("command".into(), Value::String(command.to_string()));
                 insert_args(&mut obj, &args);
                 insert_map(&mut obj, "env", &env);

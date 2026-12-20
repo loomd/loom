@@ -186,8 +186,6 @@ pub fn get_skill_target_dirs() -> Vec<PathBuf> {
         // OpenCode skill directories
         dirs.push(home.join(".agents").join("skills").join("loom"));
         dirs.push(home.join(".config").join("opencode").join("skills").join("loom"));
-        // Claude Code skill directory
-        dirs.push(home.join(".claude").join("skills").join("loom"));
     }
     dirs
 }

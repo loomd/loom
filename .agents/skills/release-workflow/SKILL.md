@@ -117,7 +117,7 @@ node scripts/bump-version.mjs --check
 **关键联动机制说明**：
 - **`loom` CLI 版本**直接绑定 workspace 版本（`crates/cli/Cargo.toml` 中定义 `version.workspace = true`），只要更新根目录 `Cargo.toml`，`loom --version` 即可自动同步最新版本。
 - **`loom` skill 后端模版版本**在 `crates/core/src/skills.rs` 中使用 `LOOM_SKILL_VERSION = env!("CARGO_PKG_VERSION")`，在编译阶段自动获取 `Cargo.toml` 的版本，因此生成的 Skill YAML 标头也会自动更新。
-- **发版前校验**：执行 `node scripts/bump-version.mjs --check` 必须全绿（OK）。同时确认注入的 `~/.claude/skills/loom/SKILL.md` / `~/.config/opencode/skills/loom/SKILL.md` 中的 `version` 字段与目标版本号一致。
+- **发版前校验**：执行 `node scripts/bump-version.mjs --check` 必须全绿（OK）。同时确认注入的 `~/.agents/skills/loom/SKILL.md` / `~/.config/opencode/skills/loom/SKILL.md` 中的 `version` 字段与目标版本号一致。
 
 ### 第五步：编写更新日志（whats-new）
 

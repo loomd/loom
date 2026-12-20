@@ -21,9 +21,9 @@ function TestWrapper({ children }: { children: React.ReactNode }) {
 
 describe('TemplateModal', () => {
   const mockTool: CliTool = {
-    id: 'tool-claude',
-    name: 'claude',
-    path: 'C:\\bin\\claude.cmd',
+    id: 'tool-opencode',
+    name: 'opencode',
+    path: 'C:\\bin\\opencode.cmd',
     version: '1.0.0',
     custom_env: {},
     custom_args: [],
@@ -56,8 +56,8 @@ describe('TemplateModal', () => {
   it('merges legacy env_var_ids inline and saves cleared envVarIds', async () => {
     const legacyTpl: Template = {
       id: 'tpl-1',
-      name: 'Legacy Claude',
-      cli_id: 'tool-claude',
+      name: 'Legacy Agent',
+      cli_id: 'tool-opencode',
       args: ['--verbose'],
       env: { LOCAL_KEY: 'local-val' },
       env_var_ids: ['gv-1'],
@@ -92,7 +92,7 @@ describe('TemplateModal', () => {
 
     expect(invoke).toHaveBeenCalledWith('update_template', {
       templateId: 'tpl-1',
-      name: 'Legacy Claude',
+      name: 'Legacy Agent',
       args: ['--verbose'],
       env: {
         LEGACY_TOKEN: 'legacy-secret',
@@ -146,7 +146,7 @@ describe('TemplateModal', () => {
       fireEvent.click(screen.getByText('手动输入'));
     });
 
-    const cmdInput = screen.getByPlaceholderText('例如：claude、codex、C:\\path\\to\\tool.exe');
+    const cmdInput = screen.getByPlaceholderText('例如：codex、opencode、C:\\path\\to\\tool.exe');
     fireEvent.change(cmdInput, { target: { value: 'custom-agent' } });
     fireEvent.change(screen.getByPlaceholderText('例如：Git Status'), {
       target: { value: 'Custom Launch' },
@@ -160,16 +160,16 @@ describe('TemplateModal', () => {
     const textarea = screen.getByPlaceholderText(/KEY=VALUE/);
     fireEvent.change(textarea, {
       target: {
-        value: 'export ANTHROPIC_API_KEY="sk-test-1"\nANTHROPIC_BASE_URL=https://api.example.com',
+        value: 'export OPENAI_API_KEY="sk-test-1"\nOPENAI_BASE_URL=https://api.example.com',
       },
     });
     await act(async () => {
       fireEvent.click(screen.getByText('解析填入'));
     });
 
-    expect(screen.getByDisplayValue('ANTHROPIC_API_KEY')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('OPENAI_API_KEY')).toBeInTheDocument();
     expect(screen.getByDisplayValue('sk-test-1')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('ANTHROPIC_BASE_URL')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('OPENAI_BASE_URL')).toBeInTheDocument();
     expect(screen.getByDisplayValue('https://api.example.com')).toBeInTheDocument();
 
     await act(async () => {
@@ -184,8 +184,8 @@ describe('TemplateModal', () => {
       name: 'Custom Launch',
       args: [],
       env: {
-        ANTHROPIC_API_KEY: 'sk-test-1',
-        ANTHROPIC_BASE_URL: 'https://api.example.com',
+        OPENAI_API_KEY: 'sk-test-1',
+        OPENAI_BASE_URL: 'https://api.example.com',
       },
       envVarIds: [],
       pwd: undefined,

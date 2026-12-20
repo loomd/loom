@@ -87,11 +87,11 @@ describe("projectPathKey", () => {
 
 describe("buildMcodeResumeArgs", () => {
   it("removes --mode lightweight and injects --session", () => {
-    const raw = ["--model", "custom_provider:loom/claude-opus-4-6-thinking", "--mode", "lightweight"];
+    const raw = ["--model", "custom_provider:loom/gpt-4o", "--mode", "lightweight"];
     const result = buildMcodeResumeArgs(raw, "mvs_12345");
     expect(result).toEqual([
       "--model",
-      "custom_provider:loom/claude-opus-4-6-thinking",
+      "custom_provider:loom/gpt-4o",
       "--session",
       "mvs_12345",
     ]);
@@ -104,11 +104,11 @@ describe("buildMcodeResumeArgs", () => {
   });
 
   it("removes -c and --continue conflicting flags", () => {
-    const raw = ["-c", "--model", "custom_provider:loom/claude-opus-4-6-thinking"];
+    const raw = ["-c", "--model", "custom_provider:loom/gpt-4o"];
     const result = buildMcodeResumeArgs(raw, "mvs_12345");
     expect(result).toEqual([
       "--model",
-      "custom_provider:loom/claude-opus-4-6-thinking",
+      "custom_provider:loom/gpt-4o",
       "--session",
       "mvs_12345",
     ]);
@@ -134,9 +134,9 @@ describe("buildOpencodeResumeArgs", () => {
   });
 
   it("removes conflicting -c / --continue flags", () => {
-    const raw = ["-c", "--continue", "--model", "anthropic/claude"];
+    const raw = ["-c", "--continue", "--model", "openai/gpt-4o"];
     const result = buildOpencodeResumeArgs(raw, "ses_new");
-    expect(result).toEqual(["--model", "anthropic/claude", "-s", "ses_new"]);
+    expect(result).toEqual(["--model", "openai/gpt-4o", "-s", "ses_new"]);
   });
 
   it("handles undefined or empty args cleanly", () => {
@@ -334,16 +334,16 @@ describe("parseEnvText & maskSensitiveEnvValue", () => {
       "# comment line",
       "// another comment",
       "",
-      "export ANTHROPIC_API_KEY=\"sk-ant-123456\"",
+      "export OPENAI_API_KEY=\"sk-test-123456\"",
       "$env:GOOGLE_GEMINI_BASE_URL='https://example.com/v1beta?foo=bar&baz=1'",
       "set CUSTOM_TOKEN=abc==def",
       "NO_EQUALS_LINE",
       "   =missing_key",
-      "ANTHROPIC_API_KEY=sk-ant-override",
+      "OPENAI_API_KEY=sk-test-override",
     ].join("\n");
 
     expect(parseEnvText(input)).toEqual([
-      { k: "ANTHROPIC_API_KEY", v: "sk-ant-override" },
+      { k: "OPENAI_API_KEY", v: "sk-test-override" },
       { k: "GOOGLE_GEMINI_BASE_URL", v: "https://example.com/v1beta?foo=bar&baz=1" },
       { k: "CUSTOM_TOKEN", v: "abc==def" },
     ]);

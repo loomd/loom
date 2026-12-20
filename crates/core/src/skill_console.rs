@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 pub struct SkillRootSpec {
     pub agent: &'static str,
     pub path: fn() -> Result<PathBuf, String>,
-    /// false 表示仅展示，不提供启停操作（如 claude 目录对 Loom 而言非受管 Agent）。
+    /// false 表示仅展示，不提供启停操作。
     pub editable: bool,
 }
 
@@ -56,13 +56,6 @@ fn agy_skills_path() -> Result<PathBuf, String> {
     Ok(home()?.join(".gemini").join("config").join("skills"))
 }
 
-fn claude_skills_path() -> Result<PathBuf, String> {
-    if let Some(dir) = env_dir("LOOM_CLAUDE_SKILLS_DIR") {
-        return Ok(dir);
-    }
-    Ok(home()?.join(".claude").join("skills"))
-}
-
 fn home() -> Result<PathBuf, String> {
     dirs::home_dir().ok_or_else(|| i18n::msg("agent.home_missing"))
 }
@@ -73,7 +66,6 @@ pub fn skill_roots() -> Vec<SkillRootSpec> {
         SkillRootSpec { agent: "mcode", path: mcode_skills_path, editable: true },
         SkillRootSpec { agent: "zcode", path: agents_skills_path, editable: true },
         SkillRootSpec { agent: "agy", path: agy_skills_path, editable: true },
-        SkillRootSpec { agent: "claude", path: claude_skills_path, editable: false },
     ]
 }
 

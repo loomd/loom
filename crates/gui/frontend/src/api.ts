@@ -536,8 +536,9 @@ export const configureOpencodeProvider = (
 	apiKey: string,
 	selectedModels: string[],
 	protocol?: string,
+	supportsImage?: boolean,
 ): Promise<void> =>
-	invoke("configure_opencode_provider", { providerId, baseUrl, apiKey, selectedModels, protocol });
+	invoke("configure_opencode_provider", { providerId, baseUrl, apiKey, selectedModels, protocol, supportsImage });
 
 export const configureMcodeProvider = (
 	providerId: string,
@@ -545,8 +546,9 @@ export const configureMcodeProvider = (
 	apiKey: string,
 	selectedModels: string[],
 	protocol?: string,
+	supportsImage?: boolean,
 ): Promise<void> =>
-	invoke("configure_mcode_provider", { providerId, baseUrl, apiKey, selectedModels, protocol });
+	invoke("configure_mcode_provider", { providerId, baseUrl, apiKey, selectedModels, protocol, supportsImage });
 
 export const configureAgyProvider = (
 	providerId: string,
@@ -563,8 +565,9 @@ export const configureZcodeProvider = (
 	apiKey: string,
 	selectedModels: string[],
 	protocol?: string,
+	supportsImage?: boolean,
 ): Promise<void> =>
-	invoke("configure_zcode_provider", { providerId, baseUrl, apiKey, selectedModels, protocol });
+	invoke("configure_zcode_provider", { providerId, baseUrl, apiKey, selectedModels, protocol, supportsImage });
 
 export const getSelectedProjectId = (): Promise<string | null> =>
 	invoke("get_selected_project_id");

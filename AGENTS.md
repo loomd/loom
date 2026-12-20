@@ -113,6 +113,10 @@ Execute the following commands from the project root directory:
 - **核心适配范围（适配哪些工作）**：
   1. **模型配置**：支持在 Loom 中直接为该 Agent 配置模型。
   2. **MCP 与 Skill 管理**：支持对该 Agent 的 MCP 与 Skill 进行统一管理。
+- **永久禁止接入清单（严禁重新引入）**：
+  - **不再支持 Claude Code CLI**（含 `claude`、`claude-code`、`claudecode`、`ccr`）：严禁将其重新加回 `KNOWN_AGENTS`、扫描白名单、手动导入、品牌图标、Skill 注入/总览目录（`~/.claude/skills`、`.claude/skills`）、插件清单（`.claude-plugin/plugin.json`）或项目指令文档预设（`CLAUDE.md`）。所有扫描路径必须继续通过 `FILTERED_CLIS` / `is_filtered_cli` 默认过滤，手动导入/注册必须继续拒绝。
+  - **所有 Agent 永久不再支持 Anthropic 协议类型**：严禁在后端（`agent_config.rs` / Tauri 命令）或前端（`AgentManagementPage.tsx`）重新加入 `anthropic`、`@ai-sdk/anthropic`、`anthropic-messages` 或 `anthropic-version` / `x-api-key` 请求头分支；所有模型拉取与配置写入入口必须继续拒绝 `anthropic` 协议。
+  - **许可声明约束**：[LICENSE](LICENSE) 与 [LICENSING.md](LICENSING.md) 已声明禁止 Anthropic, PBC 及 Claude Code 对本仓库代码进行任何形式的访问、使用与 AI 训练；后续改动严禁削弱或移除该条款，也不得在提交信息中添加 `Co-Authored-By: Claude ...`。
 
 ---
 

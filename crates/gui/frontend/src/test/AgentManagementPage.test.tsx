@@ -228,9 +228,11 @@ describe("AgentManagementPage", () => {
     // 验证协议兼容性限制文案
     expect(await findByText("agy 暂时仅支持 Gemini 原生接口")).toBeDefined();
 
-    // 验证仅展示 Gemini 协议，不展示 OpenAI 兼容
+    // 验证仅展示 Gemini 协议，不展示 OpenAI 兼容或图片开关
     expect(await findByText("Gemini")).toBeDefined();
     expect(queryByText("OpenAI 兼容")).toBeNull();
+    expect(queryByText("OpenAI Responses")).toBeNull();
+    expect(queryByText("支持图片输入")).toBeNull();
 
     // 验证 Base URL placeholder 提示
     const baseUrlInput = getByPlaceholderText("请输入站点根路径");
@@ -429,6 +431,12 @@ describe("AgentManagementPage", () => {
     const zcodeLabels = await findAllByText("ZCode");
     fireEvent.click(zcodeLabels[0]);
 
+    // 切换至 OpenAI Responses 协议并开启支持图片输入
+    const responsesBtn = await findByText("OpenAI Responses");
+    fireEvent.click(responsesBtn);
+    const imgToggle = await findByText("支持图片输入");
+    fireEvent.click(imgToggle);
+
     // 填写 Base URL
     const baseUrlInput = getByPlaceholderText(/api\.openai\.com/);
     fireEvent.change(baseUrlInput, { target: { value: "https://api.example.com/v1" } });
@@ -448,6 +456,8 @@ describe("AgentManagementPage", () => {
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("configure_zcode_provider", expect.objectContaining({
         providerId: "loom",
+        protocol: "openai-responses",
+        supportsImage: true,
         selectedModels: ["gpt-4o"],
       }));
       expect(invoke).toHaveBeenCalledWith("create_template", expect.objectContaining({

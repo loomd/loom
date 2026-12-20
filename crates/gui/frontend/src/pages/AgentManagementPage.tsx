@@ -107,6 +107,7 @@ const STORAGE_KEY_PROVIDER_ID = 'loom_opencode_provider_id';
 const STORAGE_KEY_PROTOCOL = 'loom_opencode_protocol';
 const STORAGE_KEY_BASE_URL = 'loom_opencode_base_url';
 const STORAGE_KEY_API_KEY = 'loom_opencode_api_key';
+const STORAGE_KEY_SUPPORTS_IMAGE = 'loom_agent_supports_image';
 
 const AGENT_LIST: Array<{ key: TargetAgentKey; label: string }> = [
   { key: 'mcode', label: 'MiniMax Code' },
@@ -200,15 +201,22 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
       return 'loom';
     }
   });
-  const [protocol, setProtocol] = useState<'openai' | 'anthropic' | 'gemini'>(() => {
+  const [protocol, setProtocol] = useState<'openai' | 'openai-responses' | 'gemini'>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_PROTOCOL);
-      if (saved === 'anthropic' || saved === 'gemini' || saved === 'openai') {
+      if (saved === 'openai-responses' || saved === 'gemini' || saved === 'openai') {
         return saved;
       }
       return 'openai';
     } catch {
       return 'openai';
+    }
+  });
+  const [supportsImage, setSupportsImage] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEY_SUPPORTS_IMAGE) === 'true';
+    } catch {
+      return false;
     }
   });
   const [baseUrl, setBaseUrl] = useState<string>(() => {
@@ -289,10 +297,19 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
     [discovery, toast, t]
   );
 
-  const handleProtocolChange = useCallback((val: 'openai' | 'anthropic' | 'gemini') => {
+  const handleProtocolChange = useCallback((val: 'openai' | 'openai-responses' | 'gemini') => {
     setProtocol(val);
     try {
       localStorage.setItem(STORAGE_KEY_PROTOCOL, val);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const handleSupportsImageChange = useCallback((checked: boolean) => {
+    setSupportsImage(checked);
+    try {
+      localStorage.setItem(STORAGE_KEY_SUPPORTS_IMAGE, String(checked));
     } catch {
       /* ignore */
     }
@@ -631,16 +648,16 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
     try {
       let agySettingsPath = '';
       if (targetAgent === 'mcode') {
-        await configureMcodeProvider(providerId, cleanUrl, apiKey, selectedModels, protocol);
+        await configureMcodeProvider(providerId, cleanUrl, apiKey, selectedModels, protocol, supportsImage);
         toast.success(t('agents.toast.savedConfig', { file: 'config.yaml', protocol, count: selectedModels.length }));
       } else if (targetAgent === 'zcode') {
-        await configureZcodeProvider(providerId, cleanUrl, apiKey, selectedModels, protocol);
+        await configureZcodeProvider(providerId, cleanUrl, apiKey, selectedModels, protocol, supportsImage);
         toast.success(t('agents.toast.savedConfig', { file: 'provider_config.json', protocol, count: selectedModels.length }));
       } else if (targetAgent === 'agy') {
         agySettingsPath = (await configureAgyProvider(providerId, cleanUrl, apiKey, selectedModels, protocol)) || '';
         toast.success(t('agents.toast.savedAgyConfig', { protocol, count: selectedModels.length }));
       } else {
-        await configureOpencodeProvider(providerId, cleanUrl, apiKey, selectedModels, protocol);
+        await configureOpencodeProvider(providerId, cleanUrl, apiKey, selectedModels, protocol, supportsImage);
         toast.success(t('agents.toast.savedConfig', { file: 'opencode.json', protocol, count: selectedModels.length }));
       }
 
@@ -1329,7 +1346,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
                     style={{
                       display: 'grid',
                       gridTemplateColumns:
-                        targetAgent === 'agy' ? 'minmax(0, 1fr)' : 'repeat(auto-fit, minmax(min(100%, 96px), 1fr))',
+                        targetAgent === 'agy' ? 'minmax(0, 1fr)' : 'repeat(auto-fit, minmax(min(100%, 116px), 1fr))',
                       gap: '6px',
                       background: 'var(--bg-surface)',
                       padding: '4px',
@@ -1340,7 +1357,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
                       ? [{ id: 'gemini', label: 'Gemini' }]
                       : [
                           { id: 'openai', label: t('agents.protocol.openai') },
-                          { id: 'anthropic', label: 'Anthropic' },
+                          { id: 'openai-responses', label: t('agents.protocol.openaiResponses') },
                           ...(targetAgent === 'opencode' ? [{ id: 'gemini', label: 'Gemini' }] : []),
                         ]
                     ).map(p => {
@@ -1349,7 +1366,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
                         <button
                           key={p.id}
                           type="button"
-                          onClick={() => handleProtocolChange(p.id as 'openai' | 'anthropic' | 'gemini')}
+                          onClick={() => handleProtocolChange(p.id as 'openai' | 'openai-responses' | 'gemini')}
                           style={{
                             padding: '6px 8px',
                             fontSize: '13px',
@@ -1401,11 +1418,9 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
                     placeholder={
                       targetAgent === 'agy'
                         ? t('agents.baseUrlPlaceholder.agy')
-                        : protocol === 'anthropic'
-                          ? t('agents.baseUrlPlaceholder.anthropic')
-                          : protocol === 'gemini'
-                            ? t('agents.baseUrlPlaceholder.gemini')
-                            : t('agents.baseUrlPlaceholder.openai')
+                        : protocol === 'gemini'
+                          ? t('agents.baseUrlPlaceholder.gemini')
+                          : t('agents.baseUrlPlaceholder.openai')
                     }
                   />
                 </div>
@@ -1422,6 +1437,35 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
                     placeholder={t('agents.placeholder.apiKey')}
                   />
                 </div>
+
+                {targetAgent !== 'agy' && (
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: '10px',
+                      cursor: 'pointer',
+                      padding: '10px 12px',
+                      borderRadius: 'var(--radius-sm, 6px)',
+                      background: 'var(--bg-surface)',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={supportsImage}
+                      onChange={e => handleSupportsImageChange(e.target.checked)}
+                      style={{ marginTop: '2px', accentColor: 'var(--accent-purple)' }}
+                    />
+                    <span style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                      <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
+                        {t('agents.field.supportsImage')}
+                      </span>
+                      <span style={{ fontSize: '11px', color: 'var(--text-tertiary)' }}>
+                        {t('agents.field.supportsImageHint')}
+                      </span>
+                    </span>
+                  </label>
+                )}
 
                 <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
                   <button

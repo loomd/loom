@@ -221,10 +221,21 @@ pub fn clear_project_terminals(project_id: &str) -> Result<()> {
 
 // ─── AI Agent Classification ────────────────────────────────────────────────
 
+const FILTERED_CLIS: &[&str] = &[
+    "claude",
+    "claude-code",
+    "claudecode",
+    "ccr",
+];
+
+fn is_filtered_cli(name: &str) -> bool {
+    let stem = name.to_lowercase();
+    FILTERED_CLIS.iter().any(|&cli| stem == cli)
+}
+
 const KNOWN_AGENTS: &[&str] = &[
     "omp",
     "pi",
-    "claude",
     "mcode",
     "zcode",
     "opencode",
@@ -270,7 +281,6 @@ const KNOWN_AGENTS: &[&str] = &[
     "manus",
     "ollama",
     "grok",
-    "ccr",
 ];
 
 fn is_likely_agent(name: &str) -> bool {
@@ -299,6 +309,9 @@ pub fn scan_and_classify_agents() -> std::result::Result<Vec<ScanResult>, String
 
     for tool in tools {
         let stem = tool.name.to_lowercase();
+        if is_filtered_cli(&stem) {
+            continue;
+        }
         let is_agent = is_likely_agent(&stem) || tool.is_agent;
 
         let provider = if is_agent {
@@ -930,10 +943,22 @@ pub fn import_cli_tool(path: String) -> Result<CliTool> {
         return Err(StorageError::Validation(i18n::msgf("storage.validation.file_not_executable", &[("path", &path.to_string())])));
     }
 
+    let name = p
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    if is_filtered_cli(&name) {
+        return Err(StorageError::Validation(i18n::msgf(
+            "storage.validation.cli_filtered",
+            &[("name", &name)],
+        )));
+    }
+
     let mut config = load_config()?;
     let path_buf = PathBuf::from(&path);
     if let Some(existing) = config.cli_tools.iter_mut().find(|t| t.path == path_buf) {
-        if !existing.is_agent && (is_likely_agent(&existing.name) || existing.name.to_lowercase().contains("opencode") || existing.name.to_lowercase().contains("claude")) {
+        if !existing.is_agent && (is_likely_agent(&existing.name) || existing.name.to_lowercase().contains("opencode")) {
             existing.is_agent = true;
             let cloned = existing.clone();
             save_config(&config)?;
@@ -942,11 +967,6 @@ pub fn import_cli_tool(path: String) -> Result<CliTool> {
         return Ok(existing.clone());
     }
 
-    let name = p
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
     let is_agent = is_likely_agent(&name);
     let mut new_tool = CliTool {
         id: uuid::Uuid::new_v4().to_string(),
@@ -959,7 +979,7 @@ pub fn import_cli_tool(path: String) -> Result<CliTool> {
         is_agent,
         alias: None,
     };
-    if !new_tool.is_agent && (new_tool.name.to_lowercase().contains("opencode") || new_tool.name.to_lowercase().contains("claude")) {
+    if !new_tool.is_agent && new_tool.name.to_lowercase().contains("opencode") {
         new_tool.is_agent = true;
     }
     config.cli_tools.push(new_tool.clone());
@@ -1039,8 +1059,20 @@ pub fn resolve_or_register_cli_tool(command_or_path: String) -> Result<CliTool> 
         return Err(StorageError::Validation(i18n::msg("storage.validation.command_empty")));
     }
 
-    let config = load_config()?;
     let input_path = PathBuf::from(trimmed);
+    let stem = input_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| trimmed.to_string());
+    if is_filtered_cli(trimmed) || is_filtered_cli(&stem) {
+        return Err(StorageError::Validation(i18n::msgf(
+            "storage.validation.cli_filtered",
+            &[("name", &stem)],
+        )));
+    }
+
+    let config = load_config()?;
     if let Some(existing) = config.cli_tools.iter().find(|t| {
         t.id == trimmed
             || t.path == input_path
@@ -1053,12 +1085,6 @@ pub fn resolve_or_register_cli_tool(command_or_path: String) -> Result<CliTool> 
     if trimmed.contains('/') || trimmed.contains('\\') || input_path.is_file() {
         return import_cli_tool(trimmed.to_string());
     }
-
-    let stem = input_path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| trimmed.to_string());
 
     if let Some(found) = crate::agent_config::check_executable(trimmed)
         .or_else(|| crate::agent_config::check_executable(&stem))
@@ -1213,6 +1239,9 @@ pub fn scan_path_env() -> Result<Vec<CliTool>> {
 
             if let Some(name) = path.file_stem() {
                 let name_str = name.to_string_lossy().to_string();
+                if is_filtered_cli(&name_str) {
+                    continue;
+                }
                 if seen_names.insert(name_str.clone()) {
                     let tool = if let Some(&idx) = existing_by_path.get(&path) {
                         let mut existing = config.cli_tools[idx].clone();
@@ -1322,6 +1351,9 @@ pub fn scan_directory(path: String) -> Result<Vec<CliTool>> {
             } else if is_executable_path(&entry_path) && is_entry_file(&entry, &entry_path) {
                 if let Some(name) = entry_path.file_stem() {
                     let name_str = name.to_string_lossy().to_string();
+                    if is_filtered_cli(&name_str) {
+                        continue;
+                    }
                     let tool = if let Some(&idx) = ctx.existing_by_path.get(&entry_path) {
                         ctx.config.cli_tools[idx].clone()
                     } else {
@@ -3166,24 +3198,13 @@ fn resolve_project_skill_dir(
 ) -> Result<(String, PathBuf)> {
     let clean_name = validate_project_skill_name(skill_name)?;
     let agents_dir = project.root_path.join(".agents").join("skills").join(&clean_name);
-    let claude_dir = project.root_path.join(".claude").join("skills").join(&clean_name);
 
     match scope.map(str::trim).filter(|s| !s.is_empty()) {
-        Some("agents") => Ok(("agents".to_string(), agents_dir)),
-        Some("claude") => Ok(("claude".to_string(), claude_dir)),
+        Some("agents") | None => Ok(("agents".to_string(), agents_dir)),
         Some(other) => Err(StorageError::Validation(i18n::msgf(
             "agent.unsupported",
             &[("name", other)],
         ))),
-        None => {
-            if agents_dir.is_dir() {
-                Ok(("agents".to_string(), agents_dir))
-            } else if claude_dir.is_dir() {
-                Ok(("claude".to_string(), claude_dir))
-            } else {
-                Ok(("agents".to_string(), agents_dir))
-            }
-        }
     }
 }
 
@@ -3235,7 +3256,6 @@ pub fn get_project_skills(project_id: String) -> Result<Vec<ProjectSkill>> {
     let mut result = Vec::new();
     for (scope, root_dir) in [
         ("agents", project.root_path.join(".agents").join("skills")),
-        ("claude", project.root_path.join(".claude").join("skills")),
     ] {
         if !root_dir.is_dir() {
             continue;
@@ -3436,7 +3456,6 @@ pub fn scan_project_agent_docs(project_id: String) -> Result<Vec<AgentDoc>> {
             if let Some(file_name_os) = path.file_name() {
                 let file_name_lower = file_name_os.to_string_lossy().to_lowercase();
                 if file_name_lower == "agents.md"
-                    || file_name_lower == "claude.md"
                     || file_name_lower == "gemini.md"
                     || file_name_lower == "agents_instructions.md"
                     || file_name_lower == ".cursorrules"
@@ -3517,9 +3536,6 @@ pub fn create_project_agent_doc(
         .to_string();
 
     let template = match doc_type.to_lowercase().as_str() {
-        "claude" => {
-            "# CLAUDE.md\n\n## Build & Test Commands\n- Build: `cargo build` / `npm run build`\n- Test: `cargo test` / `npm test`\n"
-        }
         "agents" => {
             "# AGENTS.md\n\n## Multi-Agent Configuration\nDescribe roles, hierarchies, and rules for agents working on this area of the codebase.\n"
         }

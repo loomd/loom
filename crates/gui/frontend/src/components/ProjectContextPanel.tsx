@@ -45,7 +45,6 @@ type Selection =
   | null;
 
 const DOC_PRESETS: Array<{ docType: string; relPath: string; labelKey: string }> = [
-  { docType: 'claude', relPath: './CLAUDE.md', labelKey: 'proj.docs.presetClaude' },
   { docType: 'agents', relPath: './AGENTS.md', labelKey: 'proj.docs.presetAgents' },
   { docType: 'gemini', relPath: './gemini.md', labelKey: 'proj.docs.presetGemini' },
   { docType: 'copilot', relPath: './.github/copilot-instructions.md', labelKey: 'contextPanel.presetCopilot' },
@@ -74,8 +73,8 @@ export function ProjectContextPanel({ project, active, theme }: ProjectContextPa
 
   // Add doc modal state
   const [showAddDocModal, setShowAddDocModal] = useState(false);
-  const [newDocType, setNewDocType] = useState('claude');
-  const [newDocPath, setNewDocPath] = useState('./CLAUDE.md');
+  const [newDocType, setNewDocType] = useState('agents');
+  const [newDocPath, setNewDocPath] = useState('./AGENTS.md');
 
   // Import from Hub modal state
   const [showHubModal, setShowHubModal] = useState(false);
@@ -376,8 +375,8 @@ export function ProjectContextPanel({ project, active, theme }: ProjectContextPa
                 type="button"
                 className="ext-act-btn"
                 onClick={() => {
-                  setNewDocType('claude');
-                  setNewDocPath('./CLAUDE.md');
+                  setNewDocType('agents');
+                  setNewDocPath('./AGENTS.md');
                   setShowAddDocModal(true);
                 }}
               >
@@ -649,13 +648,6 @@ export function ProjectContextPanel({ project, active, theme }: ProjectContextPa
                 <button
                   type="button"
                   className="ext-btn-primary"
-                  onClick={() => void handleQuickCreateDoc('claude', './CLAUDE.md')}
-                >
-                  CLAUDE.md
-                </button>
-                <button
-                  type="button"
-                  className="ext-btn-tool"
                   onClick={() => void handleQuickCreateDoc('agents', './AGENTS.md')}
                 >
                   AGENTS.md
@@ -710,7 +702,7 @@ export function ProjectContextPanel({ project, active, theme }: ProjectContextPa
                 type="text"
                 value={newDocPath}
                 onChange={(e) => setNewDocPath(e.target.value)}
-                placeholder="./CLAUDE.md"
+                placeholder="./AGENTS.md"
               />
             </label>
             <div className="proj-context-dialog-actions">

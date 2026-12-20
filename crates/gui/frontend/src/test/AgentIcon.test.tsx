@@ -10,7 +10,8 @@ describe('resolveAgentBrand', () => {
     expect(resolveAgentBrand({ command: 'mcode' }).id).toBe('minimax');
     expect(resolveAgentBrand({ command: 'zcode' }).id).toBe('zhipu');
     expect(resolveAgentBrand({ command: 'opencode' }).id).toBe('opencode');
-    expect(resolveAgentBrand({ command: 'claude' }).id).toBe('claudecode');
+    expect(resolveAgentBrand({ command: 'claude' }).id).toBe('terminal');
+    expect(resolveAgentBrand({ command: 'ccr' }).id).toBe('terminal');
     expect(resolveAgentBrand({ command: 'codex' }).id).toBe('codex');
     expect(resolveAgentBrand({ command: 'gemini' }).id).toBe('geminicli');
     expect(resolveAgentBrand({ command: 'cursor-agent' }).id).toBe('cursor');
@@ -32,8 +33,8 @@ describe('resolveAgentBrand', () => {
 
 describe('<AgentIcon />', () => {
   it('renders decorative icon without inner text content', () => {
-    const { container } = render(<AgentIcon command="claude" size={20} />);
-    const wrap = container.querySelector('[data-agent-brand="claudecode"]') as HTMLElement | null;
+    const { container } = render(<AgentIcon command="opencode" size={20} />);
+    const wrap = container.querySelector('[data-agent-brand="opencode"]') as HTMLElement | null;
     expect(wrap).toBeTruthy();
     expect(wrap?.getAttribute('aria-hidden')).toBe('true');
     expect(wrap?.textContent).toBe('');

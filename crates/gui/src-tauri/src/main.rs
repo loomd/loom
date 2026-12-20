@@ -2016,6 +2016,7 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
                 .or_else(|| args["apiKey"].as_str())
                 .unwrap_or("");
             let protocol = args.get("protocol").and_then(|v| v.as_str()).unwrap_or("openai");
+            let supports_image = args.get("supportsImage").or_else(|| args.get("supports_image")).and_then(|v| v.as_bool()).unwrap_or(false);
             let selected_models: Vec<String> = if let Some(arr) = args.get("selectedModels").or_else(|| args.get("selected_models")).and_then(|v| v.as_array()) {
                 arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect()
             } else if let Some(s) = args.get("selectedModel").or_else(|| args.get("selected_model")).and_then(|v| v.as_str()) {
@@ -2023,7 +2024,7 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
             } else {
                 vec![]
             };
-            let res = write_opencode_config(provider_id, protocol, base_url, api_key, &selected_models).map_err(|e| e.to_string())?;
+            let res = write_opencode_config(provider_id, protocol, base_url, api_key, &selected_models, supports_image).map_err(|e| e.to_string())?;
             serde_json::to_string(&res).map_err(|e| e.to_string())
         }
         "configure_mcode_provider" => {
@@ -2040,6 +2041,7 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
                 .or_else(|| args["apiKey"].as_str())
                 .unwrap_or("");
             let protocol = args.get("protocol").and_then(|v| v.as_str()).unwrap_or("openai");
+            let supports_image = args.get("supportsImage").or_else(|| args.get("supports_image")).and_then(|v| v.as_bool()).unwrap_or(false);
             let selected_models: Vec<String> = if let Some(arr) = args.get("selectedModels").or_else(|| args.get("selected_models")).and_then(|v| v.as_array()) {
                 arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect()
             } else if let Some(s) = args.get("selectedModel").or_else(|| args.get("selected_model")).and_then(|v| v.as_str()) {
@@ -2047,7 +2049,7 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
             } else {
                 vec![]
             };
-            let res = write_mcode_config(provider_id, protocol, base_url, api_key, &selected_models).map_err(|e| e.to_string())?;
+            let res = write_mcode_config(provider_id, protocol, base_url, api_key, &selected_models, supports_image).map_err(|e| e.to_string())?;
             serde_json::to_string(&res).map_err(|e| e.to_string())
         }
         "configure_agy_provider" => {
@@ -2076,6 +2078,7 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
                 .or_else(|| args["apiKey"].as_str())
                 .unwrap_or("");
             let protocol = args.get("protocol").and_then(|v| v.as_str()).unwrap_or("openai");
+            let supports_image = args.get("supportsImage").or_else(|| args.get("supports_image")).and_then(|v| v.as_bool()).unwrap_or(false);
             let selected_models: Vec<String> = if let Some(arr) = args.get("selectedModels").or_else(|| args.get("selected_models")).and_then(|v| v.as_array()) {
                 arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect()
             } else if let Some(s) = args.get("selectedModel").or_else(|| args.get("selected_model")).and_then(|v| v.as_str()) {
@@ -2083,7 +2086,7 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
             } else {
                 vec![]
             };
-            let res = write_zcode_config(provider_id, protocol, base_url, api_key, &selected_models).map_err(|e| e.to_string())?;
+            let res = write_zcode_config(provider_id, protocol, base_url, api_key, &selected_models, supports_image).map_err(|e| e.to_string())?;
             serde_json::to_string(&res).map_err(|e| e.to_string())
         }
         "get_agent_config_path" => {
@@ -2490,14 +2493,17 @@ async fn configure_opencode_provider(
     apiKey: Option<String>,
     selected_models: Option<Vec<String>>,
     selectedModels: Option<Vec<String>>,
+    supports_image: Option<bool>,
+    supportsImage: Option<bool>,
 ) -> Result<String, String> {
     let p_id = provider_id.or(providerId).unwrap_or_else(|| "custom".to_string());
     let url = base_url.or(baseUrl).unwrap_or_default();
     let key = api_key.or(apiKey).unwrap_or_default();
     let models = selected_models.or(selectedModels).unwrap_or_default();
     let proto = protocol.unwrap_or_else(|| "openai".to_string());
+    let img = supports_image.or(supportsImage).unwrap_or(false);
     let handle = std::thread::spawn(move || {
-        write_opencode_config(&p_id, &proto, &url, &key, &models)
+        write_opencode_config(&p_id, &proto, &url, &key, &models, img)
     });
     handle.join().map_err(|_| loom_core::i18n::msg("agent.write_thread_panic"))?
 }
@@ -2514,14 +2520,17 @@ async fn configure_mcode_provider(
     apiKey: Option<String>,
     selected_models: Option<Vec<String>>,
     selectedModels: Option<Vec<String>>,
+    supports_image: Option<bool>,
+    supportsImage: Option<bool>,
 ) -> Result<String, String> {
     let p_id = provider_id.or(providerId).unwrap_or_else(|| "custom".to_string());
     let url = base_url.or(baseUrl).unwrap_or_default();
     let key = api_key.or(apiKey).unwrap_or_default();
     let models = selected_models.or(selectedModels).unwrap_or_default();
     let proto = protocol.unwrap_or_else(|| "openai".to_string());
+    let img = supports_image.or(supportsImage).unwrap_or(false);
     let handle = std::thread::spawn(move || {
-        write_mcode_config(&p_id, &proto, &url, &key, &models)
+        write_mcode_config(&p_id, &proto, &url, &key, &models, img)
     });
     handle.join().map_err(|_| loom_core::i18n::msg("agent.write_thread_panic"))?
 }
@@ -2539,7 +2548,10 @@ async fn configure_agy_provider(
     selected_models: Option<Vec<String>>,
     selectedModels: Option<Vec<String>>,
 ) -> Result<String, String> {
-    let _ = (provider_id, providerId, protocol, base_url, baseUrl, api_key, apiKey);
+    if protocol.as_deref().is_some_and(|p| p.trim().eq_ignore_ascii_case("anthropic")) {
+        return Err(loom_core::i18n::msg("agent.anthropic_unsupported"));
+    }
+    let _ = (provider_id, providerId, base_url, baseUrl, api_key, apiKey);
     let models = selected_models.or(selectedModels).unwrap_or_default();
     let default_model = models.first().cloned();
     let handle = std::thread::spawn(move || {
@@ -2560,14 +2572,17 @@ async fn configure_zcode_provider(
     apiKey: Option<String>,
     selected_models: Option<Vec<String>>,
     selectedModels: Option<Vec<String>>,
+    supports_image: Option<bool>,
+    supportsImage: Option<bool>,
 ) -> Result<String, String> {
     let p_id = provider_id.or(providerId).unwrap_or_else(|| "custom".to_string());
     let url = base_url.or(baseUrl).unwrap_or_default();
     let key = api_key.or(apiKey).unwrap_or_default();
     let models = selected_models.or(selectedModels).unwrap_or_default();
     let proto = protocol.unwrap_or_else(|| "openai".to_string());
+    let img = supports_image.or(supportsImage).unwrap_or(false);
     let handle = std::thread::spawn(move || {
-        write_zcode_config(&p_id, &proto, &url, &key, &models)
+        write_zcode_config(&p_id, &proto, &url, &key, &models, img)
     });
     handle.join().map_err(|_| loom_core::i18n::msg("agent.write_thread_panic"))?
 }

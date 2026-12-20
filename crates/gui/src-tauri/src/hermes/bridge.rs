@@ -16,8 +16,8 @@ use super::client::{
 use super::ws::{LarkEventHandler, LarkWsClient};
 /// 在 ACP 返回的 model 选项列表中匹配目标模型。
 ///
-/// 选项形如：`{"value": "m:custom_provider%3Aloom:claude-sonnet-4-6:v:thinking", "name": "claude-sonnet-4-6 · thinking"}`
-/// 目标模型形如：`custom_provider:loom/claude-sonnet-4-6`、`claude-sonnet-4-6` 或全值。
+/// 选项形如：`{"value": "m:custom_provider%3Aloom:gpt-4o:v:thinking", "name": "gpt-4o · thinking"}`
+/// 目标模型形如：`custom_provider:loom/gpt-4o`、`gpt-4o` 或全值。
 pub fn match_model_option(target: &str, options: &[serde_json::Value]) -> Option<String> {
     let target_clean = target.trim();
     if target_clean.is_empty() || target_clean.eq_ignore_ascii_case("default") {
@@ -40,7 +40,7 @@ pub fn match_model_option(target: &str, options: &[serde_json::Value]) -> Option
         }
     }
 
-    // 2. 结构化拆解：针对形如 "custom_provider:loom/claude-sonnet-4-6" 或 "provider/model"
+    // 2. 结构化拆解：针对形如 "custom_provider:loom/gpt-4o" 或 "provider/model"
     let (target_provider, target_model) = if let Some(slash_idx) = target_clean.find('/') {
         let (p, m) = target_clean.split_at(slash_idx);
         (Some(p.trim()), m[1..].trim())
@@ -1252,7 +1252,6 @@ impl HermesBridge {
             reply.push_str("- `M3.1-Flash`\n");
             reply.push_str("- `M3 · thinking`\n");
             reply.push_str("- `gemini-3.8-flash-tiered`\n");
-            reply.push_str("- `claude-sonnet-4-6`\n");
         } else {
             reply.push_str("**支持切换的模型列表:**\n");
             for (idx, opt) in opts.iter().enumerate() {
@@ -2085,8 +2084,8 @@ mod tests {
             Some(HermesCommand::SwitchModel("M3.1-Flash".to_string()))
         );
         assert_eq!(
-            parse_hermes_command("/model claude-sonnet-4-6"),
-            Some(HermesCommand::SwitchModel("claude-sonnet-4-6".to_string()))
+            parse_hermes_command("/model gpt-4o"),
+            Some(HermesCommand::SwitchModel("gpt-4o".to_string()))
         );
         assert_eq!(
             parse_hermes_command("@model gemini-3.8-flash-tiered"),

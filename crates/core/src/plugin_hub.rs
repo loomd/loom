@@ -771,7 +771,7 @@ pub fn plugin_hub_sync(agent_filter: Option<&str>, force: bool) -> Result<Plugin
 }
 
 // ---------------------------------------------------------------------------
-// 本地 Plugin 文件夹导入（兼容 plugin.json / .claude-plugin/plugin.json / skills/ / .mcp.json）
+// 本地 Plugin 文件夹导入（兼容 plugin.json / skills/ / .mcp.json）
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Default, Deserialize)]
@@ -791,11 +791,8 @@ struct PluginManifestJson {
 }
 
 fn find_manifest_path(dir: &Path) -> Option<PathBuf> {
-    let candidates = [
-        dir.join(".claude-plugin").join("plugin.json"),
-        dir.join("plugin.json"),
-    ];
-    candidates.into_iter().find(|p| p.is_file())
+    let candidate = dir.join("plugin.json");
+    candidate.is_file().then_some(candidate)
 }
 
 fn extract_mcp_map_from_value(val: &Value) -> Vec<(String, Value)> {
@@ -1169,12 +1166,12 @@ mod tests {
         let _guard = crate::ENV_TEST_MUTEX.lock().unwrap();
         let env = TempEnv::new("import_delete");
 
-        // 构造一个包含 .claude-plugin/plugin.json、.mcp.json 与 skills/ 的本地插件目录
+        // 构造一个包含 plugin.json、.mcp.json 与 skills/ 的本地插件目录
         let bundle = env.root.join("zcode-dispatch-bundle");
-        fs::create_dir_all(bundle.join(".claude-plugin")).unwrap();
+        fs::create_dir_all(&bundle).unwrap();
         fs::create_dir_all(bundle.join("skills").join("dispatch-skill")).unwrap();
         fs::write(
-            bundle.join(".claude-plugin").join("plugin.json"),
+            bundle.join("plugin.json"),
             r#"{"name":"zcode-dispatch","version":"0.2.0","description":"Bundle test"}"#,
         )
         .unwrap();

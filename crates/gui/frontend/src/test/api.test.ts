@@ -33,11 +33,11 @@ describe("api - CLI Tools", () => {
   });
 
   it("resolveOrRegisterCliTool calls invoke with command", async () => {
-    mockInvoke.mockResolvedValueOnce({ id: "2", name: "claude" });
+    mockInvoke.mockResolvedValueOnce({ id: "2", name: "opencode" });
     const { resolveOrRegisterCliTool } = await import("../api");
-    const result = await resolveOrRegisterCliTool("claude");
-    expect(mockInvoke).toHaveBeenCalledWith("resolve_or_register_cli_tool", { command: "claude" });
-    expect(result.name).toBe("claude");
+    const result = await resolveOrRegisterCliTool("opencode");
+    expect(mockInvoke).toHaveBeenCalledWith("resolve_or_register_cli_tool", { command: "opencode" });
+    expect(result.name).toBe("opencode");
   });
 
   it("scanPathEnv calls invoke", async () => {
@@ -439,12 +439,12 @@ describe("api - Projects", () => {
   it("toggleProjectSkill passes explicit scope when provided", async () => {
     mockInvoke.mockResolvedValueOnce(undefined);
     const { toggleProjectSkill } = await import("../api");
-    await toggleProjectSkill("p-1", "skill-x", false, "claude");
+    await toggleProjectSkill("p-1", "skill-x", false, "agents");
     expect(mockInvoke).toHaveBeenCalledWith("toggle_project_skill", {
       projectId: "p-1",
       skillName: "skill-x",
       enabled: false,
-      scope: "claude",
+      scope: "agents",
     });
   });
 
@@ -501,11 +501,11 @@ describe("api - Skill Hub & Project Context Flow", () => {
   it("promoteProjectSkillToHub calls invoke", async () => {
     mockInvoke.mockResolvedValueOnce(undefined);
     const { promoteProjectSkillToHub } = await import("../api");
-    await promoteProjectSkillToHub("p-1", "my-skill", "claude");
+    await promoteProjectSkillToHub("p-1", "my-skill", "agents");
     expect(mockInvoke).toHaveBeenCalledWith("promote_project_skill_to_hub", {
       projectId: "p-1",
       skillName: "my-skill",
-      scope: "claude",
+      scope: "agents",
     });
   });
 
