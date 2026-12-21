@@ -40,6 +40,7 @@ function TestWrapper({ children }: { children: React.ReactNode }) {
 describe("AgentManagementPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
 
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === "get_agent_discovery_status") {
@@ -208,28 +209,30 @@ describe("AgentManagementPage", () => {
     expect(invoke).not.toHaveBeenCalledWith("check_agent_latest_version", expect.anything());
   });
 
-  it("切换选择 Antigravity CLI 时仅支持 Gemini 协议并提供正确的占位提示", async () => {
+  it("切换选择 Antigravity CLI 并打开配置抽屉时仅支持 Gemini 协议且隐藏多余协议按钮", async () => {
     const { findByText, findAllByText, getByPlaceholderText, queryByText } = render(
       <TestWrapper>
         <AgentManagementPage active={true} />
       </TestWrapper>
     );
 
-    // 查找并点击选择 agy 卡片
+    // 查找并点击选择 agy 导航项
     const agyLabels = await findAllByText("Antigravity CLI");
     expect(agyLabels.length).toBeGreaterThanOrEqual(1);
-
     fireEvent.click(agyLabels[0]);
 
-    // 验证切换后标题变为 Antigravity CLI 模型自动配置（列表中一个，标题中一个）
+    // 侧栏一个 + 右侧头部一个
     const activeTitles = await findAllByText("Antigravity CLI");
     expect(activeTitles.length).toBe(2);
+
+    // 打开模型配置抽屉
+    const configBtns = await findAllByText("+ 配置模型");
+    fireEvent.click(configBtns[0]);
 
     // 验证协议兼容性限制文案
     expect(await findByText("agy 暂时仅支持 Gemini 原生接口")).toBeDefined();
 
-    // 验证仅展示 Gemini 协议，不展示 OpenAI 兼容或图片开关
-    expect(await findByText("Gemini")).toBeDefined();
+    // 验证不展示 OpenAI 兼容或图片开关
     expect(queryByText("OpenAI 兼容")).toBeNull();
     expect(queryByText("OpenAI Responses")).toBeNull();
     expect(queryByText("支持图片输入")).toBeNull();
@@ -327,11 +330,14 @@ describe("AgentManagementPage", () => {
       </TestWrapper>
     );
 
-    // 选中 agy
+    // 选中 agy 并打开模型配置抽屉
     const agyLabels = await findAllByText("Antigravity CLI");
     fireEvent.click(agyLabels[0]);
 
-    // 填写 Base URL 和 API Key
+    const configBtns = await findAllByText("+ 配置模型");
+    fireEvent.click(configBtns[0]);
+
+    // 填写 Base URL
     const baseUrlInput = getByPlaceholderText("请输入站点根路径");
     fireEvent.change(baseUrlInput, { target: { value: "https://code.ai80.vip" } });
 
@@ -427,13 +433,18 @@ describe("AgentManagementPage", () => {
       </TestWrapper>
     );
 
-    // 选中 zcode
+    // 选中 zcode 并打开模型配置抽屉
     const zcodeLabels = await findAllByText("ZCode");
     fireEvent.click(zcodeLabels[0]);
 
-    // 切换至 OpenAI Responses 协议并开启支持图片输入
+    const configBtns = await findAllByText("+ 配置模型");
+    fireEvent.click(configBtns[0]);
+
+    // 切换至 OpenAI Responses 协议，并展开高级选项开启支持图片输入
     const responsesBtn = await findByText("OpenAI Responses");
     fireEvent.click(responsesBtn);
+    const advancedBtn = await findByText("高级选项");
+    fireEvent.click(advancedBtn);
     const imgToggle = await findByText("支持图片输入");
     fireEvent.click(imgToggle);
 
@@ -595,7 +606,7 @@ describe("AgentManagementPage", () => {
     expect(await findByText("当前配置文件有未保存的修改，确定放弃修改并关闭吗？")).toBeDefined();
   });
 
-  it("配置引导页使用响应式布局容器与自适应目标 Agent 网格以避免窄屏溢出", async () => {
+  it("配置引导页使用 Master-Detail 响应式布局容器以避免窄屏溢出", async () => {
     const { container, findAllByText } = render(
       <TestWrapper>
         <AgentManagementPage active={true} />
@@ -603,12 +614,10 @@ describe("AgentManagementPage", () => {
     );
 
     await findAllByText("MiniMax Code");
-    expect(container.querySelector(".guide-scroll-container")).toBeTruthy();
-    expect(container.querySelector(".guide-grid")).toBeTruthy();
-    expect(container.querySelectorAll(".guide-section").length).toBe(2);
-    const selectorGrid = container.querySelector(".guide-agent-selector-grid") as HTMLElement | null;
-    expect(selectorGrid).toBeTruthy();
-    expect(selectorGrid?.style.gridTemplateColumns).toBe("");
+    expect(container.querySelector(".agent-cfg-page")).toBeTruthy();
+    expect(container.querySelector(".agent-cfg-shell")).toBeTruthy();
+    expect(container.querySelector(".agent-cfg-sidebar")).toBeTruthy();
+    expect(container.querySelector(".agent-cfg-main")).toBeTruthy();
   });
 
   it("支持在配置引导页直接打开并编辑 Antigravity CLI 的独立配置 settings.gemini.json", async () => {
@@ -732,14 +741,20 @@ describe("AgentManagementPage", () => {
       return null;
     });
 
-    const { container, findByText } = render(
+    const { container, findByText, queryByText } = render(
       <TestWrapper>
         <AgentManagementPage active={true} />
       </TestWrapper>
     );
 
     expect(await findByText("Antigravity 默认")).toBeDefined();
-    expect(container.querySelector('.guide-agent-selector-grid [data-agent-brand="antigravity"]')).toBeTruthy();
+    expect(container.querySelector('.agent-cfg-sidebar [data-agent-brand="antigravity"]')).toBeTruthy();
+    // 默认折叠命令行与环境变量，保持列表干净
+    expect(queryByText("HTTP_PROXY=http://127.0.0.1:7890")).toBeNull();
+    expect(queryByText("GEMINI_API_KEY=sk-••••ef")).toBeNull();
+
+    // 点击「命令详情」后展开命令行与脱敏环境变量
+    fireEvent.click(await findByText("命令详情"));
     expect(await findByText("HTTP_PROXY=http://127.0.0.1:7890")).toBeDefined();
     expect(await findByText("GEMINI_API_KEY=sk-••••ef")).toBeDefined();
   });
@@ -800,5 +815,55 @@ describe("AgentManagementPage", () => {
     expect(backBtn).toBeTruthy();
     fireEvent.click(backBtn);
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("环境检测收拢在左栏底部入口，点击后弹出环境检测弹窗并支持重新检测", async () => {
+    const { findByText, queryByText } = render(
+      <TestWrapper>
+        <AgentManagementPage active={true} />
+      </TestWrapper>
+    );
+
+    // 默认首屏不平铺 loom CLI / node 环境明细
+    expect(queryByText("loom CLI 全局命令")).toBeNull();
+
+    const envBtn = await findByText("环境检测");
+    fireEvent.click(envBtn);
+
+    expect(await findByText("loom CLI 全局命令")).toBeDefined();
+    expect(await findByText("loom skill 自动注入")).toBeDefined();
+    expect(await findByText("node / npm 环境")).toBeDefined();
+  });
+
+  it("模型配置抽屉支持手动输入模型 ID 并按 Agent 隔离草稿状态", async () => {
+    const { findAllByText, findByPlaceholderText, findByText } = render(
+      <TestWrapper>
+        <AgentManagementPage active={true} />
+      </TestWrapper>
+    );
+
+    // 在 MiniMax Code 抽屉中填写 Base URL 并手动添加模型 ID
+    const configBtns = await findAllByText("+ 配置模型");
+    fireEvent.click(configBtns[0]);
+
+    const mcodeUrlInput = (await findByPlaceholderText(/api\.openai\.com/)) as HTMLInputElement;
+    fireEvent.change(mcodeUrlInput, { target: { value: "https://mcode.example.com/v1" } });
+
+    const manualInput = await findByPlaceholderText("手动输入模型 ID（回车添加）");
+    fireEvent.change(manualInput, { target: { value: "custom-model-1" } });
+    fireEvent.click(await findByText("添加"));
+
+    expect(await findByText("custom-model-1")).toBeDefined();
+
+    // 关闭抽屉并切换到 ZCode，验证 Base URL 独立不串味
+    fireEvent.click(await findByText("取消"));
+    const zcodeLabels = await findAllByText("ZCode");
+    fireEvent.click(zcodeLabels[0]);
+
+    const zcodeConfigBtns = await findAllByText("+ 配置模型");
+    fireEvent.click(zcodeConfigBtns[0]);
+
+    const zcodeUrlInput = (await findByPlaceholderText(/api\.openai\.com/)) as HTMLInputElement;
+    expect(zcodeUrlInput.value).toBe("");
   });
 });

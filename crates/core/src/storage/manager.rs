@@ -233,6 +233,18 @@ fn is_filtered_cli(name: &str) -> bool {
     FILTERED_CLIS.iter().any(|&cli| stem == cli)
 }
 
+fn is_filtered_cli_tool(tool: &CliTool) -> bool {
+    if is_filtered_cli(&tool.name) {
+        return true;
+    }
+    if let Some(stem) = tool.path.file_stem().and_then(|s| s.to_str()) {
+        if is_filtered_cli(stem) {
+            return true;
+        }
+    }
+    false
+}
+
 const KNOWN_AGENTS: &[&str] = &[
     "omp",
     "pi",
@@ -907,7 +919,11 @@ impl StorageManager {
 
 pub fn get_cli_tools() -> Result<Vec<CliTool>> {
     let config = load_config()?;
-    Ok(config.cli_tools)
+    Ok(config
+        .cli_tools
+        .into_iter()
+        .filter(|t| !is_filtered_cli_tool(t))
+        .collect())
 }
 
 pub fn get_categories() -> Result<Vec<Category>> {
@@ -1042,6 +1058,12 @@ pub fn sync_known_agent_tools() -> Result<Vec<CliTool>> {
             is_agent: true,
             alias: None,
         });
+        dirty = true;
+    }
+
+    let before_len = config.cli_tools.len();
+    config.cli_tools.retain(|t| !is_filtered_cli_tool(t));
+    if config.cli_tools.len() != before_len {
         dirty = true;
     }
 

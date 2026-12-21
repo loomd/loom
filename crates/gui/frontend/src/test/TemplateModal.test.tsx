@@ -34,9 +34,66 @@ describe('TemplateModal', () => {
     vi.clearAllMocks();
   });
 
-  it('silently syncs known agent tools on open and removes global env picker', async () => {
+  it('forces PATH scan on open, prioritizes known harnesses first, and removes global env picker', async () => {
+    const gitTool: CliTool = {
+      id: 'tool-git',
+      name: 'git',
+      path: 'C:\\bin\\git.exe',
+      version: '',
+      custom_env: {},
+      custom_args: [],
+      is_agent: false,
+    };
+    const mcodeTool: CliTool = {
+      id: 'tool-mcode',
+      name: 'mcode',
+      path: 'C:\\bin\\mcode.cmd',
+      version: '',
+      custom_env: {},
+      custom_args: [],
+      is_agent: true,
+    };
+    const customAgentTool: CliTool = {
+      id: 'tool-custom-agent',
+      name: 'alpha-agent',
+      path: 'C:\\bin\\alpha-agent.exe',
+      version: '',
+      custom_env: {},
+      custom_args: [],
+      is_agent: true,
+    };
+    const traeCnTool: CliTool = {
+      id: 'tool-trae-cn',
+      name: 'trae-cn',
+      path: 'C:\\bin\\trae-cn.cmd',
+      version: '',
+      custom_env: {},
+      custom_args: [],
+      is_agent: false,
+    };
+    const codebuddyTool: CliTool = {
+      id: 'tool-codebuddy',
+      name: 'codebuddy',
+      path: 'C:\\bin\\codebuddy.cmd',
+      version: '',
+      custom_env: {},
+      custom_args: [],
+      is_agent: false,
+    };
+    const claudeTool: CliTool = {
+      id: 'tool-claude',
+      name: 'claude',
+      path: 'C:\\bin\\claude.cmd',
+      version: '',
+      custom_env: {},
+      custom_args: [],
+      is_agent: true,
+    };
+
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
-      if (cmd === 'sync_known_agent_tools') return [mockTool];
+      if (cmd === 'scan_path_env') {
+        return [gitTool, claudeTool, codebuddyTool, customAgentTool, traeCnTool, mockTool, mcodeTool];
+      }
       if (cmd === 'get_global_env_vars') return [];
       return null;
     });
@@ -44,13 +101,24 @@ describe('TemplateModal', () => {
     await act(async () => {
       render(
         <TestWrapper>
-          <TemplateModal tools={[]} onSave={vi.fn()} onClose={vi.fn()} />
+          <TemplateModal tools={[claudeTool, gitTool, mockTool]} onSave={vi.fn()} onClose={vi.fn()} />
         </TestWrapper>
       );
     });
 
-    expect(invoke).toHaveBeenCalledWith('sync_known_agent_tools');
+    expect(invoke).toHaveBeenCalledWith('scan_path_env');
     expect(screen.queryByText('关联全局环境变量')).not.toBeInTheDocument();
+
+    // 默认优先选中排第一的已知 harness (mcode)
+    const trigger = screen.getByRole('combobox', { name: 'CLI 工具' });
+    expect(trigger).toHaveTextContent('mcode');
+
+    // 打开下拉验证排序：已知 harness (mcode -> opencode -> trae-cn -> codebuddy) > 其他 is_agent (alpha-agent) > 普通命令 (git)，且排除 claude
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+    const options = screen.getAllByRole('option').map(el => el.textContent?.trim());
+    expect(options).toEqual(['mcode', 'opencode', 'trae-cn', 'codebuddy', 'alpha-agent', 'git']);
   });
 
   it('merges legacy env_var_ids inline and saves cleared envVarIds', async () => {
@@ -64,7 +132,7 @@ describe('TemplateModal', () => {
     };
 
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
-      if (cmd === 'sync_known_agent_tools') return [mockTool];
+      if (cmd === 'scan_path_env') return [mockTool];
       if (cmd === 'get_global_env_vars') {
         return [{ id: 'gv-1', key: 'LEGACY_TOKEN', value: 'legacy-secret', description: 'old' }];
       }
@@ -117,7 +185,7 @@ describe('TemplateModal', () => {
     };
 
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
-      if (cmd === 'sync_known_agent_tools') return [mockTool];
+      if (cmd === 'scan_path_env') return [mockTool];
       if (cmd === 'resolve_or_register_cli_tool') return manualTool;
       if (cmd === 'create_template') {
         return {
@@ -215,7 +283,7 @@ describe('TemplateModal', () => {
     };
 
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
-      if (cmd === 'sync_known_agent_tools') return [mockTool, codexTool, geminiTool];
+      if (cmd === 'scan_path_env') return [mockTool, codexTool, geminiTool];
       if (cmd === 'create_template') {
         return {
           id: 'tpl-codex',
@@ -302,7 +370,7 @@ describe('TemplateModal', () => {
     }));
 
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
-      if (cmd === 'sync_known_agent_tools') return manyTools;
+      if (cmd === 'scan_path_env') return manyTools;
       return null;
     });
 

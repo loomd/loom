@@ -3,6 +3,7 @@ import {
   createTemplate,
   updateTemplate,
   getGlobalEnvVars,
+  scanPathEnv,
   syncKnownAgentTools,
   resolveOrRegisterCliTool,
   getCliTools,
@@ -18,6 +19,7 @@ import {
   splitCommandLine,
 } from '../utils';
 import { AgentIcon } from '../components/AgentIcon';
+import { resolveAgentBrand } from '../utils/agentBrands';
 
 interface EnvPair {
   k: string;
@@ -51,6 +53,92 @@ function mergeEnvPairLists(existing: EnvPair[], incoming: EnvPair[], replaceInde
 const TOOL_OPTION_ROW_HEIGHT = 32;
 const TOOL_LIST_MAX_HEIGHT = 164;
 const TOOL_VIRTUAL_OVERSCAN = 6;
+
+const KNOWN_HARNESS_BRAND_ORDER: readonly string[] = [
+  'minimax',
+  'zhipu',
+  'antigravity',
+  'opencode',
+  'codex',
+  'geminicli',
+  'omp',
+  'pi',
+  'trae',
+  'cursor',
+  'windsurf',
+  'copilot',
+  'kimi',
+  'qwen',
+  'qoder',
+  'kiro',
+  'cline',
+  'roocode',
+  'amp',
+  'goose',
+  'openclaw',
+  'devin',
+  'deepseek',
+  'mistral',
+  'codebuddy',
+  'workbuddy',
+  'codegeex',
+  'doubao',
+  'perplexity',
+  'aider',
+  'droid',
+  'auggie',
+  'zed',
+  'crush',
+  'continue',
+  'warp',
+  'hermes',
+  'manus',
+  'ollama',
+  'grok',
+  'replit',
+  'openrouter',
+  'bedrock',
+  'openai',
+];
+
+const KNOWN_HARNESS_BRAND_RANK = new Map<string, number>(
+  KNOWN_HARNESS_BRAND_ORDER.map((brandId, idx) => [brandId, idx])
+);
+
+const BLOCKED_CLI_NAMES = new Set(['claude', 'claude-code', 'claudecode', 'ccr']);
+
+function isBlockedCliTool(tool: CliTool): boolean {
+  const name = tool.name.trim().toLowerCase();
+  if (BLOCKED_CLI_NAMES.has(name)) return true;
+  const filePart = tool.path.split(/[\\/]/).pop()?.toLowerCase() ?? '';
+  const stem = filePart.replace(/\.(exe|cmd|bat|ps1|sh)$/i, '');
+  return BLOCKED_CLI_NAMES.has(stem);
+}
+
+function getHarnessRank(tool: CliTool): number {
+  const brand = resolveAgentBrand({ command: tool.name, alias: tool.alias });
+  if (brand.id !== 'terminal') {
+    const brandRank = KNOWN_HARNESS_BRAND_RANK.get(brand.id);
+    if (brandRank !== undefined) return brandRank;
+    return KNOWN_HARNESS_BRAND_ORDER.length;
+  }
+  if (tool.is_agent) return KNOWN_HARNESS_BRAND_ORDER.length + 1;
+  return KNOWN_HARNESS_BRAND_ORDER.length + 2;
+}
+
+function sortToolsWithHarnessFirst(list: CliTool[]): CliTool[] {
+  return list
+    .filter(item => !isBlockedCliTool(item))
+    .map((item, idx) => ({ item, idx, rank: getHarnessRank(item) }))
+    .sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      if (a.rank <= KNOWN_HARNESS_BRAND_ORDER.length + 1) {
+        return a.item.name.localeCompare(b.item.name);
+      }
+      return a.idx - b.idx;
+    })
+    .map(entry => entry.item);
+}
 
 function mergeToolLists(primary: CliTool[], fallback: CliTool[]): CliTool[] {
   if (primary.length === 0) return fallback;
@@ -97,9 +185,13 @@ export function TemplateModal({
   const toast = useToast();
 
   const [syncedTools, setSyncedTools] = useState<CliTool[]>([]);
-  const [cliId, setCliId] = useState<string>(
-    template?.cli_id ?? defaultCliId ?? (tools[0]?.id ?? '')
-  );
+  const [cliId, setCliId] = useState<string>(() => {
+    if (template?.cli_id) return template.cli_id;
+    if (defaultCliId) return defaultCliId;
+    const sortedInitial = sortToolsWithHarnessFirst(Array.isArray(tools) ? tools : []);
+    return sortedInitial[0]?.id ?? '';
+  });
+  const userSelectedToolRef = useRef(false);
   const [toolInputMode, setToolInputMode] = useState<'select' | 'manual'>(() => {
     if (template) return 'select';
     return (tools?.length ?? 0) > 0 || Boolean(defaultCliId) ? 'select' : 'manual';
@@ -135,7 +227,7 @@ export function TemplateModal({
   }, [tools]);
 
   const availableTools = useMemo(
-    () => mergeToolLists(syncedTools, Array.isArray(tools) ? tools : []),
+    () => sortToolsWithHarnessFirst(mergeToolLists(syncedTools, Array.isArray(tools) ? tools : [])),
     [syncedTools, tools]
   );
 
@@ -181,31 +273,46 @@ export function TemplateModal({
   const toolPaddingTop = toolStartIndex * TOOL_OPTION_ROW_HEIGHT;
   const toolPaddingBottom = Math.max(0, (filteredTools.length - toolEndIndex) * TOOL_OPTION_ROW_HEIGHT);
 
-  // 挂载时无感同步内置常见 Agent 工具列表
+  // 打开弹窗时强制扫描一次设备 PATH 可执行指令，并将已知 harness 排在前面优先展示
   useEffect(() => {
     let cancelled = false;
+    const applyToolList = (incoming: CliTool[]) => {
+      if (cancelled || !Array.isArray(incoming)) return;
+      const sorted = sortToolsWithHarnessFirst(incoming);
+      const propTools = sortToolsWithHarnessFirst(Array.isArray(toolsRef.current) ? toolsRef.current : []);
+      if (!hasSameToolList(sorted, propTools)) {
+        setSyncedTools(sorted);
+      }
+      if (!template && sorted.length > 0) {
+        if (!defaultCliId && !userSelectedToolRef.current) {
+          setCliId(sorted[0].id);
+        } else {
+          setCliId(prev => prev || defaultCliId || sorted[0].id);
+        }
+        setToolInputMode(prev => (prev === 'manual' ? 'select' : prev));
+      }
+    };
+
     (async () => {
       try {
+        const scanned = await scanPathEnv();
+        if (cancelled) return;
+        if (Array.isArray(scanned)) {
+          applyToolList(scanned);
+          window.dispatchEvent(new Event('loom-refresh-data'));
+          return;
+        }
+      } catch {
+        // 回退至内置已知 Agent 同步
+      }
+
+      try {
         const synced = await syncKnownAgentTools();
-        if (cancelled || !Array.isArray(synced)) return;
-        const propTools = Array.isArray(toolsRef.current) ? toolsRef.current : [];
-        if (!hasSameToolList(synced, propTools)) {
-          setSyncedTools(synced);
-        }
-        if (!template && synced.length > 0) {
-          setCliId(prev => prev || defaultCliId || synced[0].id);
-        }
+        applyToolList(synced);
       } catch {
         try {
           const existing = await getCliTools();
-          if (cancelled || !Array.isArray(existing)) return;
-          const propTools = Array.isArray(toolsRef.current) ? toolsRef.current : [];
-          if (!hasSameToolList(existing, propTools)) {
-            setSyncedTools(existing);
-          }
-          if (!template && existing.length > 0) {
-            setCliId(prev => prev || defaultCliId || existing[0].id);
-          }
+          applyToolList(existing);
         } catch {
           // 回退使用 props tools
         }
@@ -349,6 +456,7 @@ export function TemplateModal({
       e.preventDefault();
       const target = filteredTools[clampedToolActiveIndex];
       if (target) {
+        userSelectedToolRef.current = true;
         setCliId(target.id);
         closeToolDropdown();
       }
@@ -631,6 +739,7 @@ export function TemplateModal({
                                     }}
                                     onMouseDown={e => e.preventDefault()}
                                     onClick={() => {
+                                      userSelectedToolRef.current = true;
                                       setCliId(toolItem.id);
                                       closeToolDropdown();
                                     }}

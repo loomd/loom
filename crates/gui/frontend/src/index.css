@@ -5232,122 +5232,1045 @@ body.theme-day .agent-icon-mono {
   line-height: 1.5;
 }
 
-/* ─── Agent Config WYSIWYG Layout ─────────────────────────── */
-.agent-env-strip {
+/* ─── Agent Config Master-Detail Layout ───────────────────── */
+.agent-cfg-page {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  container-type: inline-size;
+  container-name: agent-cfg-page;
+}
+
+.agent-cfg-titlebar {
+  display: flex;
+  align-items: stretch;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 14px;
-  margin-bottom: 16px;
-  border-radius: var(--radius-md, 10px);
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
+  height: 30px;
+  min-height: 30px;
+  flex-shrink: 0;
 }
 
-.agent-env-pills {
+.agent-cfg-titlebar-left {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  align-self: stretch;
+  gap: 6px;
+  min-width: 0;
 }
 
-.agent-env-pill {
+.agent-cfg-titlebar-right {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  height: 100%;
+}
+
+.agent-cfg-back-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: var(--fs-11);
-  background: var(--bg-surface);
+  gap: 4px;
+  padding: 3px 8px;
+  margin-left: 4px;
+  border-radius: 6px;
+  border: none;
+  background: var(--bg-elevated);
   color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
-.agent-env-pill.ok {
-  background: var(--accent-emerald-dim);
-  color: var(--accent-emerald);
+.agent-cfg-back-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
-.agent-env-pill.warn {
-  background: rgba(245, 158, 11, 0.12);
-  color: var(--accent-amber);
+.agent-cfg-titlebar-heading {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text-primary);
+  user-select: none;
+  cursor: default;
+  white-space: nowrap;
 }
 
-.agent-selector-card {
+.agent-cfg-titlebar-heading.compact {
+  padding-left: 4px;
+}
+
+.agent-cfg-shell {
   display: flex;
-  align-items: flex-start;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 左侧 Agent 列表导航 */
+.agent-cfg-sidebar {
+  width: 236px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 12px;
+  background: var(--bg-surface);
+  overflow-y: auto;
+  gap: 16px;
+}
+
+.agent-cfg-sidebar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.agent-cfg-nav-item {
+  display: flex;
+  align-items: center;
   gap: 10px;
-  padding: 11px 13px;
-  border-radius: var(--radius-sm, 8px);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-card);
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
   color: var(--text-primary);
   cursor: pointer;
   text-align: left;
-  transition: background-color 160ms var(--ease-spring), border-color 160ms var(--ease-spring), box-shadow 160ms var(--ease-spring);
+  transition: background-color 140ms ease;
 }
 
-.agent-selector-card:hover {
+.agent-cfg-nav-item:hover {
   background: var(--bg-hover);
-  border-color: var(--border-mid);
 }
 
-.agent-selector-card.active {
+.agent-cfg-nav-item.active {
   background: var(--accent-purple-dim);
-  border-color: var(--accent-purple);
 }
 
-.agent-preview-list {
+.agent-cfg-nav-meta {
+  min-width: 0;
+  flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 3px;
 }
 
-.agent-preview-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-}
-
-.agent-preview-card-top {
+.agent-cfg-nav-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-cfg-nav-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-cfg-nav-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.agent-cfg-nav-ver {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+}
+
+.agent-cfg-nav-tag {
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.agent-cfg-nav-tag.latest {
+  color: var(--accent-emerald);
+}
+
+.agent-cfg-nav-tag.update {
+  color: var(--accent-amber);
+}
+
+.agent-cfg-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.agent-cfg-status-dot.ready {
+  background: var(--accent-emerald);
+}
+
+.agent-cfg-status-dot.update {
+  background: var(--accent-amber);
+}
+
+.agent-cfg-status-dot.missing {
+  background: var(--text-tertiary);
+  opacity: 0.45;
+}
+
+/* 左侧底部环境状态汇总入口 */
+.agent-cfg-sidebar-footer {
+  padding-top: 8px;
+}
+
+.agent-cfg-env-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: none;
+  background: var(--bg-base);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.agent-cfg-env-trigger:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.agent-cfg-env-trigger-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-cfg-env-trigger-action {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+/* 右侧主工作区 */
+.agent-cfg-main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 24px 32px 64px;
+}
+
+.agent-cfg-main-inner {
+  max-width: 840px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* 顶部 Agent 头部 */
+.agent-cfg-header {
+  display: flex;
+  flex-direction: column;
   gap: 10px;
 }
 
-.agent-preview-cmd {
+.agent-cfg-header-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.agent-cfg-header-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.agent-cfg-header-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.agent-cfg-header-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.agent-cfg-header-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+.agent-cfg-header-version {
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
-  font-size: var(--fs-11);
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.agent-cfg-header-status-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.agent-cfg-update-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--accent-amber);
+  font-size: 12px;
+}
+
+.agent-cfg-inline-action {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent-purple);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.agent-cfg-inline-action:hover {
+  text-decoration: underline;
+}
+
+.agent-cfg-inline-warn {
+  color: var(--accent-amber);
+  font-size: 12px;
+}
+
+.agent-cfg-inline-muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.agent-cfg-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agent-cfg-action-btn {
+  font-size: 12px;
+  padding: 6px 12px;
+  border-radius: 6px;
+}
+
+/* 启动项列表区 */
+.agent-cfg-launch-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.agent-cfg-section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.agent-cfg-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-cfg-section-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.agent-cfg-count-pill {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.agent-cfg-section-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agent-cfg-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 14px;
+  padding: 40px 24px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+}
+
+.agent-cfg-empty-text {
+  margin: 0;
+  max-width: 420px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.agent-cfg-empty-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-cfg-launch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-cfg-launch-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  transition: background-color 140ms ease;
+}
+
+.agent-cfg-launch-row:hover {
+  background: var(--bg-elevated);
+}
+
+.agent-cfg-launch-row-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.agent-cfg-launch-identity {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.agent-cfg-launch-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-cfg-launch-chip {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--accent-purple-dim);
+  color: var(--accent-purple);
+  flex-shrink: 0;
+}
+
+.agent-cfg-launch-chip.muted {
+  background: var(--bg-base);
+  color: var(--text-tertiary);
+}
+
+.agent-cfg-launch-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.agent-cfg-row-btn {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.agent-cfg-row-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.agent-cfg-row-btn.danger:hover {
+  color: var(--accent-red);
+}
+
+.agent-cfg-launch-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.agent-cfg-launch-cmd {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 11px;
   color: var(--text-secondary);
   background: var(--bg-base);
-  padding: 6px 9px;
+  padding: 8px 10px;
   border-radius: 6px;
   overflow-x: auto;
   white-space: nowrap;
 }
 
-.agent-preview-env-row {
+.agent-cfg-launch-env-row {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.agent-preview-env-badge {
+.agent-cfg-launch-env-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
   padding: 2px 7px;
   border-radius: 5px;
-  background: var(--bg-elevated);
+  background: var(--bg-base);
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
   font-size: 11px;
   color: var(--text-secondary);
+}
+
+/* 模型配置居中弹窗 */
+.agent-cfg-drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  background: rgba(0, 0, 0, 0.36);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.agent-cfg-drawer {
+  width: min(500px, 100%);
+  max-height: 100%;
+  border-radius: 12px;
+  background: var(--bg-modal);
+  border: 1px solid var(--border-mid);
+  display: flex;
+  flex-direction: column;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.agent-cfg-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  flex-shrink: 0;
+}
+
+.agent-cfg-drawer-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.agent-cfg-drawer-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.agent-cfg-drawer-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.agent-cfg-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.agent-cfg-drawer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 20px 18px;
+  background: var(--bg-surface);
+  flex-shrink: 0;
+}
+
+.agent-cfg-drawer-save-btn {
+  font-size: 12px;
+  padding: 7px 14px;
+  border-radius: 6px;
+}
+
+/* 抽屉内表单控件 */
+.agent-cfg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-cfg-field-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-cfg-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.agent-cfg-hint {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.agent-cfg-text-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 11px;
+  color: var(--accent-purple);
+  cursor: pointer;
+}
+
+.agent-cfg-text-btn:hover {
+  text-decoration: underline;
+}
+
+.agent-cfg-segmented {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+}
+
+.agent-cfg-seg-btn {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.agent-cfg-seg-btn.active {
+  background: var(--accent-purple);
+  color: #ffffff;
+}
+
+/* 高级选项折叠区 */
+.agent-cfg-advanced-block {
+  border-radius: 8px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.agent-cfg-advanced-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.agent-cfg-advanced-toggle:hover {
+  color: var(--text-primary);
+}
+
+.agent-cfg-advanced-summary {
+  flex: 1;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-cfg-chevron {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.agent-cfg-advanced-body {
+  padding: 0 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.agent-cfg-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+}
+
+.agent-cfg-checkbox-row input {
+  margin-top: 2px;
+  accent-color: var(--accent-purple);
+}
+
+.agent-cfg-checkbox-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agent-cfg-checkbox-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.agent-cfg-checkbox-hint {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  line-height: 1.4;
+}
+
+/* 模型输入与多选 */
+.agent-cfg-manual-model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-cfg-manual-model-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-cfg-selected-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agent-cfg-selected-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--accent-purple-dim);
+  color: var(--accent-purple);
+  font-size: 11px;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+}
+
+.agent-cfg-selected-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-cfg-selected-chip-remove {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  font-size: 10px;
+  opacity: 0.8;
+}
+
+.agent-cfg-selected-chip-remove:hover {
+  opacity: 1;
+}
+
+.agent-cfg-model-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+}
+
+.agent-cfg-model-picker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-cfg-model-search {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: none;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+
+.agent-cfg-model-list {
+  max-height: 180px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agent-cfg-model-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-primary);
+  user-select: none;
+}
+
+.agent-cfg-model-item:hover {
+  background: var(--bg-hover);
+}
+
+.agent-cfg-model-item.checked {
+  background: var(--accent-purple-dim);
+}
+
+.agent-cfg-model-item input {
+  accent-color: var(--accent-purple);
+  cursor: pointer;
+}
+
+.agent-cfg-model-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 环境检测弹窗 */
+.agent-cfg-env-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 46;
+  background: rgba(0, 0, 0, 0.36);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.agent-cfg-env-modal {
+  width: min(520px, 100%);
+  border-radius: 12px;
+  background: var(--bg-modal);
+  border: 1px solid var(--border-mid);
+  box-shadow: none;
+  padding: 18px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.agent-cfg-env-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.agent-cfg-env-modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-cfg-env-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-cfg-env-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+}
+
+.agent-cfg-env-item-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.agent-cfg-env-item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.agent-cfg-env-item-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.agent-cfg-code-tag {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-base);
+  color: var(--text-secondary);
+}
+
+/* 窄容器自适应：侧栏自动转为顶部水平切换条 */
+@container agent-cfg-page (max-width: 720px) {
+  .agent-cfg-shell {
+    flex-direction: column;
+  }
+
+  .agent-cfg-sidebar {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 14px;
+    gap: 10px;
+    overflow: hidden;
+  }
+
+  .agent-cfg-sidebar-list {
+    flex-direction: row;
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+
+  .agent-cfg-sidebar-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .agent-cfg-nav-item {
+    width: auto;
+    padding: 7px 10px;
+    flex-shrink: 0;
+  }
+
+  .agent-cfg-nav-sub {
+    display: none;
+  }
+
+  .agent-cfg-sidebar-footer {
+    padding-top: 0;
+    flex-shrink: 0;
+  }
+
+  .agent-cfg-env-trigger {
+    width: auto;
+    padding: 7px 10px;
+    white-space: nowrap;
+  }
+
+  .agent-cfg-env-trigger-action {
+    display: none;
+  }
+
+  .agent-cfg-main {
+    padding: 18px 16px 48px;
+  }
 }
 
 /* ─── Multi-file Skill Inspector & Markdown Preview ───────── */
