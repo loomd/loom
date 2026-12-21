@@ -209,11 +209,11 @@ pub fn default_font_family() -> String {
 }
 
 pub fn default_font_size() -> String {
-    "15px".to_string()
+    "16px".to_string()
 }
 
 pub fn default_terminal_font_size() -> String {
-    "13px".to_string()
+    "15px".to_string()
 }
 
 pub fn default_terminal_font_family() -> String {

@@ -47,7 +47,7 @@ import { projectPathKey } from "./utils";
 
 function EmptyState({ onAdd, t }: { onAdd: () => void; t: (key: string) => string }) {
 	return (
-		<div className="empty-state-card" style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px", padding: "60px", backgroundColor: "var(--bg-card)", borderRadius: "var(--radius-md)", border: "1px dashed var(--border-subtle)", textAlign: "center", margin: "40px auto", maxWidth: "600px" }}>
+		<div className="empty-state-card" style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px", padding: "60px", backgroundColor: "var(--bg-card)", borderRadius: "var(--radius-md)", textAlign: "center", margin: "0 auto", maxWidth: "600px" }}>
 			<div style={{ fontSize: "3rem" }}>📁</div>
 			<h2>{t("proj.empty.noProjects")}</h2>
 			<p style={{ maxWidth: "400px", color: "var(--text-tertiary)", fontSize: "0.9rem" }}>{t("proj.empty.desc")}</p>
@@ -738,7 +738,7 @@ function App() {
 											<WindowControlButtons />
 										</div>
 									</div>
-									<div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+									<div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", alignItems: "center", justifyContent: "center", paddingBottom: "20vh" }}>
 										<EmptyState onAdd={() => p.setShowModal(true)} t={t} />
 									</div>
 								</div>

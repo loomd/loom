@@ -40,8 +40,8 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 	}, [t]);
 	const [theme, setThemeState] = useState<"day" | "gray">("gray");
 	const [fontFamily, setFontFamilyState] = useState("HarmonyOS Sans SC");
-	const [fontSize, setFontSizeState] = useState("15px");
-	const [terminalFontSize, setTerminalFontSizeState] = useState("13px");
+	const [fontSize, setFontSizeState] = useState("16px");
+	const [terminalFontSize, setTerminalFontSizeState] = useState("15px");
 	const [terminalFontFamily, setTerminalFontFamilyState] = useState('Consolas, "Courier New", monospace');
 	const [terminalCjkFontFamily, setTerminalCjkFontFamilyState] = useState("Sarasa Term SC");
 	const [projectColumnAlign, setProjectColumnAlignState] = useState("top");
@@ -75,14 +75,14 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 		Promise.all([
 			getFontFamily(),
 			getFontSize(),
-			getTerminalFontSize().catch(() => "13px"),
+			getTerminalFontSize().catch(() => "15px"),
 			getTerminalFontFamily().catch(() => 'Consolas, "Courier New", monospace'),
 			getTerminalCjkFontFamily().catch(() => "Sarasa Term SC"),
 		])
 			.then(([family, size, termSize, termFamily, termCjkFamily]) => {
 				setFontFamilyState(family);
 				setFontSizeState(size);
-				setTerminalFontSizeState(termSize || "13px");
+				setTerminalFontSizeState(termSize || "15px");
 				setTerminalFontFamilyState(termFamily || 'Consolas, "Courier New", monospace');
 				setTerminalCjkFontFamilyState(termCjkFamily || "Sarasa Term SC");
 				applyFontToDocument(family, size);

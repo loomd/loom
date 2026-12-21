@@ -184,7 +184,7 @@ export default function GeneralSettingsTab({
 	onProjectColumnAlignChange,
 	fontFamily,
 	fontSize,
-	terminalFontSize = "13px",
+	terminalFontSize = "15px",
 	terminalFontFamily = 'Consolas, "Courier New", monospace',
 	terminalCjkFontFamily = "Sarasa Term SC",
 	onFontFamilyChange,
@@ -395,8 +395,8 @@ export default function GeneralSettingsTab({
 		}
 	}, [terminalCjkFontFamily]);
 
-	const uiFontSizeNum = parseInt(fontSize, 10) || 15;
-	const termFontSizeNum = parseInt(terminalFontSize, 10) || 13;
+	const uiFontSizeNum = parseInt(fontSize, 10) || 16;
+	const termFontSizeNum = parseInt(terminalFontSize, 10) || 15;
 
 	return (
 		<div className="settings-container">
@@ -687,7 +687,7 @@ export default function GeneralSettingsTab({
 							<div
 								style={{
 									fontFamily: composeTerminalFontFamily(terminalFontFamily, terminalCjkFontFamily),
-									fontSize: terminalFontSize || "13px",
+									fontSize: terminalFontSize || "15px",
 									fontWeight: 400,
 									lineHeight: 1.5,
 									color: "#e4e4e7",

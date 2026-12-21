@@ -28,12 +28,12 @@ interface TerminalTabProps {
 }
 
 const parseFontSize = (size?: string | number): number => {
-  if (typeof size === 'number') return size >= 8 && size <= 72 ? size : 13;
+  if (typeof size === 'number') return size >= 8 && size <= 72 ? size : 15;
   if (typeof size === 'string') {
     const parsed = parseInt(size, 10);
-    return isNaN(parsed) || parsed < 8 || parsed > 72 ? 13 : parsed;
+    return isNaN(parsed) || parsed < 8 || parsed > 72 ? 15 : parsed;
   }
-  return 13;
+  return 15;
 };
 
 const getTerminalTheme = (theme?: 'day' | 'gray') => {
