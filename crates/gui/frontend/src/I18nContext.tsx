@@ -805,14 +805,6 @@ const zhDict: Dictionary = {
 	"agents.preview.delete": "删除",
 	"agents.preview.deleted": "已删除派生项: {name}",
 	"agents.preview.deleteConfirm": "确定要删除派生启动项 \"{name}\" 吗？",
-	"agents.installModal.title.install": "安装 {name}",
-	"agents.installModal.title.update": "更新 {name}",
-	"agents.installModal.hint": "安装命令已在下方终端自动执行，完成后关闭窗口将自动重新检测。",
-	"agents.installModal.copy": "复制命令",
-	"agents.installModal.copied": "已复制安装命令",
-	"agents.installModal.copyFailed": "复制失败: {error}",
-	"agents.installModal.close": "关闭",
-	"agents.installModal.closeAndRefresh": "关闭并重新检测",
 
 	// HermesPage
 	"hermes.status.connected": "已连接",
@@ -2038,14 +2030,6 @@ const enDict: Dictionary = {
 	"agents.preview.delete": "Delete",
 	"agents.preview.deleted": "Deleted launcher: {name}",
 	"agents.preview.deleteConfirm": "Delete spawn launcher \"{name}\"?",
-	"agents.installModal.title.install": "Install {name}",
-	"agents.installModal.title.update": "Update {name}",
-	"agents.installModal.hint": "The command is running automatically in the terminal below. Closing this window will re-detect installation status.",
-	"agents.installModal.copy": "Copy",
-	"agents.installModal.copied": "Command copied",
-	"agents.installModal.copyFailed": "Failed to copy: {error}",
-	"agents.installModal.close": "Close",
-	"agents.installModal.closeAndRefresh": "Close & Re-detect",
 
 	// HermesPage
 	"hermes.status.connected": "Connected",

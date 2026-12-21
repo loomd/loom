@@ -25,7 +25,6 @@ import {
   getCliTools,
 } from '../api';
 import AgentConfigEditorModal from '../components/AgentConfigEditorModal';
-import AgentInstallTerminalModal from '../components/AgentInstallTerminalModal';
 import type { AgentDiscoveryStatus, CliInstallStatus, CliTool, FetchedModel, Template } from '../types';
 import { useToast } from '../ToastContext';
 import { useI18n } from '../I18nContext';
@@ -44,10 +43,6 @@ interface AgentManagementPageProps {
   active?: boolean;
   /** 当前主题（用于配置编辑弹窗内的 Monaco 编辑器） */
   theme?: 'day' | 'gray';
-  /** 终端字号（用于独立页内置安装终端弹窗） */
-  terminalFontSize?: string | number;
-  /** 终端字体（用于独立页内置安装终端弹窗） */
-  terminalFontFamily?: string;
   /** 左侧固定面板是否处于折叠状态（与项目区共用同一状态） */
   isSidebarCollapsed?: boolean;
   /** 点击左上角按钮切换左侧固定面板的折叠 / 展开 */
@@ -163,8 +158,6 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
   onOpenTerminal,
   active,
   theme,
-  terminalFontSize,
-  terminalFontFamily,
   isSidebarCollapsed,
   onToggleSidebar,
   embedded = false,
@@ -178,7 +171,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [injectingSkill, setInjectingSkill] = useState<boolean>(false);
   const [injectedPaths, setInjectedPaths] = useState<string[]>([]);
-  const [skillVersion, setSkillVersion] = useState<string>('0.9.10');
+  const [skillVersion, setSkillVersion] = useState<string>('0.9.11');
   const [cliStatus, setCliStatus] = useState<CliInstallStatus | null>(null);
   const [installingCli, setInstallingCli] = useState<boolean>(false);
 
@@ -247,10 +240,6 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
   const [editingConfig, setEditingConfig] = useState<{
     agentName: string;
     filePath: string;
-  } | null>(null);
-  const [installModalState, setInstallModalState] = useState<{
-    title: string;
-    command: string;
   } | null>(null);
 
   // 右侧派生启动项实时预览数据
@@ -540,17 +529,6 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
     window.addEventListener('loom-refresh-data', onRefresh);
     return () => window.removeEventListener('loom-refresh-data', onRefresh);
   }, [loadPreviewData]);
-
-  const handleRunInstallCommand = useCallback(
-    (title: string, command: string) => {
-      if (onOpenTerminal) {
-        onOpenTerminal(command);
-        return;
-      }
-      setInstallModalState({ title, command });
-    },
-    [onOpenTerminal]
-  );
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -1036,12 +1014,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
                   {!discovery.npm_installed && (
                     <button
                       type="button"
-                      onClick={() =>
-                        handleRunInstallCommand(
-                          t('agents.installModal.title.install', { name: t('agents.nodeTitle') }),
-                          discovery.node_install_command
-                        )
-                      }
+                      onClick={() => onOpenTerminal?.(discovery.node_install_command)}
                       style={{
                         background: 'none',
                         border: 'none',
@@ -1288,14 +1261,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
                       (!selectedAgentDiscovery.install_command.startsWith('npm') || discovery?.npm_installed ? (
                         <button
                           type="button"
-                          onClick={() =>
-                            handleRunInstallCommand(
-                              t('agents.installModal.title.install', {
-                                name: AGENT_DISPLAY_NAMES[targetAgent],
-                              }),
-                              selectedAgentDiscovery.install_command
-                            )
-                          }
+                          onClick={() => onOpenTerminal?.(selectedAgentDiscovery.install_command)}
                           style={{
                             padding: '4px 10px',
                             fontSize: '11px',
@@ -1337,10 +1303,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          handleRunInstallCommand(
-                            t('agents.installModal.title.update', {
-                              name: AGENT_DISPLAY_NAMES[targetAgent],
-                            }),
+                          onOpenTerminal?.(
                             targetAgent === 'agy' ? 'agy update' : selectedAgentDiscovery.install_command
                           )
                         }
@@ -1674,20 +1637,6 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
           filePath={editingConfig.filePath}
           theme={theme}
           onClose={() => setEditingConfig(null)}
-        />
-      )}
-
-      {installModalState && (
-        <AgentInstallTerminalModal
-          title={installModalState.title}
-          command={installModalState.command}
-          theme={theme}
-          fontSize={terminalFontSize}
-          fontFamily={terminalFontFamily}
-          onClose={() => {
-            setInstallModalState(null);
-            void handleRefresh();
-          }}
         />
       )}
 

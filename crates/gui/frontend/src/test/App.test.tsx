@@ -23,14 +23,6 @@ vi.mock("../components/GlobalErrorHandler", () => ({
   default: () => <div data-testid="global-error-handler" />,
 }));
 
-const agentPageCalls: Array<Record<string, unknown>> = [];
-vi.mock("../pages/AgentManagementPage", () => ({
-  AgentManagementPage: (props: Record<string, unknown>) => {
-    agentPageCalls.push(props);
-    return <div data-testid="agent-management-page" />;
-  },
-}));
-
 vi.mock("../pages/McpSkillConsolePage", () => ({
   default: () => <div data-testid="mcp-skill-console-page" />,
 }));
@@ -94,11 +86,11 @@ describe("App", () => {
     await vi.waitFor(() => {
       expect(screen.getByText("暂无项目")).toBeInTheDocument();
       expect(screen.getByText("注册新项目")).toBeInTheDocument();
-      expect(screen.getByText("Agent 配置")).toBeInTheDocument();
+      expect(screen.queryByText("Agent 配置")).not.toBeInTheDocument();
     });
   });
 
-  it("empty state model config button opens standalone agent management page and sidebar does not render model config", async () => {
+  it("does not expose standalone agent config entry in empty state, sidebar, or new project modal without projects", async () => {
     const { invoke } = await import("@tauri-apps/api/core");
     const mockInvoke = invoke as ReturnType<typeof vi.fn>;
     mockInvoke.mockImplementation((cmd: string) => {
@@ -122,20 +114,19 @@ describe("App", () => {
     await act(async () => {});
 
     await vi.waitFor(() => {
-      expect(screen.getByText("Agent 配置")).toBeInTheDocument();
+      expect(screen.getByText("注册新项目")).toBeInTheDocument();
     });
 
-    // 侧边栏不应再包含 Agent 配置入口
+    // 空状态与侧边栏均不应包含独立 Agent 配置入口
+    expect(screen.queryByText("Agent 配置")).not.toBeInTheDocument();
     const sidebar = container.querySelector("aside.sidebar");
     expect(sidebar).toBeTruthy();
     expect(sidebar?.textContent).not.toContain("Agent 配置");
 
-    // 点击空状态下的 Agent 配置按钮进入独立 Agent 配置页
-    fireEvent.click(screen.getByText("Agent 配置"));
-
+    // 无项目时打开注册新项目弹窗，也不应展示「前往配置 →」引导条
+    fireEvent.click(screen.getByText("注册新项目"));
     await vi.waitFor(() => {
-      const agentPageWrapper = screen.getByTestId("agent-management-page").parentElement;
-      expect(agentPageWrapper?.style.display).toBe("flex");
+      expect(screen.queryByText("前往配置 →")).not.toBeInTheDocument();
     });
   });
 
@@ -280,38 +271,5 @@ describe("App", () => {
 
     // 项目已不存在：不应把用户带到别处，停留在原项目
     expect(activeNames().join()).toContain("alpha");
-  });
-
-  it("standalone AgentManagementPage does not receive fallback onOpenTerminal that opens NewProjectModal", async () => {
-    agentPageCalls.length = 0;
-    const { invoke } = await import("@tauri-apps/api/core");
-    const mockInvoke = invoke as ReturnType<typeof vi.fn>;
-    mockInvoke.mockImplementation((cmd: string) => {
-      if (cmd === "get_projects") return Promise.resolve([]);
-      if (cmd === "get_theme") return Promise.resolve("gray");
-      if (cmd === "get_font_family") return Promise.resolve("Plus Jakarta Sans");
-      if (cmd === "get_font_size") return Promise.resolve("15px");
-      if (cmd === "get_terminal_font_size") return Promise.resolve("13px");
-      if (cmd === "get_project_column_align") return Promise.resolve("top");
-      if (cmd === "get_language") return Promise.resolve("zh");
-      if (cmd === "get_sidebar_width") return Promise.resolve(170);
-      if (cmd === "get_floating_sidebar_enabled") return Promise.resolve(false);
-      if (cmd === "get_floating_sidebar_position") return Promise.resolve("right");
-      if (cmd === "get_bottom_panel_mode") return Promise.resolve("embedded");
-      if (cmd === "get_bottom_panel_height") return Promise.resolve(0);
-      return Promise.resolve(undefined);
-    });
-
-    const App = (await import("../App")).default;
-    render(<App />);
-    await act(async () => {});
-
-    await vi.waitFor(() => {
-      expect(agentPageCalls.length).toBeGreaterThan(0);
-    });
-    const lastProps = agentPageCalls[agentPageCalls.length - 1];
-    expect(lastProps?.onOpenTerminal).toBeUndefined();
-    expect(lastProps?.terminalFontSize).toBeDefined();
-    expect(lastProps?.terminalFontFamily).toBeDefined();
   });
 });

@@ -1,7 +1,7 @@
 // TypeScript types matching Rust core models exactly
 import type { AgentType } from './utils';
 
-export type Page = "workspace" | "settings" | "agents" | "hermes" | "console";
+export type Page = "workspace" | "settings" | "hermes" | "console";
 
 export interface CliTool {
   id: string;

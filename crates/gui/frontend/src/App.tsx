@@ -39,23 +39,19 @@ import {
 	getRightSidebarWidth, setRightSidebarWidth as apiSetRightSidebarWidth,
 	getOpenProjectWindows,
 } from "./api";
-import { AgentManagementPage } from "./pages/AgentManagementPage";
 import HermesPage from "./pages/HermesPage";
 import McpSkillConsolePage from "./pages/McpSkillConsolePage";
 import { listen } from "@tauri-apps/api/event";
 import type { Template, AgentNotificationPayload, Page } from "./types";
 import { projectPathKey } from "./utils";
 
-function EmptyState({ onAdd, onOpenModelConfig, t }: { onAdd: () => void; onOpenModelConfig: () => void; t: (key: string) => string }) {
+function EmptyState({ onAdd, t }: { onAdd: () => void; t: (key: string) => string }) {
 	return (
 		<div className="empty-state-card" style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px", padding: "60px", backgroundColor: "var(--bg-card)", borderRadius: "var(--radius-md)", border: "1px dashed var(--border-subtle)", textAlign: "center", margin: "40px auto", maxWidth: "600px" }}>
 			<div style={{ fontSize: "3rem" }}>📁</div>
 			<h2>{t("proj.empty.noProjects")}</h2>
 			<p style={{ maxWidth: "400px", color: "var(--text-tertiary)", fontSize: "0.9rem" }}>{t("proj.empty.desc")}</p>
-			<div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "12px", flexWrap: "wrap" }}>
-				<button className="btn btn-primary" data-tour-target="new-project-btn" onClick={onAdd}>{t("proj.btn.new")}</button>
-				<button className="btn btn-ghost" onClick={onOpenModelConfig}>{t("nav.modelConfig")}</button>
-			</div>
+			<button className="btn btn-primary" data-tour-target="new-project-btn" onClick={onAdd}>{t("proj.btn.new")}</button>
 		</div>
 	);
 }
@@ -388,7 +384,12 @@ function App() {
 			const detail = (e as CustomEvent<{ target: string }>).detail;
 			if (!detail?.target) return;
 			if (detail.target === "templates-section") {
-				setPage("agents");
+				if (p.projects.length > 0) {
+					setPage("workspace");
+					if (!p.selectedProjectId) {
+						p.setSelectedProjectId(p.projects[0].id);
+					}
+				}
 			} else if (detail.target === "run-btn") {
 				if (p.projects.length > 0) {
 					setPage("workspace");
@@ -738,7 +739,7 @@ function App() {
 										</div>
 									</div>
 									<div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-										<EmptyState onAdd={() => p.setShowModal(true)} onOpenModelConfig={() => setPage("agents")} t={t} />
+										<EmptyState onAdd={() => p.setShowModal(true)} t={t} />
 									</div>
 								</div>
 							) : (
@@ -796,17 +797,6 @@ function App() {
 								onShellBorderWidthChange={handleShellBorderWidthChange}
 								hermesEnabled={hermesEnabled}
 								onHermesEnabledChange={handleHermesEnabledChange}
-							/>
-						</div>
-						<div style={{ display: page === "agents" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
-							<AgentManagementPage
-								active={page === "agents"}
-								theme={theme.theme}
-								terminalFontSize={theme.terminalFontSize}
-								terminalFontFamily={theme.effectiveTerminalFontFamily}
-								isSidebarCollapsed={actualCollapsed}
-								onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined}
-								onBack={p.projects.length === 0 ? () => setPage("workspace") : undefined}
 							/>
 						</div>
 						<div style={{ display: page === "hermes" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
@@ -884,16 +874,16 @@ function App() {
 					onBrowse={p.handleBrowseFolder}
 					onRegister={() => p.handleRegisterProject(setPage)}
 					onCancel={() => p.setShowModal(false)}
-					onGoAgents={() => {
-						if (p.projects.length > 0 && p.selectedProjectId) {
-							setPage("workspace");
-							setTimeout(() => {
-								window.dispatchEvent(new Event("loom-open-model-config"));
-							}, 0);
-						} else {
-							setPage("agents");
-						}
-					}}
+					onGoAgents={
+						p.projects.length > 0 && p.selectedProjectId
+							? () => {
+									setPage("workspace");
+									setTimeout(() => {
+										window.dispatchEvent(new Event("loom-open-model-config"));
+									}, 0);
+							  }
+							: undefined
+					}
 				/>
 			)}
 			
