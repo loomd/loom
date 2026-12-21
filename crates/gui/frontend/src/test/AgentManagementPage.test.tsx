@@ -9,6 +9,21 @@ import { cleanBaseUrlComment, normalizeAgyBaseUrl } from "../utils";
 import { invoke } from "@tauri-apps/api/core";
 
 vi.mock("monaco-editor", () => ({}));
+vi.mock("../components/TerminalTab", () => ({
+  TerminalTab: ({
+    cwd,
+    initialCommand,
+  }: {
+    cwd: string;
+    initialCommand?: string;
+  }) => (
+    <div
+      data-testid="mock-install-terminal"
+      data-cwd={cwd}
+      data-initial-command={initialCommand || ""}
+    />
+  ),
+}));
 vi.mock("@monaco-editor/react", () => ({
   default: ({ value, onChange, language, theme }: {
     value?: string; onChange?: (v: string | undefined) => void; language?: string; theme?: string;
@@ -800,5 +815,111 @@ describe("AgentManagementPage", () => {
     expect(backBtn).toBeTruthy();
     fireEvent.click(backBtn);
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("独立页未传 onOpenTerminal 时点击安装弹出内置安装终端并在关闭后重新检测", async () => {
+    let discoveryCalls = 0;
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "get_agent_discovery_status") {
+        discoveryCalls += 1;
+        return {
+          agents: [
+            {
+              name: "mcode",
+              installed: false,
+              version: null,
+              executable_path: null,
+              config_path: "C:\\Users\\test\\.minimax\\config.yaml",
+              install_command: "irm https://install.ps1 | iex",
+              download_url: "https://minimaxi.com",
+            },
+          ],
+          npm_installed: false,
+          npm_path: null,
+          node_install_command: "winget install OpenJS.NodeJS",
+          node_download_url: "https://nodejs.org",
+        };
+      }
+      if (cmd === "get_loom_home_dir") return "C:\\Users\\test\\.loom";
+      if (cmd === "get_injected_skill_paths") return [];
+      if (cmd === "get_loom_skill_version") return "0.9.9";
+      if (cmd === "get_loom_cli_status") return { installed: true, version: "0.9.9" };
+      if (cmd === "get_cli_tools") return [];
+      if (cmd === "get_templates") return [];
+      return null;
+    });
+
+    const { findAllByText, findByText, findByTestId, queryByRole } = render(
+      <TestWrapper>
+        <AgentManagementPage active={true} />
+      </TestWrapper>
+    );
+
+    const installButtons = await findAllByText("点击安装");
+    expect(installButtons.length).toBeGreaterThanOrEqual(2);
+    // 先点击 Node.js 环境的安装按钮
+    fireEvent.click(installButtons[0]);
+    const nodeTerminal = await findByTestId("mock-install-terminal");
+    expect(nodeTerminal.getAttribute("data-cwd")).toBe("C:\\Users\\test\\.loom");
+    expect(nodeTerminal.getAttribute("data-initial-command")).toBe("winget install OpenJS.NodeJS");
+
+    const callsBeforeClose = discoveryCalls;
+    fireEvent.click(await findByText("关闭并重新检测"));
+    expect(queryByRole("dialog")).toBeNull();
+    await waitFor(() => {
+      expect(discoveryCalls).toBeGreaterThan(callsBeforeClose);
+    });
+  });
+
+  it("未安装 Agent 点击安装时：独立页打开安装终端，嵌入模式转发给 onOpenTerminal", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "get_agent_discovery_status") {
+        return {
+          agents: [
+            {
+              name: "mcode",
+              installed: false,
+              version: null,
+              executable_path: null,
+              config_path: "C:\\Users\\test\\.minimax\\config.yaml",
+              install_command: "irm https://install.ps1 | iex",
+              download_url: "https://minimaxi.com",
+            },
+          ],
+          npm_installed: true,
+          npm_path: "C:\\Program Files\\nodejs\\npm.cmd",
+          node_install_command: "winget install OpenJS.NodeJS",
+          node_download_url: "https://nodejs.org",
+        };
+      }
+      if (cmd === "get_loom_home_dir") return "C:\\Users\\test\\.loom";
+      if (cmd === "get_injected_skill_paths") return [];
+      if (cmd === "get_loom_skill_version") return "0.9.9";
+      if (cmd === "get_loom_cli_status") return { installed: true, version: "0.9.9" };
+      if (cmd === "get_cli_tools") return [];
+      if (cmd === "get_templates") return [];
+      return null;
+    });
+
+    const standalone = render(
+      <TestWrapper>
+        <AgentManagementPage active={true} />
+      </TestWrapper>
+    );
+    fireEvent.click(await standalone.findByText("点击安装"));
+    expect(await standalone.findByText("安装 MiniMax Code")).toBeTruthy();
+    const term = await standalone.findByTestId("mock-install-terminal");
+    expect(term.getAttribute("data-initial-command")).toBe("irm https://install.ps1 | iex");
+    standalone.unmount();
+
+    const onOpenTerminal = vi.fn();
+    const embedded = render(
+      <TestWrapper>
+        <AgentManagementPage active={true} embedded={true} onOpenTerminal={onOpenTerminal} />
+      </TestWrapper>
+    );
+    fireEvent.click(await embedded.findByText("点击安装"));
+    expect(onOpenTerminal).toHaveBeenCalledWith("irm https://install.ps1 | iex");
+    expect(embedded.queryByRole("dialog")).toBeNull();
   });
 });

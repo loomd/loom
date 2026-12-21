@@ -799,16 +799,15 @@ function App() {
 							/>
 						</div>
 						<div style={{ display: page === "agents" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
-							<AgentManagementPage active={page === "agents"} theme={theme.theme} isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} onBack={p.projects.length === 0 ? () => setPage("workspace") : undefined} onOpenTerminal={(cmd) => {
-								if (p.selectedProjectId) {
-									setPage("workspace");
-									setTimeout(() => {
-										window.dispatchEvent(new CustomEvent("loom-open-terminal-cmd", { detail: { cmd } }));
-									}, 100);
-								} else {
-									p.setShowModal(true);
-								}
-							}} />
+							<AgentManagementPage
+								active={page === "agents"}
+								theme={theme.theme}
+								terminalFontSize={theme.terminalFontSize}
+								terminalFontFamily={theme.effectiveTerminalFontFamily}
+								isSidebarCollapsed={actualCollapsed}
+								onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined}
+								onBack={p.projects.length === 0 ? () => setPage("workspace") : undefined}
+							/>
 						</div>
 						<div style={{ display: page === "hermes" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
 							<HermesPage projects={p.projects} active={page === "hermes"} defaultProjectId={p.selectedProjectId} isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} />

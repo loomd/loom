@@ -23,8 +23,12 @@ vi.mock("../components/GlobalErrorHandler", () => ({
   default: () => <div data-testid="global-error-handler" />,
 }));
 
+const agentPageCalls: Array<Record<string, unknown>> = [];
 vi.mock("../pages/AgentManagementPage", () => ({
-  AgentManagementPage: () => <div data-testid="agent-management-page" />,
+  AgentManagementPage: (props: Record<string, unknown>) => {
+    agentPageCalls.push(props);
+    return <div data-testid="agent-management-page" />;
+  },
 }));
 
 vi.mock("../pages/McpSkillConsolePage", () => ({
@@ -276,5 +280,38 @@ describe("App", () => {
 
     // 项目已不存在：不应把用户带到别处，停留在原项目
     expect(activeNames().join()).toContain("alpha");
+  });
+
+  it("standalone AgentManagementPage does not receive fallback onOpenTerminal that opens NewProjectModal", async () => {
+    agentPageCalls.length = 0;
+    const { invoke } = await import("@tauri-apps/api/core");
+    const mockInvoke = invoke as ReturnType<typeof vi.fn>;
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "get_projects") return Promise.resolve([]);
+      if (cmd === "get_theme") return Promise.resolve("gray");
+      if (cmd === "get_font_family") return Promise.resolve("Plus Jakarta Sans");
+      if (cmd === "get_font_size") return Promise.resolve("15px");
+      if (cmd === "get_terminal_font_size") return Promise.resolve("13px");
+      if (cmd === "get_project_column_align") return Promise.resolve("top");
+      if (cmd === "get_language") return Promise.resolve("zh");
+      if (cmd === "get_sidebar_width") return Promise.resolve(170);
+      if (cmd === "get_floating_sidebar_enabled") return Promise.resolve(false);
+      if (cmd === "get_floating_sidebar_position") return Promise.resolve("right");
+      if (cmd === "get_bottom_panel_mode") return Promise.resolve("embedded");
+      if (cmd === "get_bottom_panel_height") return Promise.resolve(0);
+      return Promise.resolve(undefined);
+    });
+
+    const App = (await import("../App")).default;
+    render(<App />);
+    await act(async () => {});
+
+    await vi.waitFor(() => {
+      expect(agentPageCalls.length).toBeGreaterThan(0);
+    });
+    const lastProps = agentPageCalls[agentPageCalls.length - 1];
+    expect(lastProps?.onOpenTerminal).toBeUndefined();
+    expect(lastProps?.terminalFontSize).toBeDefined();
+    expect(lastProps?.terminalFontFamily).toBeDefined();
   });
 });
