@@ -36,7 +36,20 @@ fn embed_loom_cli() {
 
     println!("cargo:rustc-cfg=embed_loom_cli");
     println!("cargo:rustc-env=LOOM_CLI_EMBED_PATH={}", loom_exe.display());
+    if let Ok(bytes) = std::fs::read(&loom_exe) {
+        let hash = fnv1a_hex12(&bytes);
+        println!("cargo:rustc-env=LOOM_CLI_EMBED_HASH={hash}");
+    }
     println!("cargo:rerun-if-changed={}", loom_exe.display());
+}
+
+fn fnv1a_hex12(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")[..12].to_string()
 }
 
 /// 从 `OUT_DIR`（`{target}/{profile}/build/{pkg}-{hash}/out` 或 `{target}/{triple}/{profile}/build/{pkg}-{hash}/out`）

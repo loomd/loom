@@ -1,7 +1,7 @@
 // TypeScript types matching Rust core models exactly
 import type { AgentType } from './utils';
 
-export type Page = "workspace" | "settings" | "hermes" | "console";
+export type Page = "workspace" | "settings" | "hermes" | "console" | "automations";
 
 export interface CliTool {
   id: string;
@@ -551,6 +551,103 @@ export interface PluginSyncReport {
   removed: number;
   skipped: number;
   failed: number;
+}
+
+// ─── Automations 中转站与进程内调度 (spec 086) ─────────────
+
+export type AutomationMode = "agent_prompt" | "command";
+
+export type ConflictPolicy = "skip" | "replace";
+
+export type AutomationRunStatus =
+  | "running"
+  | "success"
+  | "failed"
+  | "timeout"
+  | "blocked"
+  | "cancelled";
+
+export interface AutomationRule {
+  id: string;
+  name: string;
+  description?: string | null;
+  enabled: boolean;
+  project_id: string;
+  template_id: string;
+  mode: AutomationMode;
+  payload: string;
+  cron: string;
+  timezone: string;
+  timeout_secs: number;
+  conflict_policy: ConflictPolicy;
+  notify_on_success: boolean;
+  retain_runs: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AutomationRuleInput {
+  id?: string | null;
+  name: string;
+  description?: string | null;
+  enabled?: boolean | null;
+  project_id: string;
+  template_id: string;
+  mode?: AutomationMode | null;
+  payload: string;
+  cron: string;
+  timezone?: string | null;
+  timeout_secs?: number | null;
+  conflict_policy?: ConflictPolicy | null;
+  notify_on_success?: boolean | null;
+  retain_runs?: number | null;
+}
+
+export interface AutomationRun {
+  id: string;
+  automation_id: string;
+  trigger: string;
+  status: AutomationRunStatus;
+  started_at: string;
+  finished_at?: string | null;
+  duration_ms?: number | null;
+  exit_code?: number | null;
+  summary: string;
+  has_artifact: boolean;
+  run_dir: string;
+  error?: string | null;
+}
+
+export interface AutomationRuleView extends AutomationRule {
+  project_name: string | null;
+  project_root: string | null;
+  template_name: string | null;
+  cli_name: string | null;
+  cli_path: string | null;
+  agent_kind: string | null;
+  resolved_preview: string | null;
+  next_run_at: string | null;
+  last_run: AutomationRun | null;
+  run_count: number;
+  is_running: boolean;
+  config_error: string | null;
+}
+
+export interface AutomationHubOverview {
+  hub_file: string;
+  feature_enabled: boolean;
+  global_paused: boolean;
+  rules: AutomationRuleView[];
+}
+
+export interface AutomationArtifactView {
+  run_id: string;
+  automation_id: string;
+  run_dir: string;
+  result_md: string | null;
+  output_log: string;
+  result_truncated: boolean;
+  log_truncated: boolean;
 }
 
 declare global {

@@ -53,6 +53,8 @@ interface Props {
 	onShellBorderWidthChange?: (width: string) => void;
 	hermesEnabled?: boolean;
 	onHermesEnabledChange?: (enabled: boolean) => void;
+	automationsEnabled?: boolean;
+	onAutomationsEnabledChange?: (enabled: boolean) => void;
 	isSidebarCollapsed?: boolean;
 	onToggleSidebar?: () => void;
 }
@@ -101,6 +103,8 @@ export default function SettingsPage({
 	onShellBorderWidthChange,
 	hermesEnabled,
 	onHermesEnabledChange,
+	automationsEnabled,
+	onAutomationsEnabledChange,
 	isSidebarCollapsed,
 	onToggleSidebar,
 }: Props) {
@@ -183,6 +187,8 @@ export default function SettingsPage({
 					onShellBorderWidthChange={onShellBorderWidthChange}
 					hermesEnabled={hermesEnabled}
 					onHermesEnabledChange={onHermesEnabledChange}
+					automationsEnabled={automationsEnabled}
+					onAutomationsEnabledChange={onAutomationsEnabledChange}
 				/>
 			</div>
 		</div>

@@ -681,6 +681,11 @@ import type {
 	PluginHubOverview,
 	PluginImportReport,
 	PluginSyncReport,
+	AutomationHubOverview,
+	AutomationRule,
+	AutomationRuleInput,
+	AutomationRun,
+	AutomationArtifactView,
 	RegistryPage,
 	RegistrySettings,
 	RegistrySource,
@@ -866,3 +871,50 @@ export const pluginHubSync = (
 	plugin: string | null = null,
 ): Promise<PluginSyncReport> =>
 	invoke("plugin_hub_sync", { agent, plugin, force });
+
+// ─── Automations 中转站与调度 (spec 086) ──────────────────
+
+export const automationHubOverview = (): Promise<AutomationHubOverview> =>
+	invoke("automation_hub_overview");
+
+export const automationUpsert = (input: AutomationRuleInput): Promise<AutomationRule> =>
+	invoke("automation_upsert", { input });
+
+export const automationDelete = (
+	id: string,
+	purgeRuns: boolean = false,
+): Promise<boolean> =>
+	invoke("automation_delete", { id, purgeRuns });
+
+export const automationSetEnabled = (
+	id: string,
+	enabled: boolean,
+): Promise<AutomationRule> =>
+	invoke("automation_set_enabled", { id, enabled });
+
+export const automationSetGlobalPaused = (paused: boolean): Promise<boolean> =>
+	invoke("automation_set_global_paused", { paused });
+
+export const automationSetFeatureEnabled = (enabled: boolean): Promise<boolean> =>
+	invoke("automation_set_feature_enabled", { enabled });
+
+export const automationRunNow = (id: string): Promise<boolean> =>
+	invoke("automation_run_now", { id });
+
+export const automationCancelRun = (id: string): Promise<boolean> =>
+	invoke("automation_cancel_run", { id });
+
+export const automationListRuns = (id: string): Promise<AutomationRun[]> =>
+	invoke("automation_list_runs", { id });
+
+export const automationReadArtifact = (
+	id: string,
+	runId: string | null = null,
+): Promise<AutomationArtifactView> =>
+	invoke("automation_read_artifact", { id, runId });
+
+export const automationOpenRunDir = (
+	id: string,
+	runId: string | null = null,
+): Promise<void> =>
+	invoke("automation_open_run_dir", { id, runId });

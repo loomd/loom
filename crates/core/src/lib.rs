@@ -1,4 +1,5 @@
 pub mod agent_config;
+pub mod automation_hub;
 pub mod cli_install;
 pub mod git;
 pub mod i18n;

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
+use loom_core::automation_hub::{self, AutomationMode, AutomationRuleInput, ConflictPolicy};
 use loom_core::mcp_hub::{self, HubServer};
 use loom_core::mcp_registry;
 use loom_core::plugin_hub::{self, HubPlugin};
@@ -43,6 +44,8 @@ enum AppCommand {
     SkillHub(SkillHubArgs),
     /// 管理 Plugin 插件中转站（hub，spec 107）
     PluginHub(PluginHubArgs),
+    /// 管理本地定时自动化任务（hub，spec 086）
+    Automation(AutomationArgs),
     #[cfg(debug_assertions)]
     #[command(hide = true)]
     MockRun(MockRunArgs),
@@ -497,6 +500,142 @@ struct PluginHubSyncArgs {
     agent: Option<String>,
     #[arg(long, help = "仅同步指定 Plugin 名称")]
     plugin: Option<String>,
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct AutomationArgs {
+    #[command(subcommand)]
+    command: Option<AutomationCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+enum AutomationCommand {
+    /// 列出全部自动化规则与最近状态
+    List(McpHubJsonArgs),
+    /// 查看单条自动化规则与解析后命令预览
+    Show(AutomationTargetArgs),
+    /// 创建自动化规则（默认暂停，待核对或试跑后开启）
+    Create(AutomationCreateArgs),
+    /// 更新已有自动化规则
+    Update(AutomationUpdateArgs),
+    /// 删除自动化规则
+    Rm(AutomationRmArgs),
+    /// 启用指定规则
+    Enable(AutomationTargetArgs),
+    /// 停用指定规则
+    Disable(AutomationTargetArgs),
+    /// 全局暂停调度
+    PauseAll(McpHubJsonArgs),
+    /// 全局恢复调度
+    ResumeAll(McpHubJsonArgs),
+    /// 立即同步执行一次指定规则
+    Run(AutomationRunArgs),
+    /// 查看指定规则的运行历史
+    Runs(AutomationTargetArgs),
+    /// 读取指定规则最新或特定次运行的交付产物与日志
+    Artifact(AutomationArtifactArgs),
+}
+
+#[derive(Debug, Args)]
+struct AutomationTargetArgs {
+    /// 自动化规则 ID 或名称
+    target: String,
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct AutomationCreateArgs {
+    #[arg(long, help = "可选自定义 ID（仅限字母/数字/连字符/下划线）")]
+    id: Option<String>,
+    #[arg(long, help = "自动化规则名称")]
+    name: String,
+    #[arg(long, help = "可选描述")]
+    description: Option<String>,
+    #[arg(long, help = "绑定的项目 ID 或名称")]
+    project: String,
+    #[arg(long, help = "绑定的模板 ID 或名称")]
+    template: String,
+    #[arg(long, default_value = "agent_prompt", help = "执行模式: agent_prompt | command")]
+    mode: String,
+    #[arg(long, alias = "command", help = "无头提示词或纯脚本命令")]
+    prompt: String,
+    #[arg(long, help = "5 段 Cron 表达式或 @hourly/@daily/@weekly/@monthly")]
+    cron: String,
+    #[arg(long, default_value = "Local", help = "时区（如 Local / UTC / Asia/Shanghai / +08:00）")]
+    timezone: String,
+    #[arg(long, default_value_t = 600, help = "超时时间（秒）")]
+    timeout: u64,
+    #[arg(long, default_value = "skip", help = "并发冲突策略: skip | replace")]
+    conflict: String,
+    #[arg(long, default_value_t = false, help = "创建后立即启用（默认暂停供复核）")]
+    enable: bool,
+    #[arg(long, help = "禁用成功通知（仅失败/超时/拦截通知）")]
+    no_success_notify: bool,
+    #[arg(long, default_value_t = 20, help = "保留最近运行记录与产物数量")]
+    retain: usize,
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct AutomationUpdateArgs {
+    /// 自动化规则 ID 或名称
+    target: String,
+    #[arg(long)]
+    name: Option<String>,
+    #[arg(long)]
+    description: Option<String>,
+    #[arg(long)]
+    project: Option<String>,
+    #[arg(long)]
+    template: Option<String>,
+    #[arg(long)]
+    mode: Option<String>,
+    #[arg(long, alias = "command")]
+    prompt: Option<String>,
+    #[arg(long)]
+    cron: Option<String>,
+    #[arg(long)]
+    timezone: Option<String>,
+    #[arg(long)]
+    timeout: Option<u64>,
+    #[arg(long)]
+    conflict: Option<String>,
+    #[arg(long)]
+    notify_on_success: Option<bool>,
+    #[arg(long)]
+    retain: Option<usize>,
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct AutomationRmArgs {
+    /// 自动化规则 ID 或名称
+    target: String,
+    #[arg(long, help = "同时删除运行历史与产物目录")]
+    purge_runs: bool,
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct AutomationRunArgs {
+    /// 自动化规则 ID 或名称
+    target: String,
+    #[arg(long, help = "输出 JSON 格式")]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct AutomationArtifactArgs {
+    /// 自动化规则 ID 或名称
+    target: String,
+    #[arg(long, help = "可选运行 ID（默认读取最新一次）")]
+    run_id: Option<String>,
     #[arg(long, help = "输出 JSON 格式")]
     json: bool,
 }
@@ -1684,6 +1823,301 @@ fn plugin_hub_sync(args: &PluginHubSyncArgs) -> Result<(), CliError> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Automation Hub 命令（spec 086）
+// ---------------------------------------------------------------------------
+
+fn parse_automation_mode(raw: &str) -> Result<AutomationMode, CliError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "agent_prompt" | "agent-prompt" | "prompt" | "agent" => Ok(AutomationMode::AgentPrompt),
+        "command" | "cmd" | "shell" => Ok(AutomationMode::Command),
+        other => Err(CliError::InvalidInput(format!(
+            "未知执行模式 '{}'（可选: agent_prompt | command）",
+            other
+        ))),
+    }
+}
+
+fn parse_conflict_policy(raw: &str) -> Result<ConflictPolicy, CliError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "skip" => Ok(ConflictPolicy::Skip),
+        "replace" => Ok(ConflictPolicy::Replace),
+        other => Err(CliError::InvalidInput(format!(
+            "未知冲突策略 '{}'（可选: skip | replace）",
+            other
+        ))),
+    }
+}
+
+fn cmd_automation(args: &AutomationArgs) -> Result<(), CliError> {
+    match args.command.as_ref() {
+        Some(AutomationCommand::List(a)) => automation_list(a),
+        Some(AutomationCommand::Show(a)) => automation_show(a),
+        Some(AutomationCommand::Create(a)) => automation_create(a),
+        Some(AutomationCommand::Update(a)) => automation_update(a),
+        Some(AutomationCommand::Rm(a)) => automation_rm(a),
+        Some(AutomationCommand::Enable(a)) => automation_toggle(a, true),
+        Some(AutomationCommand::Disable(a)) => automation_toggle(a, false),
+        Some(AutomationCommand::PauseAll(a)) => automation_set_global_paused(true, a.json),
+        Some(AutomationCommand::ResumeAll(a)) => automation_set_global_paused(false, a.json),
+        Some(AutomationCommand::Run(a)) => automation_run(a),
+        Some(AutomationCommand::Runs(a)) => automation_runs(a),
+        Some(AutomationCommand::Artifact(a)) => automation_artifact(a),
+        None => Err(CliError::InvalidInput(
+            "usage: loom automation <list|show|create|update|rm|enable|disable|pause-all|resume-all|run|runs|artifact>"
+                .into(),
+        )),
+    }
+}
+
+fn automation_list(args: &McpHubJsonArgs) -> Result<(), CliError> {
+    let overview = automation_hub::build_overview(&[]).map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&overview).unwrap());
+        return Ok(());
+    }
+    println!(
+        "Automations file: {} (global_paused={})",
+        overview.hub_file, overview.global_paused
+    );
+    if overview.rules.is_empty() {
+        println!("(empty)");
+        return Ok(());
+    }
+    println!(
+        "{:<22} {:<8} {:<16} {:<18} {:<16} Last",
+        "ID", "Enabled", "Project", "Template", "Cron"
+    );
+    println!("{}", "-".repeat(100));
+    for r in &overview.rules {
+        let last = r
+            .last_run
+            .as_ref()
+            .map(|lr| format!("{:?}", lr.status))
+            .unwrap_or_else(|| "-".to_string());
+        println!(
+            "{:<22} {:<8} {:<16} {:<18} {:<16} {}",
+            r.rule.id,
+            if r.rule.enabled { "yes" } else { "paused" },
+            r.project_name.as_deref().unwrap_or("?"),
+            r.template_name.as_deref().unwrap_or("?"),
+            r.rule.cron,
+            last
+        );
+    }
+    Ok(())
+}
+
+fn automation_show(args: &AutomationTargetArgs) -> Result<(), CliError> {
+    let rule = automation_hub::get_rule(&args.target).map_err(CliError::ToolExecFailed)?;
+    let preview = automation_hub::preview_rule(&rule).ok();
+    if args.json {
+        let out = serde_json::json!({
+            "rule": rule,
+            "preview": preview,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        return Ok(());
+    }
+    println!("ID:       {}", rule.id);
+    println!("Name:     {}", rule.name);
+    println!("Enabled:  {}", rule.enabled);
+    println!("Project:  {}", rule.project_id);
+    println!("Template: {}", rule.template_id);
+    println!("Mode:     {:?}", rule.mode);
+    println!("Cron:     {} ({})", rule.cron, rule.timezone);
+    println!("Timeout:  {}s", rule.timeout_secs);
+    println!("Conflict: {:?}", rule.conflict_policy);
+    if let Some(p) = preview {
+        println!("Preview:  {}", p);
+    }
+    println!("Payload:  {}", rule.payload);
+    Ok(())
+}
+
+fn automation_create(args: &AutomationCreateArgs) -> Result<(), CliError> {
+    let mode = parse_automation_mode(&args.mode)?;
+    let conflict = parse_conflict_policy(&args.conflict)?;
+    let created = automation_hub::create_rule(AutomationRuleInput {
+        id: args.id.clone(),
+        name: args.name.clone(),
+        description: args.description.clone(),
+        enabled: Some(args.enable),
+        project_id: args.project.clone(),
+        template_id: args.template.clone(),
+        mode: Some(mode),
+        payload: args.prompt.clone(),
+        cron: args.cron.clone(),
+        timezone: Some(args.timezone.clone()),
+        timeout_secs: Some(args.timeout),
+        conflict_policy: Some(conflict),
+        notify_on_success: Some(!args.no_success_notify),
+        retain_runs: Some(args.retain),
+    })
+    .map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&created).unwrap());
+    } else {
+        println!(
+            "Created automation '{}' (id={}, enabled={})",
+            created.name, created.id, created.enabled
+        );
+    }
+    Ok(())
+}
+
+fn automation_update(args: &AutomationUpdateArgs) -> Result<(), CliError> {
+    let prev = automation_hub::get_rule(&args.target).map_err(CliError::ToolExecFailed)?;
+    let mode = match args.mode.as_deref() {
+        Some(m) => Some(parse_automation_mode(m)?),
+        None => Some(prev.mode),
+    };
+    let conflict = match args.conflict.as_deref() {
+        Some(c) => Some(parse_conflict_policy(c)?),
+        None => Some(prev.conflict_policy),
+    };
+    let updated = automation_hub::upsert_rule(AutomationRuleInput {
+        id: Some(prev.id.clone()),
+        name: args.name.clone().unwrap_or(prev.name),
+        description: args.description.clone().or(prev.description),
+        enabled: Some(prev.enabled),
+        project_id: args.project.clone().unwrap_or(prev.project_id),
+        template_id: args.template.clone().unwrap_or(prev.template_id),
+        mode,
+        payload: args.prompt.clone().unwrap_or(prev.payload),
+        cron: args.cron.clone().unwrap_or(prev.cron),
+        timezone: Some(args.timezone.clone().unwrap_or(prev.timezone)),
+        timeout_secs: Some(args.timeout.unwrap_or(prev.timeout_secs)),
+        conflict_policy: conflict,
+        notify_on_success: Some(args.notify_on_success.unwrap_or(prev.notify_on_success)),
+        retain_runs: Some(args.retain.unwrap_or(prev.retain_runs)),
+    })
+    .map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&updated).unwrap());
+    } else {
+        println!("Updated automation '{}'", updated.id);
+    }
+    Ok(())
+}
+
+fn automation_rm(args: &AutomationRmArgs) -> Result<(), CliError> {
+    let removed = automation_hub::delete_rule(&args.target, args.purge_runs)
+        .map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "removed": removed })).unwrap()
+        );
+    } else if removed {
+        println!("Removed automation '{}'", args.target);
+    } else {
+        println!("Automation '{}' not found", args.target);
+    }
+    Ok(())
+}
+
+fn automation_toggle(args: &AutomationTargetArgs, enabled: bool) -> Result<(), CliError> {
+    let rule = automation_hub::set_rule_enabled(&args.target, enabled)
+        .map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&rule).unwrap());
+    } else {
+        println!(
+            "Automation '{}' {}",
+            rule.id,
+            if enabled { "enabled" } else { "paused" }
+        );
+    }
+    Ok(())
+}
+
+fn automation_set_global_paused(paused: bool, as_json: bool) -> Result<(), CliError> {
+    let state = automation_hub::set_global_paused(paused).map_err(CliError::ToolExecFailed)?;
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "global_paused": state })).unwrap()
+        );
+    } else {
+        println!("Automations global_paused={}", state);
+    }
+    Ok(())
+}
+
+fn automation_run(args: &AutomationRunArgs) -> Result<(), CliError> {
+    let rule = automation_hub::get_rule(&args.target).map_err(CliError::ToolExecFailed)?;
+    let run = automation_hub::execute_rule_sync(
+        &rule,
+        "cli",
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        None::<fn(&std::process::Child)>,
+    )
+    .map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&run).unwrap());
+    } else {
+        println!(
+            "Run {} finished: status={:?} exit_code={:?} artifact={}",
+            run.id, run.status, run.exit_code, run.has_artifact
+        );
+        if !run.summary.is_empty() {
+            println!("Summary: {}", run.summary);
+        }
+    }
+    if run.status != automation_hub::AutomationRunStatus::Success {
+        process::exit(if run.status == automation_hub::AutomationRunStatus::Blocked {
+            2
+        } else {
+            1
+        });
+    }
+    Ok(())
+}
+
+fn automation_runs(args: &AutomationTargetArgs) -> Result<(), CliError> {
+    let rule = automation_hub::get_rule(&args.target).map_err(CliError::ToolExecFailed)?;
+    let runs = automation_hub::load_runs(&rule.id).map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&runs).unwrap());
+        return Ok(());
+    }
+    if runs.is_empty() {
+        println!("(no runs)");
+        return Ok(());
+    }
+    for r in runs {
+        println!(
+            "{}  {:<10}  trigger={}  exit={:?}  artifact={}  {}",
+            r.id,
+            format!("{:?}", r.status),
+            r.trigger,
+            r.exit_code,
+            r.has_artifact,
+            r.started_at
+        );
+    }
+    Ok(())
+}
+
+fn automation_artifact(args: &AutomationArtifactArgs) -> Result<(), CliError> {
+    let rule = automation_hub::get_rule(&args.target).map_err(CliError::ToolExecFailed)?;
+    let art = automation_hub::read_run_artifact(&rule.id, args.run_id.as_deref())
+        .map_err(CliError::ToolExecFailed)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&art).unwrap());
+        return Ok(());
+    }
+    println!("Run: {} ({})", art.run_id, art.run_dir);
+    if let Some(md) = art.result_md {
+        println!("\n--- result.md ---\n{}", md);
+    }
+    if !art.output_log.is_empty() {
+        println!("\n--- output.log ---\n{}", art.output_log);
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -1702,6 +2136,7 @@ fn main() {
                 Some(AppCommand::McpHub(a)) => cmd_mcp_hub(&a),
                 Some(AppCommand::SkillHub(a)) => cmd_skill_hub(&a),
                 Some(AppCommand::PluginHub(a)) => cmd_plugin_hub(&a),
+                Some(AppCommand::Automation(a)) => cmd_automation(&a),
                 #[cfg(debug_assertions)]
                 Some(AppCommand::MockRun(a)) => cmd_mock_run(&a).map(|_| ()),
                 None => {
@@ -1723,7 +2158,7 @@ fn main() {
                 process::exit(0);
             }
             // 如果第一个参数是已知子命令（但参数解析失败，例如缺少必填参数），直接打印错误信息
-            let known_subcommands = ["list", "search", "tool", "project", "env", "template", "mcp-hub", "skill-hub", "plugin-hub"];
+            let known_subcommands = ["list", "search", "tool", "project", "env", "template", "mcp-hub", "skill-hub", "plugin-hub", "automation"];
             if known_subcommands.contains(&args[1].as_str()) {
                 eprintln!("{}", e.render());
                 process::exit(1);

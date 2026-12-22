@@ -66,6 +66,8 @@ interface Props {
 	onShellBorderWidthChange?: (width: string) => void;
 	hermesEnabled?: boolean;
 	onHermesEnabledChange?: (enabled: boolean) => void;
+	automationsEnabled?: boolean;
+	onAutomationsEnabledChange?: (enabled: boolean) => void;
 }
 
 const PRESETS = [
@@ -211,6 +213,8 @@ export default function GeneralSettingsTab({
 	onShellBorderWidthChange,
 	hermesEnabled = false,
 	onHermesEnabledChange,
+	automationsEnabled = true,
+	onAutomationsEnabledChange,
 }: Props) {
 	const { t, language, setLanguage } = useI18n();
 	const toast = useToast();
@@ -777,6 +781,18 @@ export default function GeneralSettingsTab({
 								{ value: "center", label: t("settings.projectAlign.center") },
 							]}
 							onChange={(val) => onProjectColumnAlignChange(val)}
+						/>
+					</div>
+
+					<div className="settings-row">
+						<div className="settings-row-info">
+							<div className="settings-row-title">{t("nav.automations")}</div>
+							<div className="settings-row-desc">{t("settings.navSwitch.automationsDesc")}</div>
+						</div>
+						<SettingsSwitch
+							checked={automationsEnabled}
+							onClick={() => onAutomationsEnabledChange?.(!automationsEnabled)}
+							ariaLabel={t("nav.automations")}
 						/>
 					</div>
 

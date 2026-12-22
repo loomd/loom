@@ -80,7 +80,7 @@ description: Loom 智能扩展中转站运维指南。在 ~/.loom 目录内通�
 ## 核心原则
 
 1. **严禁直接手改各 Agent 原生配置文件**（如 `~/.config/opencode/opencode.json`、`~/.zcode/cli/setting.json`、`~/.minimax/mcp.json`、`~/.gemini/config/mcp_config.json`）或手动篡改 `*-ledger.json` 台账；一切增删改查、收集与扇出同步必须通过 `loom` CLI 完成。
-2. **先验证 CLI 可用**：执行 `loom --version` 确认可用；若提示找不到命令，检查 `$HOME/.loom/bin` 是否在 `PATH` 中。
+2. **先验证 CLI 可用与来源**：在当前工作区直接执行 `loom --version`（勿盲目绕过配置路径或硬编码其他环境目录）；若提示找不到命令或行为异常，用 `Get-Command loom`（Windows）或 `which loom`（macOS/Linux）确认命中来源是否与当前 Loom 实例一致（Dev 模式下应命中 `target/debug/loom.exe`）。
 3. **PowerShell 参数防展开提醒（Windows 必读）**：向 `--env` 或 `--header` 传递 `$LOOM:KEY` 引用时，**必须使用单引号包裹**（例如 `--env 'TAVILY_API_KEY=$LOOM:TAVILY_API_KEY'`），防止 PowerShell 将 `$LOOM:` 展开为空字符串；连字符参数值必须使用等号语法（如 `--arg=-y`）。
 
 ---
@@ -164,15 +164,79 @@ Plugin 将强关联的 MCP 与 Skill 组织为统一能力包（`./plugins.json`
     )
 }
 
+/// 生成 `~/.loom/.agents/skills/loom-automation/SKILL.md`：自动化工作区专属创建与运维 Skill。
+pub fn get_loom_automation_skill_content() -> String {
+    format!(
+        r#"---
+name: loom-automation
+version: {ver}
+description: Loom 定时自动化任务（Automations）创建与运维指南。在 ~/.loom 目录内通过 loom automation CLI 创建绑定特定项目与 Agent 模板的无人值守任务，默认暂停供人工核对后启用。
+---
+
+# Loom 定时自动化（`~/.loom`）运维指南
+
+当前工作区 `~/.loom` 是 Loom 自动化中转站，规则真身位于 `./automations.json`，运行历史与交付产物位于 `./automations/<id>/runs/<run-id>/`。
+
+## 核心原则
+
+1. **严禁直接手改 `./automations.json` 或 `./automations/*/runs.json`**；一切增删改查、启停与试跑必须通过 `loom automation` CLI 完成。
+2. **安全默认**：通过 `loom automation create` 创建的新规则默认处于 `enabled: false`（暂停状态），创建完成后请先向用户复述「名称 / 项目 / 绑定模板 / Cron / 时区 / 模式 / 超时」，并询问是否需要立即试跑验证（`loom automation run <id>`）或由用户在右侧面板人工核对后开启。
+3. **显式绑定模板**：跨环境/跨权限任务（如内网禅道走模板 A、外网 GitHub 走模板 B）必须明确查询并绑定用户已注册的 `project` 与 `template`，严禁臆造名称或绑定未知扫描工具。
+4. **交付产物约定**：每个任务执行时会自动注入 `LOOM_RUN_DIR` 环境变量；提示词可要求将最终 Markdown 报告写入该目录下的 `result.md`，方便右侧面板直接预览。
+5. **Windows 参数提醒**：执行 PowerShell 命令时，若提示词或命令包含 `$VAR` / `$LOOM_RUN_DIR`，务必用单引号或正确转义防止提前展开；多行提示词建议先写临时文件或简化为单行。
+6. **CLI 来源与同源配置**：在当前工作区直接执行 `loom`（不要绕过当前终端继承的 `LOOM_CONFIG_PATH` / `LOOM_HOME_DIR`）；若命令缺失或子命令异常，先运行 `Get-Command loom` / `which loom` 确认调用来源。
+
+## 标准创建流程（自然语言 -> 规则）
+
+1. **先查现有项目、模板与规则**（严禁猜测 ID 或名称）：
+   - `loom project list --json`
+   - `loom template list --json`
+   - `loom automation list --json`
+2. **澄清缺失关键信息**（若用户已说明则直接进入下一步）：
+   - 绑定哪个项目（`--project`）
+   - 绑定哪个 Agent 模板（`--template`，注意核对目标 CLI 是否支持 `agent_prompt` 无头模式：`agy`、`opencode`、`zcode`、`mcode`、`traecli`；非白名单工具请使用 `--mode command`）
+   - 执行周期（5 段 Cron 或 `@hourly` / `@daily` / `@weekly`）与时区（默认 `Local`，或 `Asia/Shanghai` / `UTC`）
+   - 执行模式：`agent_prompt`（模板 + 无头提示词）或 `command`（纯脚本命令，适合确定性拉取数据）
+   - 超时上限（秒，默认 `600`）与冲突策略（`skip` 或 `replace`，默认 `skip`）
+3. **创建规则（默认暂停）**：
+   - Agent 提示词模式：
+     `loom automation create --name "禅道晚间巡检" --project "<项目ID或名>" --template "<模板ID或名>" --mode agent_prompt --cron "0 20 * * *" --timezone "Asia/Shanghai" --timeout 600 --prompt "检查今日新增禅道问题单并输出优先级汇总到 result.md" --json`
+   - 纯命令模式：
+     `loom automation create --name "GitHub 问题拉取" --project "<项目ID或名>" --template "<模板ID或名>" --mode command --cron "0 21 * * *" --timezone "Local" --timeout 180 --prompt "gh issue list --state open > %LOOM_RUN_DIR%\\result.md" --json`
+4. **试跑与核查**：
+   - 立即试跑一次：`loom automation run <id> --json`
+   - 查看最近运行记录：`loom automation runs <id> --json`
+   - 查看产物与完整日志：`loom automation artifact <id> --json`
+   - 若返回 `status: "blocked"`，代表无人值守时命中权限拦截或需要审批，提醒用户检查 `output.log` 并确认对应 Agent 的权限配置。
+
+## 常用运维命令
+
+- 查看全部规则与下次执行时间：`loom automation list --json`
+- 查看单条规则与解析后命令预览：`loom automation show <id> --json`
+- 启用 / 停用规则：`loom automation enable <id>` / `loom automation disable <id>`
+- 全局暂停 / 恢复调度：`loom automation pause-all` / `loom automation resume-all`
+- 更新规则：`loom automation update <id> [--name ...] [--cron ...] [--template ...] [--prompt ...] [--timeout ...]`
+- 删除规则：`loom automation rm <id> [--purge-runs]`
+
+## 仅在 Loom 运行期间调度
+
+自动化调度器随 Loom 桌面应用（含最小化到系统托盘）运行，不会修改系统计划任务或 crontab；应用重启时默认不补跑已错过的历史触发时刻。
+"#,
+        ver = LOOM_SKILL_VERSION
+    )
+}
+
 /// 生成 `~/.loom/AGENTS.md`：兼容不自动扫描 `.agents/skills` 的 CLI Agent 的入口指引。
 pub fn get_loom_hub_agents_md_content() -> String {
     format!(
         r#"<!-- loom-version: {} -->
-# Loom 智能扩展中转站（~/.loom）
+# Loom 工作区（~/.loom）
 
-本目录是 Loom 的跨 Agent MCP 与全局 Skill 中转站工作区。
+本目录是 Loom 的全局智能扩展与本地自动化工作区。
 
 - 当用户要求新增、修改、排查、测活、收集或同步 **MCP 服务**、**全局 Skill** 或 **Plugin 组合插件** 时，**请先阅读 `./.agents/skills/loom-hub/SKILL.md`** 并严格按其中的 `loom mcp-hub` / `loom skill-hub` / `loom plugin-hub` SOP 执行。
+- 当用户要求用自然语言创建、修改、启用、停用、试跑或排查 **定时自动化任务（Automations）** 时，**请先阅读 `./.agents/skills/loom-automation/SKILL.md`** 并严格按其中的 `loom automation` SOP 执行；严禁直接手改 `automations.json`。
+- 在当前工作区请直接执行 `loom`（保持继承 `LOOM_CONFIG_PATH` / `LOOM_HOME_DIR`，不要硬编码切换环境）；如遇命令缺失或异常，先用 `Get-Command loom` / `which loom` 核实来源。
 - 严禁直接修改各 Agent 的原生配置文件（如 `opencode.json`、`setting.json`、`mcp_config.json`、`mcp.json`）或手改 `*-ledger.json` 台账文件。
 - 涉及密钥或敏感环境变量时，优先使用 `loom env list --json` / `loom env set` 收纳，并在中转站以 `'$LOOM:VAR_NAME'` 引用（PowerShell 中务必使用单引号包裹）。
 "#,
@@ -281,22 +345,40 @@ pub fn inject_loom_skills() -> Result<usize, String> {
     Ok(injected_count)
 }
 
-/// 向指定 `loom_home` 目录（如 `~/.loom`）注入工作区级 `loom-hub` Skill 与 `AGENTS.md` 双层指引，
-/// 并确保 `skills/` 真身目录就绪。支持版本升级与 `user-override: true` 保护。
+fn should_write_workspace_doc(file_path: &Path, required_marker: &str) -> bool {
+    if should_write_versioned(file_path) {
+        return true;
+    }
+    fs::read_to_string(file_path)
+        .map(|c| !c.contains("user-override: true") && !c.contains(required_marker))
+        .unwrap_or(false)
+}
+
+/// 向指定 `loom_home` 目录（如 `~/.loom` 或 Dev 模式 `~/.loom-dev`）注入工作区级 `loom-hub` / `loom-automation` Skill 与 `AGENTS.md` 双层指引，
+/// 并确保 `skills/` 与 `automations/` 真身目录就绪。支持版本升级与 `user-override: true` 保护。
 pub fn inject_loom_hub_workspace_at(loom_home: &Path) -> Result<usize, String> {
     fs::create_dir_all(loom_home.join("skills")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(loom_home.join("automations")).map_err(|e| e.to_string())?;
     let skill_dir = loom_home.join(".agents").join("skills").join("loom-hub");
     fs::create_dir_all(&skill_dir).map_err(|e| e.to_string())?;
+    let auto_skill_dir = loom_home.join(".agents").join("skills").join("loom-automation");
+    fs::create_dir_all(&auto_skill_dir).map_err(|e| e.to_string())?;
 
     let mut written = 0usize;
     let skill_file = skill_dir.join("SKILL.md");
-    if should_write_versioned(&skill_file) {
+    if should_write_workspace_doc(&skill_file, "Get-Command loom") {
         fs::write(&skill_file, get_loom_hub_skill_content()).map_err(|e| e.to_string())?;
         written += 1;
     }
 
+    let auto_skill_file = auto_skill_dir.join("SKILL.md");
+    if should_write_workspace_doc(&auto_skill_file, "Get-Command loom") {
+        fs::write(&auto_skill_file, get_loom_automation_skill_content()).map_err(|e| e.to_string())?;
+        written += 1;
+    }
+
     let agents_file = loom_home.join("AGENTS.md");
-    if should_write_versioned(&agents_file) {
+    if should_write_workspace_doc(&agents_file, "Get-Command loom") {
         fs::write(&agents_file, get_loom_hub_agents_md_content()).map_err(|e| e.to_string())?;
         written += 1;
     }
@@ -339,32 +421,40 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&base);
 
-        // 1) 首次注入写入 SKILL.md 与 AGENTS.md 并创建 skills/ 目录。
+        // 1) 首次注入写入 loom-hub SKILL.md、loom-automation SKILL.md 与 AGENTS.md，并创建 skills/ 与 automations/ 目录。
         let n1 = inject_loom_hub_workspace_at(&base).unwrap();
-        assert_eq!(n1, 2);
+        assert_eq!(n1, 3);
         let skill_md = base.join(".agents").join("skills").join("loom-hub").join("SKILL.md");
+        let auto_skill_md = base.join(".agents").join("skills").join("loom-automation").join("SKILL.md");
         let agents_md = base.join("AGENTS.md");
         assert!(skill_md.is_file());
+        assert!(auto_skill_md.is_file());
         assert!(agents_md.is_file());
         assert!(base.join("skills").is_dir());
+        assert!(base.join("automations").is_dir());
+        assert!(fs::read_to_string(&agents_md).unwrap().contains("loom-automation"));
 
         // 2) 同版本幂等跳过。
         let n2 = inject_loom_hub_workspace_at(&base).unwrap();
         assert_eq!(n2, 0);
 
-        // 3) 低版本自动升级。
+        // 3) 低版本自动升级（含旧版 AGENTS.md 缺少 loom-automation 指引）。
         fs::write(&skill_md, "---\nname: loom-hub\nversion: 0.0.1\n---\nold").unwrap();
+        fs::write(&auto_skill_md, "---\nname: loom-automation\nversion: 0.0.1\n---\nold").unwrap();
         fs::write(&agents_md, "<!-- loom-version: 0.0.1 -->\nold").unwrap();
         let n3 = inject_loom_hub_workspace_at(&base).unwrap();
-        assert_eq!(n3, 2);
+        assert_eq!(n3, 3);
         assert!(fs::read_to_string(&skill_md).unwrap().contains("loom mcp-hub probe"));
+        assert!(fs::read_to_string(&auto_skill_md).unwrap().contains("loom automation create"));
 
         // 4) user-override: true 保护不被覆盖。
         fs::write(&skill_md, "---\nname: loom-hub\nversion: 0.0.1\nuser-override: true\n---\ncustom").unwrap();
+        fs::write(&auto_skill_md, "---\nname: loom-automation\nversion: 0.0.1\nuser-override: true\n---\ncustom").unwrap();
         fs::write(&agents_md, "<!-- loom-version: 0.0.1 -->\n<!-- user-override: true -->\ncustom").unwrap();
         let n4 = inject_loom_hub_workspace_at(&base).unwrap();
         assert_eq!(n4, 0);
         assert!(fs::read_to_string(&skill_md).unwrap().contains("custom"));
+        assert!(fs::read_to_string(&auto_skill_md).unwrap().contains("custom"));
         assert!(fs::read_to_string(&agents_md).unwrap().contains("custom"));
 
         let _ = fs::remove_dir_all(&base);

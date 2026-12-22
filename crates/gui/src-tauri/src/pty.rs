@@ -400,15 +400,16 @@ fn build_command_line(
 fn fresh_path_value() -> Option<String> {
     use loom_core::storage::manager::registry_path_entries;
     let mut segments: Vec<String> = Vec::new();
-    // 优先前置注入 ~/.loom/bin（以及 dev 模式的 target/debug 目录），确保终端内可直接调用 `loom` CLI。
-    if let Some(bin) = loom_core::cli_install::loom_bin_dir() {
-        segments.push(bin.to_string_lossy().to_string());
-    }
+    // Dev 模式下优先前置 current_exe 所在目录（target/debug），确保命中同源码构建的 loom.exe，
+    // 再追加全局 ~/.loom/bin 作为兜底，避免误调用旧版已安装 CLI。
     #[cfg(debug_assertions)]
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             segments.push(dir.to_string_lossy().to_string());
         }
+    }
+    if let Some(bin) = loom_core::cli_install::loom_bin_dir() {
+        segments.push(bin.to_string_lossy().to_string());
     }
     segments.extend(registry_path_entries());
     if let Ok(path_val) = std::env::var("PATH") {
@@ -456,6 +457,24 @@ pub fn spawn_pty_session(
             } else {
                 merged_envs.insert(key.clone(), val.clone());
             }
+        }
+    }
+    // 透传当前 GUI 同源的 LOOM_CONFIG_PATH（以及 Dev 模式的 LOOM_HOME_DIR），
+    // 确保终端内调用任意 loom 二进制都与当前界面读写同一份配置与 Hub。
+    if !merged_envs.keys().any(|k| k.eq_ignore_ascii_case("LOOM_CONFIG_PATH")) {
+        let cfg_path = loom_core::storage::manager::get_config_path();
+        merged_envs.insert(
+            "LOOM_CONFIG_PATH".to_string(),
+            cfg_path.to_string_lossy().to_string(),
+        );
+    }
+    #[cfg(debug_assertions)]
+    if !merged_envs.keys().any(|k| k.eq_ignore_ascii_case("LOOM_HOME_DIR")) {
+        if let Some(home_dir) = loom_core::cli_install::loom_home_dir() {
+            merged_envs.insert(
+                "LOOM_HOME_DIR".to_string(),
+                home_dir.to_string_lossy().to_string(),
+            );
         }
     }
 

@@ -1,5 +1,5 @@
 ---
-status: planned
+status: archived
 created: 2026-12-09
 priority: medium
 tags:
@@ -10,12 +10,17 @@ tags:
 - agent
 parent: 084-next-evolution-roadmap
 created_at: 2026-12-09T16:03:46.949345200Z
-updated_at: 2026-12-09T16:03:46.949345200Z
+updated_at: 2026-12-22T07:51:01.765819600Z
+transitions:
+- status: archived
+  at: 2026-12-22T07:51:01.765819600Z
 ---
 
 # 基于 CLI 与 MCP 的跨终端 Agent 协同编排
 
 ## Overview
+> 状态说明：本方向已通过「MCP + Skill」方案在 Loom 壳子外跑通（不强依赖 GUI IPC、Named Pipe 或主从 PTY 控制面），因此本 Spec 归档保留作架构决策记录，不再在 Loom 壳子内重复实现。
+
 为了在不牺牲原生 PTY 终端兼容性、不绑定各家私有流式协议的前提下实现类似 Coordinator → Worker 的多模型协作能力，本 Spec 规划通过 `loom` CLI 与轻量本地 MCP 接口，让项目内的主控 Agent 能够按预设环境模板派生、观测并收口同一项目下的其他 Agent 终端会话。
 
 ## Requirements

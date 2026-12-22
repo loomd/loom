@@ -40,9 +40,12 @@ import {
 	getBottomPanelEnabled, setBottomPanelEnabled as apiSetBottomPanelEnabled,
 	getRightSidebarWidth, setRightSidebarWidth as apiSetRightSidebarWidth,
 	getOpenProjectWindows,
+	automationHubOverview,
+	automationSetFeatureEnabled,
 } from "./api";
 import HermesPage from "./pages/HermesPage";
 import McpSkillConsolePage from "./pages/McpSkillConsolePage";
+import AutomationsPage from "./pages/AutomationsPage";
 import { listen } from "@tauri-apps/api/event";
 import type { Template, AgentNotificationPayload, Page } from "./types";
 import { projectPathKey } from "./utils";
@@ -223,6 +226,12 @@ function App() {
 		let unlisten: (() => void) | undefined;
 		listen<AgentNotificationPayload>("agent-notification-activate", (e) => {
 			const payload = e.payload;
+			if (payload?.pty_session_id?.startsWith("automation:")) {
+				const id = payload.pty_session_id.slice("automation:".length);
+				setPage("automations");
+				window.dispatchEvent(new CustomEvent("loom-focus-automation", { detail: { id } }));
+				return;
+			}
 			if (!payload?.project_root) return;
 
 			const wanted = projectPathKey(payload.project_root);
@@ -257,6 +266,11 @@ function App() {
 		const saved = safeGetItem("loom_hermes_enabled");
 		return saved === "true";
 	});
+	const [automationsEnabled, setAutomationsEnabled] = useState<boolean>(() => {
+		const saved = safeGetItem("loom_automations_enabled");
+		return saved !== "false";
+	});
+	const [automationAttentionCount, setAutomationAttentionCount] = useState<number>(0);
 	const [rightPanelEnabled, setRightPanelEnabled] = useState<boolean>(() => {
 		const saved = safeGetItem("loom_right_panel_enabled");
 		if (saved !== null) return saved === "true";
@@ -338,6 +352,30 @@ function App() {
 	useEffect(() => {
 		safeSetItem("loom_hermes_enabled", hermesEnabled.toString());
 	}, [hermesEnabled]);
+	useEffect(() => {
+		safeSetItem("loom_automations_enabled", automationsEnabled.toString());
+	}, [automationsEnabled]);
+	useEffect(() => {
+		let cancelled = false;
+		const syncFeatureFlag = () => {
+			automationHubOverview()
+				.then((ov) => {
+					if (!cancelled && ov && typeof ov.feature_enabled === "boolean") {
+						setAutomationsEnabled(ov.feature_enabled);
+					}
+				})
+				.catch(() => {});
+		};
+		syncFeatureFlag();
+		let unlisten: (() => void) | undefined;
+		listen("automations-changed", syncFeatureFlag).then((fn) => {
+			unlisten = fn;
+		});
+		return () => {
+			cancelled = true;
+			unlisten?.();
+		};
+	}, []);
 	useEffect(() => {
 		safeSetItem("loom_right_panel_enabled", rightPanelEnabled.toString());
 		apiSetRightPanelEnabled(rightPanelEnabled).catch(() => {});
@@ -521,6 +559,15 @@ function App() {
 			setPage("workspace");
 		}
 	}, [page, setHermesEnabled, setPage]);
+
+	const handleAutomationsEnabledChange = useCallback((enabled: boolean) => {
+		setAutomationsEnabled(enabled);
+		safeSetItem("loom_automations_enabled", enabled.toString());
+		automationSetFeatureEnabled(enabled).catch(() => {});
+		if (!enabled && page === "automations") {
+			setPage("workspace");
+		}
+	}, [page, setPage]);
 
 	const handleFloatingSidebarEnabledChange = useCallback((enabled: boolean) => {
 		if (!enabled && !sidebarCollapseEnabled) {
@@ -744,7 +791,9 @@ function App() {
 						compositeStates={compositeStates}
 						onProjectSelect={navigateToPage}
 						onSettingsClick={() => setPage("settings")}
+						onAutomationsClick={automationsEnabled ? () => setPage("automations") : undefined}
 						onConsoleClick={() => setPage("console")}
+						automationAttentionCount={automationAttentionCount}
 						onHermesClick={() => setPage("hermes")}
 						hermesEnabled={hermesEnabled}
 						onAddClick={() => p.setShowModal(true)}
@@ -835,11 +884,18 @@ function App() {
 								onShellBorderWidthChange={handleShellBorderWidthChange}
 								hermesEnabled={hermesEnabled}
 								onHermesEnabledChange={handleHermesEnabledChange}
+								automationsEnabled={automationsEnabled}
+								onAutomationsEnabledChange={handleAutomationsEnabledChange}
 							/>
 						</div>
 						<div style={{ display: page === "hermes" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
 							<HermesPage projects={p.projects} active={page === "hermes"} defaultProjectId={p.selectedProjectId} isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} />
 						</div>
+						{automationsEnabled && (
+							<div style={{ display: page === "automations" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
+								<AutomationsPage active={page === "automations"} projects={p.projects} theme={theme.theme} fontSize={theme.terminalFontSize} fontFamily={theme.effectiveTerminalFontFamily} isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} onAttentionCountChange={setAutomationAttentionCount} />
+							</div>
+						)}
 						<div style={{ display: page === "console" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
 							<McpSkillConsolePage active={page === "console"} projects={p.projects} theme={theme.theme} fontSize={theme.terminalFontSize} fontFamily={theme.effectiveTerminalFontFamily} isSidebarCollapsed={actualCollapsed} onToggleSidebar={leftPanelEnabled ? () => setIsCollapsed(!isCollapsed) : undefined} />
 						</div>
@@ -857,7 +913,9 @@ function App() {
 							compositeStates={compositeStates}
 							onProjectSelect={navigateToPage}
 							onSettingsClick={() => setPage("settings")}
+							onAutomationsClick={automationsEnabled ? () => setPage("automations") : undefined}
 							onConsoleClick={() => setPage("console")}
+							automationAttentionCount={automationAttentionCount}
 							onHermesClick={() => setPage("hermes")}
 							hermesEnabled={hermesEnabled}
 							onAddClick={() => p.setShowModal(true)}
@@ -882,6 +940,7 @@ function App() {
 							onRegisterProject={() => p.setShowModal(true)}
 							onHeightChange={(h: number) => setBottomPanelHeight(h)}
 							page={page}
+							automationsEnabled={automationsEnabled}
 							userHeight={bottomPanelUserHeight}
 							onUserHeightChange={setBottomPanelUserHeight}
 						/>

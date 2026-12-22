@@ -12,14 +12,33 @@ fn cli_exe_name() -> String {
     "loom.exe".to_string()
 }
 
-/// `~/.loom` 根目录（Loom 存放 CLI 及相关数据的用户目录）
-pub fn loom_home_dir() -> Option<PathBuf> {
+/// 正式版 `~/.loom` 根目录（始终指向 Release 全局目录）
+pub fn loom_release_home_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".loom"))
 }
 
-/// `~/.loom/bin` 安装目录
+/// Loom 工作区 / Hub 根目录：
+/// 1. 优先读取非空环境变量 `LOOM_HOME_DIR`
+/// 2. Debug（Dev）模式下返回 `~/.loom-dev`（与 `LoomDev/loom.json` 隔离对应）
+/// 3. Release 模式下返回 `~/.loom`
+pub fn loom_home_dir() -> Option<PathBuf> {
+    if let Some(val) = std::env::var_os("LOOM_HOME_DIR") {
+        if !val.is_empty() {
+            return Some(PathBuf::from(val));
+        }
+    }
+    dirs::home_dir().map(|home| {
+        home.join(if cfg!(debug_assertions) {
+            ".loom-dev"
+        } else {
+            ".loom"
+        })
+    })
+}
+
+/// `~/.loom/bin` 全局安装目录（Release CLI 统一安装位置，Dev 不向此处注入）
 pub fn loom_bin_dir() -> Option<PathBuf> {
-    loom_home_dir().map(|dir| dir.join("bin"))
+    loom_release_home_dir().map(|dir| dir.join("bin"))
 }
 
 /// 安装后的 CLI 完整路径
@@ -67,17 +86,47 @@ pub fn get_loom_cli_status() -> CliInstallStatus {
     }
 }
 
-/// 执行 CLI 注入：比对版本 -> 需要时用内嵌字节覆盖 `~/.loom/bin/loom.exe` -> 注册用户 PATH。
-/// 版本一致时幂等跳过，返回当前状态。
+/// 计算二进制内容的 FNV-1a 64-bit 指纹（取前 12 位小写十六进制），
+/// 用于识别同版本号重新构建后的 `loom.exe` 变更。
+pub fn content_hash_12(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")[..12].to_string()
+}
+
+/// 生成写入 `.version` 的版本指纹：`<version>+<hash12>`。
+pub fn format_version_stamp(version: &str, embedded: &[u8]) -> String {
+    let trimmed = version.trim();
+    if trimmed.contains('+') {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}+{}", content_hash_12(embedded))
+    }
+}
+
+/// 执行 CLI 注入：比对 `<version>+<hash>` 指纹 -> 需要时原子覆盖 `~/.loom/bin/loom.exe` -> 注册用户 PATH。
+/// 版本与内容指纹均一致时幂等跳过，返回当前状态。
 pub fn install_loom_cli(embedded: &[u8], version: &str) -> Result<CliInstallStatus, String> {
+    let Some(bin_dir) = loom_bin_dir() else {
+        return Err(i18n::msg("cli_install.home_unresolved"));
+    };
+    install_loom_cli_at(&bin_dir, embedded, version, true)
+}
+
+fn install_loom_cli_at(
+    bin_dir: &Path,
+    embedded: &[u8],
+    version: &str,
+    register_path: bool,
+) -> Result<CliInstallStatus, String> {
     if embedded.is_empty() {
         return Err(i18n::msg("cli_install.not_embedded"));
     }
 
-    let Some(bin_dir) = loom_bin_dir() else {
-        return Err(i18n::msg("cli_install.home_unresolved"));
-    };
-    fs::create_dir_all(&bin_dir).map_err(|e| {
+    fs::create_dir_all(bin_dir).map_err(|e| {
         i18n::msgf(
             "cli_install.create_dir_failed",
             &[
@@ -88,25 +137,31 @@ pub fn install_loom_cli(embedded: &[u8], version: &str) -> Result<CliInstallStat
     })?;
 
     let dest = bin_dir.join(cli_exe_name());
+    let ver_file = bin_dir.join(".version");
+    let version_stamp = format_version_stamp(version, embedded);
 
-    // 版本比对：已安装且版本一致则跳过，否则执行安装/更新
+    // 版本+内容指纹比对：已安装且完全一致则跳过，否则执行安装/更新（兼容同版本号重发布）
     let up_to_date = dest.is_file()
-        && version_file()
-            .and_then(|p| fs::read_to_string(p).ok())
-            .map(|v| v.trim() == version)
+        && fs::read_to_string(&ver_file)
+            .ok()
+            .map(|v| v.trim() == version_stamp)
             .unwrap_or(false);
     if !up_to_date {
         write_cli(&dest, embedded)?;
-        write_version(&bin_dir, version)?;
+        write_version(bin_dir, &version_stamp)?;
     }
 
     #[cfg(target_os = "windows")]
-    add_to_user_path(&bin_dir)?;
+    if register_path {
+        add_to_user_path(bin_dir)?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = register_path;
 
     Ok(CliInstallStatus {
         installed: true,
-        version: version.to_string(),
-        bundled_version: version.to_string(),
+        version: version_stamp.clone(),
+        bundled_version: version_stamp,
         bin_dir: bin_dir.to_string_lossy().to_string(),
         cli_path: dest.to_string_lossy().to_string(),
         is_dev: cfg!(debug_assertions),
@@ -211,6 +266,8 @@ fn broadcast_env_change() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ENV_TEST_MUTEX;
+    use tempfile::TempDir;
 
     #[test]
     fn test_cli_exe_name() {
@@ -221,8 +278,66 @@ mod tests {
     fn test_installed_cli_path_under_home() {
         let path = installed_cli_path().expect("home dir should resolve");
         let comps: Vec<_> = path.components().map(|c| c.as_os_str()).collect();
-        assert!(comps.iter().any(|c| *c == std::ffi::OsStr::new(".loom")));
+        assert!(comps.iter().any(|c| {
+            *c == std::ffi::OsStr::new(".loom") || *c == std::ffi::OsStr::new(".loom-dev")
+        }));
         assert!(comps.iter().any(|c| *c == std::ffi::OsStr::new("bin")));
         assert_eq!(path.file_name().unwrap().to_string_lossy(), cli_exe_name());
+    }
+
+    #[test]
+    fn test_loom_home_dir_isolation_and_override() {
+        let _guard = ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = std::env::var_os("LOOM_HOME_DIR");
+        std::env::remove_var("LOOM_HOME_DIR");
+
+        let home = loom_home_dir().expect("home dir should resolve");
+        let expected_leaf = if cfg!(debug_assertions) {
+            ".loom-dev"
+        } else {
+            ".loom"
+        };
+        assert_eq!(home.file_name().unwrap().to_string_lossy(), expected_leaf);
+        assert_eq!(
+            loom_release_home_dir()
+                .expect("release home should resolve")
+                .file_name()
+                .unwrap()
+                .to_string_lossy(),
+            ".loom"
+        );
+
+        let tmp = TempDir::new().unwrap();
+        std::env::set_var("LOOM_HOME_DIR", tmp.path());
+        assert_eq!(loom_home_dir().unwrap(), tmp.path());
+
+        match saved {
+            Some(v) => std::env::set_var("LOOM_HOME_DIR", v),
+            None => std::env::remove_var("LOOM_HOME_DIR"),
+        }
+    }
+
+    #[test]
+    fn test_install_loom_cli_replaces_on_same_version_hash_change() {
+        let tmp = TempDir::new().unwrap();
+        let bin_dir = tmp.path().join("bin");
+
+        let s1 = install_loom_cli_at(&bin_dir, b"binary-v1", "0.9.14", false).unwrap();
+        assert!(s1.version.starts_with("0.9.14+"));
+        let dest = bin_dir.join(cli_exe_name());
+        assert_eq!(fs::read(&dest).unwrap(), b"binary-v1");
+
+        // 同版本同字节：幂等不重写
+        let s2 = install_loom_cli_at(&bin_dir, b"binary-v1", "0.9.14", false).unwrap();
+        assert_eq!(s2.version, s1.version);
+
+        // 同版本但二进制内容变化：必须覆盖替换并更新 .version 指纹
+        let s3 = install_loom_cli_at(&bin_dir, b"binary-v2-with-automation", "0.9.14", false).unwrap();
+        assert_ne!(s3.version, s1.version);
+        assert_eq!(fs::read(&dest).unwrap(), b"binary-v2-with-automation");
+        assert_eq!(
+            fs::read_to_string(bin_dir.join(".version")).unwrap().trim(),
+            s3.version
+        );
     }
 }

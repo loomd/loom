@@ -2267,6 +2267,7 @@ mod notification;
 mod crash_shield;
 mod whats_new;
 mod hermes;
+mod automation_scheduler;
 
 fn get_window_state_path() -> std::path::PathBuf {
     let mut path = cstore::get_config_path();
@@ -3019,6 +3020,178 @@ async fn plugin_hub_sync(
     .map_err(|e| e.to_string())?
 }
 
+// ---------------------------------------------------------------------------
+// Automations 中转站与进程内调度（spec 086）
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn automation_hub_overview(
+) -> Result<loom_core::automation_hub::AutomationHubOverview, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let running = automation_scheduler::running_rule_ids();
+        loom_core::automation_hub::build_overview(&running)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn automation_upsert(
+    app: tauri::AppHandle,
+    input: loom_core::automation_hub::AutomationRuleInput,
+) -> Result<loom_core::automation_hub::AutomationRule, String> {
+    let is_create = input
+        .id
+        .as_deref()
+        .map(|s| s.trim().is_empty())
+        .unwrap_or(true);
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        if is_create {
+            loom_core::automation_hub::create_rule(input)
+        } else {
+            loom_core::automation_hub::upsert_rule(input)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    automation_scheduler::emit_changed(&app);
+    Ok(saved)
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn automation_delete(
+    app: tauri::AppHandle,
+    id: String,
+    purgeRuns: bool,
+) -> Result<bool, String> {
+    automation_scheduler::cancel_rule_run(&id);
+    let removed = tauri::async_runtime::spawn_blocking(move || {
+        loom_core::automation_hub::delete_rule(&id, purgeRuns)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    automation_scheduler::emit_changed(&app);
+    Ok(removed)
+}
+
+#[tauri::command]
+async fn automation_set_enabled(
+    app: tauri::AppHandle,
+    id: String,
+    enabled: bool,
+) -> Result<loom_core::automation_hub::AutomationRule, String> {
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        loom_core::automation_hub::set_rule_enabled(&id, enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    automation_scheduler::emit_changed(&app);
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn automation_set_global_paused(
+    app: tauri::AppHandle,
+    paused: bool,
+) -> Result<bool, String> {
+    let state = tauri::async_runtime::spawn_blocking(move || {
+        loom_core::automation_hub::set_global_paused(paused)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    automation_scheduler::emit_changed(&app);
+    Ok(state)
+}
+
+#[tauri::command]
+async fn automation_set_feature_enabled(
+    app: tauri::AppHandle,
+    enabled: bool,
+) -> Result<bool, String> {
+    let state = tauri::async_runtime::spawn_blocking(move || {
+        loom_core::automation_hub::set_feature_enabled(enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    automation_scheduler::emit_changed(&app);
+    Ok(state)
+}
+
+#[tauri::command]
+async fn automation_run_now(app: tauri::AppHandle, id: String) -> Result<bool, String> {
+    let rule = tauri::async_runtime::spawn_blocking(move || {
+        loom_core::automation_hub::get_rule(&id)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    automation_scheduler::trigger_rule_async(app, rule, "manual")
+}
+
+#[tauri::command]
+fn automation_cancel_run(app: tauri::AppHandle, id: String) -> bool {
+    let cancelled = automation_scheduler::cancel_rule_run(&id);
+    if cancelled {
+        automation_scheduler::emit_changed(&app);
+    }
+    cancelled
+}
+
+#[tauri::command]
+async fn automation_list_runs(
+    id: String,
+) -> Result<Vec<loom_core::automation_hub::AutomationRun>, String> {
+    tauri::async_runtime::spawn_blocking(move || loom_core::automation_hub::load_runs(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn automation_read_artifact(
+    id: String,
+    runId: Option<String>,
+) -> Result<loom_core::automation_hub::AutomationArtifactView, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        loom_core::automation_hub::read_run_artifact(&id, runId.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+fn automation_open_run_dir(id: String, runId: Option<String>) -> Result<(), String> {
+    let art = loom_core::automation_hub::read_run_artifact(&id, runId.as_deref())?;
+    let target = std::path::PathBuf::from(&art.run_dir);
+    let root = loom_core::automation_hub::runs_root_dir(&id)?;
+    if !target.starts_with(&root) || !target.is_dir() {
+        return Err("运行产物目录不存在或超出受控范围".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Watch loom.json for external changes (e.g. the `loom` CLI adding/removing
 /// templates) and emit a `config-changed` event so the frontend can refresh
 /// the derive panel in real time. Uses OS-level file events (notify), no polling.
@@ -3086,6 +3259,7 @@ fn spawn_loom_hub_watcher(app_handle: tauri::AppHandle) {
     };
     let _ = std::fs::create_dir_all(&hub_dir);
     let skills_root = hub_dir.join("skills");
+    let automations_root = hub_dir.join("automations");
 
     std::thread::spawn(move || {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -3100,32 +3274,66 @@ fn spawn_loom_hub_watcher(app_handle: tauri::AppHandle) {
             eprintln!("[HubWatcher] failed to watch {:?}: {}", hub_dir, e);
             return;
         }
-        let mut last_emit = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        let mut last_hub_emit = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        let mut last_auto_emit = std::time::Instant::now() - std::time::Duration::from_secs(10);
         while let Ok(ev) = rx.recv() {
-            let is_target = match ev {
-                Ok(event) => event.paths.iter().any(|p| {
+            let (mut hub_hit, mut auto_hit) = (false, false);
+            if let Ok(event) = ev {
+                for p in &event.paths {
                     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
                     if name.ends_with(".tmp") || name.starts_with(".loom_tmp_") {
-                        return false;
+                        continue;
                     }
                     let is_hub_file = p.parent() == Some(hub_dir.as_path())
                         && matches!(
                             name,
                             "mcp.json" | "mcp-ledger.json" | "skill-hub.json" | "skill-ledger.json" | "plugins.json"
                         );
-                    is_hub_file || p.starts_with(&skills_root)
-                }),
-                Err(_) => false,
-            };
-            if !is_target {
+                    if is_hub_file || p.starts_with(&skills_root) {
+                        hub_hit = true;
+                    }
+                    let is_auto_file = p.parent() == Some(hub_dir.as_path()) && name == "automations.json";
+                    if is_auto_file || p.starts_with(&automations_root) {
+                        auto_hit = true;
+                    }
+                }
+            }
+            if !hub_hit && !auto_hit {
                 continue;
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
-            while rx.try_recv().is_ok() {}
-            if last_emit.elapsed() >= std::time::Duration::from_millis(400) {
-                last_emit = std::time::Instant::now();
-                use tauri::Emitter;
+            while let Ok(extra) = rx.try_recv() {
+                if let Ok(event) = extra {
+                    for p in &event.paths {
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        if name.ends_with(".tmp") || name.starts_with(".loom_tmp_") {
+                            continue;
+                        }
+                        if (p.parent() == Some(hub_dir.as_path())
+                            && matches!(
+                                name,
+                                "mcp.json" | "mcp-ledger.json" | "skill-hub.json" | "skill-ledger.json" | "plugins.json"
+                            ))
+                            || p.starts_with(&skills_root)
+                        {
+                            hub_hit = true;
+                        }
+                        if (p.parent() == Some(hub_dir.as_path()) && name == "automations.json")
+                            || p.starts_with(&automations_root)
+                        {
+                            auto_hit = true;
+                        }
+                    }
+                }
+            }
+            use tauri::Emitter;
+            if hub_hit && last_hub_emit.elapsed() >= std::time::Duration::from_millis(400) {
+                last_hub_emit = std::time::Instant::now();
                 let _ = app_handle.emit("hub-changed", ());
+            }
+            if auto_hit && last_auto_emit.elapsed() >= std::time::Duration::from_millis(400) {
+                last_auto_emit = std::time::Instant::now();
+                let _ = app_handle.emit(automation_scheduler::AUTOMATIONS_CHANGED_EVENT, ());
             }
         }
     });
@@ -3307,6 +3515,7 @@ fn main() {
             // removing templates) so the derive panel refreshes in real time.
             spawn_config_watcher(app.handle().clone());
             spawn_loom_hub_watcher(app.handle().clone());
+            automation_scheduler::start_scheduler(app.handle().clone());
 
             // Restore autostart setting from config after version update
             // The OS registry entry may be cleared during app update, but our config preserves the user's preference.
@@ -3630,6 +3839,17 @@ fn main() {
             plugin_hub_import_dir,
             plugin_hub_diff,
             plugin_hub_sync,
+            automation_hub_overview,
+            automation_upsert,
+            automation_delete,
+            automation_set_enabled,
+            automation_set_global_paused,
+            automation_set_feature_enabled,
+            automation_run_now,
+            automation_cancel_run,
+            automation_list_runs,
+            automation_read_artifact,
+            automation_open_run_dir,
             check_agent_latest_version,
             check_agent_updates,
             get_skipped_agent_versions,
@@ -3672,8 +3892,13 @@ fn main() {
             hermes::open_hermes_audit_dir,
             hermes::get_hermes_audit_records
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app_handle, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                automation_scheduler::shutdown_all_runs();
+            }
+        });
 }
 
 #[cfg(test)]

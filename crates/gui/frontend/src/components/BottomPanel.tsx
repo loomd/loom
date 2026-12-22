@@ -13,6 +13,7 @@ interface BottomPanelProps {
   onRegisterProject?: () => void;
   onHeightChange?: (height: number) => void;
   page?: Page;
+  automationsEnabled?: boolean;
   userHeight?: number | null;
   onUserHeightChange?: (h: number | null) => void;
 }
@@ -27,6 +28,7 @@ export default function BottomPanel({
   onRegisterProject,
   onHeightChange,
   page,
+  automationsEnabled = true,
   userHeight,
   onUserHeightChange,
 }: BottomPanelProps) {
@@ -236,6 +238,38 @@ export default function BottomPanel({
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
                 <line x1="12" y1="4" x2="12" y2="20"/>
                 <line x1="4" y1="12" x2="20" y2="12"/>
+              </svg>
+            </div>
+          )}
+          {onNavigate && automationsEnabled && (
+            <div
+              onClick={() => onNavigate("automations")}
+              style={{
+                flexShrink: 0,
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: "4px 6px",
+                height: "28px",
+                cursor: "pointer",
+                borderRadius: "6px",
+                background: page === "automations" ? "var(--accent-purple)" : "transparent",
+                color: page === "automations" ? "white" : "var(--text-secondary)",
+                transition: "background-color 0.15s ease",
+                border: "1px solid transparent",
+              }}
+              title={t("nav.automations")}
+              aria-label={t("nav.automations")}
+              onMouseEnter={(e) => {
+                if (page !== "automations") e.currentTarget.style.background = "var(--bg-elevated)";
+              }}
+              onMouseLeave={(e) => {
+                if (page !== "automations") e.currentTarget.style.background = "transparent";
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"/>
+                <path d="M12 7v5l3 2"/>
               </svg>
             </div>
           )}

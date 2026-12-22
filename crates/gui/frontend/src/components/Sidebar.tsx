@@ -18,7 +18,9 @@ interface SidebarProps {
 	onProjectSelect: (id: string, page: Page) => void;
 	onSettingsClick: () => void;
 	onHermesClick?: () => void;
+	onAutomationsClick?: () => void;
 	onConsoleClick?: () => void;
+	automationAttentionCount?: number;
 	hermesEnabled?: boolean;
 	onAddClick: () => void;
 	onDragStart: (e: React.DragEvent, index: number) => void;
@@ -42,7 +44,9 @@ export default function Sidebar({
 	onProjectSelect,
 	onSettingsClick,
 	onHermesClick,
+	onAutomationsClick,
 	onConsoleClick,
+	automationAttentionCount = 0,
 	hermesEnabled = false,
 	onAddClick,
 	onDragStart,
@@ -295,6 +299,44 @@ export default function Sidebar({
 							>
 								Hermes
 							</span>
+						</button>
+					)}
+					{onAutomationsClick && (
+						<button
+							className={`nav-item${page === "automations" ? " active" : ""}`}
+							onClick={onAutomationsClick}
+							style={{
+								width: "100%",
+								textAlign: "left",
+								border: "1px solid transparent",
+								cursor: "pointer",
+								display: "flex",
+								alignItems: "center",
+								gap: "8px",
+								padding: "8px 8px",
+								borderRadius: "var(--radius-sm)",
+								transition:
+									"opacity 0.2s ease, transform 0.2s ease, border-color 0.2s ease, background-color 0.2s ease",
+							}}
+						>
+							<span
+								style={{
+									overflow: "hidden",
+									textOverflow: "ellipsis",
+									whiteSpace: "nowrap",
+									flexGrow: 1,
+									fontWeight: 400,
+									display: "inline-flex",
+									alignItems: "center",
+									lineHeight: "1.2",
+									gap: "6px",
+								}}
+							>
+								{t("nav.automations")}
+							</span>
+							{automationAttentionCount > 0 && (
+								<span className="auto-nav-badge">{automationAttentionCount}</span>
+							)}
 						</button>
 					)}
 					{onConsoleClick && (
