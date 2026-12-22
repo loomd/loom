@@ -86,7 +86,8 @@ export const AgentHeader: React.FC<AgentHeaderProps> = ({
                     className="agent-cfg-inline-action"
                     onClick={() =>
                       onOpenTerminal?.(
-                        targetAgent === 'agy' ? 'agy update' : agentDiscovery.install_command,
+                        agentDiscovery.update_command ||
+                          (targetAgent === 'agy' ? 'agy update' : agentDiscovery.install_command),
                       )
                     }
                   >

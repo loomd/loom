@@ -20,6 +20,39 @@ pub struct AgentDiscoveryStatus {
     pub extra_config_paths: Vec<AgentConfigFile>,
     pub install_command: String,
     pub download_url: String,
+    #[serde(default)]
+    pub install_source: String,
+    #[serde(default)]
+    pub update_command: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct AgentUpdatePlan {
+    pub install_source: String,
+    pub display_command: String,
+    pub requires_npm: bool,
+    pub auto_update_supported: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AgentUpdateCheckItem {
+    pub name: String,
+    pub installed: bool,
+    pub current_version: Option<String>,
+    pub latest_version: Option<String>,
+    pub has_update: bool,
+    pub executable_path: Option<String>,
+    pub install_source: String,
+    pub update_command: String,
+    pub requires_npm: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AgentUpdateCheckReport {
+    pub agents: Vec<AgentUpdateCheckItem>,
+    pub npm_installed: bool,
+    pub checked_at: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -842,24 +875,16 @@ pub fn discover_agents() -> DiscoveryOverview {
     // 对内置白名单 Agent 并发执行 `--version`（失败回退 `version` 与静态文件探测），避免串行阻塞耗时。
     let (mcode_version, zcode_version, agy_version, opencode_version) = std::thread::scope(|s| {
         let mcode_h = s.spawn(|| {
-            mcode_path.as_deref().and_then(|p| {
-                detect_cli_version_by_command(p).or_else(|| detect_mcode_version(Some(p)))
-            })
+            mcode_path.as_deref().and_then(|p| detect_single_agent_version("mcode", Some(p)))
         });
         let zcode_h = s.spawn(|| {
-            zcode_path.as_deref().and_then(|p| {
-                detect_cli_version_by_command(p).or_else(|| detect_zcode_version(Some(p)))
-            })
+            zcode_path.as_deref().and_then(|p| detect_single_agent_version("zcode", Some(p)))
         });
         let agy_h = s.spawn(|| {
-            agy_path.as_deref().and_then(|p| {
-                detect_cli_version_by_command(p).or_else(|| detect_agy_version(Some(p)))
-            })
+            agy_path.as_deref().and_then(|p| detect_single_agent_version("agy", Some(p)))
         });
         let opencode_h = s.spawn(|| {
-            opencode_path.as_deref().and_then(|p| {
-                detect_cli_version_by_command(p).or_else(|| detect_opencode_version(Some(p)))
-            })
+            opencode_path.as_deref().and_then(|p| detect_single_agent_version("opencode", Some(p)))
         });
         (
             mcode_h.join().ok().flatten(),
@@ -870,6 +895,7 @@ pub fn discover_agents() -> DiscoveryOverview {
     });
 
     // 1. Mcode
+    let mcode_plan = detect_agent_update_plan("mcode", mcode_path.as_deref(), npm_installed);
     agents.push(AgentDiscoveryStatus {
         name: "mcode".to_string(),
         installed: mcode_path.is_some(),
@@ -879,9 +905,12 @@ pub fn discover_agents() -> DiscoveryOverview {
         extra_config_paths: Vec::new(),
         install_command: "irm https://filecdn.minimax.chat/public/install.ps1 | iex".to_string(),
         download_url: "https://www.minimaxi.com/".to_string(),
+        install_source: mcode_plan.install_source,
+        update_command: mcode_plan.display_command,
     });
 
     // 2. ZCode CLI (zcode-app-cli)
+    let zcode_plan = detect_agent_update_plan("zcode", zcode_path.as_deref(), npm_installed);
     agents.push(AgentDiscoveryStatus {
         name: "zcode".to_string(),
         installed: zcode_path.is_some(),
@@ -891,9 +920,12 @@ pub fn discover_agents() -> DiscoveryOverview {
         extra_config_paths: Vec::new(),
         install_command: "npm install -g zcode-app-cli@latest".to_string(),
         download_url: "https://www.npmjs.com/package/zcode-app-cli".to_string(),
+        install_source: zcode_plan.install_source,
+        update_command: zcode_plan.display_command,
     });
 
     // 3. Antigravity CLI (agy)
+    let agy_plan = detect_agent_update_plan("agy", agy_path.as_deref(), npm_installed);
     agents.push(AgentDiscoveryStatus {
         name: "agy".to_string(),
         installed: agy_path.is_some(),
@@ -913,9 +945,12 @@ pub fn discover_agents() -> DiscoveryOverview {
             "curl -fsSL https://antigravity.google/cli/install.sh | bash".to_string()
         },
         download_url: "https://antigravity.google/product/antigravity-cli".to_string(),
+        install_source: agy_plan.install_source,
+        update_command: agy_plan.display_command,
     });
 
     // 4. OpenCode
+    let opencode_plan = detect_agent_update_plan("opencode", opencode_path.as_deref(), npm_installed);
     agents.push(AgentDiscoveryStatus {
         name: "opencode".to_string(),
         installed: opencode_path.is_some(),
@@ -925,6 +960,8 @@ pub fn discover_agents() -> DiscoveryOverview {
         extra_config_paths: Vec::new(),
         install_command: "npm install -g opencode-ai".to_string(),
         download_url: "https://opencode.ai/docs/zh-cn".to_string(),
+        install_source: opencode_plan.install_source,
+        update_command: opencode_plan.display_command,
     });
 
     let node_install_command = "winget install OpenJS.NodeJS".to_string();
@@ -935,6 +972,337 @@ pub fn discover_agents() -> DiscoveryOverview {
         npm_path,
         node_install_command,
         node_download_url: "https://nodejs.org/".to_string(),
+    }
+}
+
+/// 探测单个内置白名单 Agent 的本地真实版本（优先命令行 `--version`/`version`，失败回退静态文件）。
+fn detect_single_agent_version(agent_name: &str, executable_path: Option<&str>) -> Option<String> {
+    let exe = executable_path?;
+    match agent_name.to_ascii_lowercase().as_str() {
+        "mcode" => detect_cli_version_by_command(exe).or_else(|| detect_mcode_version(Some(exe))),
+        "zcode" => detect_cli_version_by_command(exe).or_else(|| detect_zcode_version(Some(exe))),
+        "agy" => detect_cli_version_by_command(exe).or_else(|| detect_agy_version(Some(exe))),
+        "opencode" => {
+            detect_cli_version_by_command(exe).or_else(|| detect_opencode_version(Some(exe)))
+        }
+        _ => None,
+    }
+}
+
+/// 比较两个语义化版本号（支持 `v` 前缀、忽略 `+build` 元数据、支持 prerelease 标识符）。
+pub fn compare_semver(v1: &str, v2: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+
+    fn split_ver(raw: &str) -> (Vec<u64>, Vec<&str>) {
+        let trimmed = raw.trim();
+        let no_prefix = trimmed
+            .strip_prefix('v')
+            .or_else(|| trimmed.strip_prefix('V'))
+            .unwrap_or(trimmed);
+        let no_build = no_prefix.split('+').next().unwrap_or(no_prefix);
+        let (core_str, pre_str) = match no_build.find('-') {
+            Some(idx) => (&no_build[..idx], Some(&no_build[idx + 1..])),
+            None => (no_build, None),
+        };
+        let core: Vec<u64> = core_str
+            .split('.')
+            .map(|part| part.parse::<u64>().unwrap_or(0))
+            .collect();
+        let pre: Vec<&str> = pre_str
+            .map(|s| s.split('.').filter(|p| !p.is_empty()).collect())
+            .unwrap_or_default();
+        (core, pre)
+    }
+
+    let (core_a, pre_a) = split_ver(v1);
+    let (core_b, pre_b) = split_ver(v2);
+
+    let max_core = core_a.len().max(core_b.len());
+    for i in 0..max_core {
+        let a = core_a.get(i).copied().unwrap_or(0);
+        let b = core_b.get(i).copied().unwrap_or(0);
+        match a.cmp(&b) {
+            Ordering::Equal => continue,
+            other => return other,
+        }
+    }
+
+    match (pre_a.is_empty(), pre_b.is_empty()) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        (false, false) => {
+            let max_pre = pre_a.len().max(pre_b.len());
+            for i in 0..max_pre {
+                match (pre_a.get(i), pre_b.get(i)) {
+                    (None, Some(_)) => return Ordering::Less,
+                    (Some(_), None) => return Ordering::Greater,
+                    (Some(a), Some(b)) => {
+                        let a_num = a.parse::<u64>().ok();
+                        let b_num = b.parse::<u64>().ok();
+                        match (a_num, b_num) {
+                            (Some(na), Some(nb)) => {
+                                if na != nb {
+                                    return na.cmp(&nb);
+                                }
+                            }
+                            (Some(_), None) => return Ordering::Less,
+                            (None, Some(_)) => return Ordering::Greater,
+                            (None, None) => {
+                                if a != b {
+                                    return a.cmp(b);
+                                }
+                            }
+                        }
+                    }
+                    (None, None) => break,
+                }
+            }
+            Ordering::Equal
+        }
+    }
+}
+
+/// 归集可执行路径与其解析后的真实路径，用于静态判断安装来源。
+fn normalized_install_hints(executable_path: Option<&str>) -> Vec<String> {
+    let mut hints = Vec::new();
+    let Some(raw) = executable_path else {
+        return hints;
+    };
+    let lower_raw = raw.replace('\\', "/").to_ascii_lowercase();
+    hints.push(lower_raw);
+
+    let resolved_shim = resolve_scoop_shim(raw);
+    if resolved_shim != raw {
+        hints.push(resolved_shim.replace('\\', "/").to_ascii_lowercase());
+    }
+
+    let p = Path::new(raw);
+    if let Ok(canon) = fs::canonicalize(p) {
+        hints.push(canon.to_string_lossy().replace('\\', "/").to_ascii_lowercase());
+    }
+    hints
+}
+
+fn has_adjacent_npm_package(executable_path: Option<&str>, package_rel: &[&str]) -> bool {
+    let Some(raw) = executable_path else {
+        return false;
+    };
+    let exe_path = Path::new(raw);
+    let Some(parent) = exe_path.parent() else {
+        return false;
+    };
+    let mut rel_win = parent.join("node_modules");
+    for seg in package_rel {
+        rel_win = rel_win.join(seg);
+    }
+    if rel_win.join("package.json").is_file() {
+        return true;
+    }
+    if let Some(grandparent) = parent.parent() {
+        let mut rel_unix = grandparent.join("lib").join("node_modules");
+        for seg in package_rel {
+            rel_unix = rel_unix.join(seg);
+        }
+        if rel_unix.join("package.json").is_file() {
+            return true;
+        }
+    }
+    false
+}
+
+/// 判定是否为 Loom 内置允许检查与更新的固定白名单 Agent。
+pub fn is_supported_builtin_agent(agent_name: &str) -> bool {
+    matches!(
+        agent_name.trim().to_ascii_lowercase().as_str(),
+        "mcode" | "zcode" | "agy" | "opencode"
+    )
+}
+
+/// 根据内置白名单 Agent 名称及本地可执行文件路径，智能识别安装来源与推荐更新命令。
+pub fn detect_agent_update_plan(
+    agent_name: &str,
+    executable_path: Option<&str>,
+    _npm_installed: bool,
+) -> AgentUpdatePlan {
+    let lower = agent_name.trim().to_ascii_lowercase();
+    let hints = normalized_install_hints(executable_path);
+    let is_scoop = hints.iter().any(|h| h.contains("/scoop/") || h.contains("/.scoop/"));
+    let is_npm_dir = hints.iter().any(|h| {
+        h.contains("/node_modules/") || h.contains("/appdata/roaming/npm/") || h.contains("/.npm-global/")
+    });
+
+    match lower.as_str() {
+        "mcode" => {
+            if is_scoop {
+                AgentUpdatePlan {
+                    install_source: "scoop".to_string(),
+                    display_command: "scoop update mcode".to_string(),
+                    requires_npm: false,
+                    auto_update_supported: true,
+                }
+            } else if has_adjacent_npm_package(executable_path, &["@minimax-ai", "code"])
+                || (is_npm_dir && !hints.iter().any(|h| h.contains("/.minimax-code/")))
+            {
+                AgentUpdatePlan {
+                    install_source: "npm".to_string(),
+                    display_command: "npm install -g @minimax-ai/code@latest".to_string(),
+                    requires_npm: true,
+                    auto_update_supported: true,
+                }
+            } else {
+                let cmd = if cfg!(target_os = "windows") {
+                    "irm https://filecdn.minimax.chat/public/install.ps1 | iex"
+                } else {
+                    "curl -fsSL https://filecdn.minimax.chat/public/install.sh | bash"
+                };
+                AgentUpdatePlan {
+                    install_source: "official".to_string(),
+                    display_command: cmd.to_string(),
+                    requires_npm: false,
+                    auto_update_supported: true,
+                }
+            }
+        }
+        "zcode" => {
+            if is_scoop {
+                AgentUpdatePlan {
+                    install_source: "scoop".to_string(),
+                    display_command: "scoop update zcode".to_string(),
+                    requires_npm: false,
+                    auto_update_supported: true,
+                }
+            } else {
+                AgentUpdatePlan {
+                    install_source: "npm".to_string(),
+                    display_command: "npm install -g zcode-app-cli@latest".to_string(),
+                    requires_npm: true,
+                    auto_update_supported: true,
+                }
+            }
+        }
+        "agy" => {
+            if has_adjacent_npm_package(executable_path, &["@google", "antigravity-cli"])
+                || has_adjacent_npm_package(executable_path, &["antigravity-cli"])
+                || hints.iter().any(|h| {
+                    h.contains("/node_modules/@google/antigravity-cli/")
+                        || h.contains("/node_modules/antigravity-cli/")
+                })
+            {
+                AgentUpdatePlan {
+                    install_source: "npm".to_string(),
+                    display_command: "npm install -g @google/antigravity-cli@latest".to_string(),
+                    requires_npm: true,
+                    auto_update_supported: true,
+                }
+            } else {
+                // agy 具备自热更新能力（Scoop manifest 常滞后），优先使用官方自更新指令。
+                AgentUpdatePlan {
+                    install_source: "official".to_string(),
+                    display_command: "agy update".to_string(),
+                    requires_npm: false,
+                    auto_update_supported: true,
+                }
+            }
+        }
+        "opencode" => {
+            if is_scoop {
+                AgentUpdatePlan {
+                    install_source: "scoop".to_string(),
+                    display_command: "scoop update opencode".to_string(),
+                    requires_npm: false,
+                    auto_update_supported: true,
+                }
+            } else {
+                AgentUpdatePlan {
+                    install_source: "npm".to_string(),
+                    display_command: "npm install -g opencode-ai@latest".to_string(),
+                    requires_npm: true,
+                    auto_update_supported: true,
+                }
+            }
+        }
+        _ => AgentUpdatePlan {
+            install_source: "unknown".to_string(),
+            display_command: String::new(),
+            requires_npm: false,
+            auto_update_supported: false,
+        },
+    }
+}
+
+/// 并发智能检测全部内置白名单 Agent 的安装状态、本地版本与远端最新版本。
+/// 仅对已安装的 Agent 发起远端查询；单 Agent 网络失败时记录 error，不影响其它项。
+pub fn check_all_agent_updates() -> AgentUpdateCheckReport {
+    let overview = discover_agents();
+    let npm_installed = overview.npm_installed;
+
+    let items: Vec<AgentUpdateCheckItem> = std::thread::scope(|s| {
+        let handles: Vec<_> = overview
+            .agents
+            .into_iter()
+            .map(|agent| {
+                s.spawn(move || {
+                    let plan = detect_agent_update_plan(
+                        &agent.name,
+                        agent.executable_path.as_deref(),
+                        npm_installed,
+                    );
+                    if !agent.installed {
+                        return AgentUpdateCheckItem {
+                            name: agent.name,
+                            installed: false,
+                            current_version: None,
+                            latest_version: None,
+                            has_update: false,
+                            executable_path: None,
+                            install_source: plan.install_source,
+                            update_command: plan.display_command,
+                            requires_npm: plan.requires_npm,
+                            error: None,
+                        };
+                    }
+
+                    let (latest_version, error) = match fetch_agent_latest_version(&agent.name) {
+                        Ok(ver) => (Some(ver), None),
+                        Err(err) => (None, Some(err)),
+                    };
+
+                    let has_update = match (agent.version.as_deref(), latest_version.as_deref()) {
+                        (Some(cur), Some(latest)) => {
+                            compare_semver(cur, latest) == std::cmp::Ordering::Less
+                        }
+                        _ => false,
+                    };
+
+                    AgentUpdateCheckItem {
+                        name: agent.name,
+                        installed: true,
+                        current_version: agent.version,
+                        latest_version,
+                        has_update,
+                        executable_path: agent.executable_path,
+                        install_source: plan.install_source,
+                        update_command: plan.display_command,
+                        requires_npm: plan.requires_npm,
+                        error,
+                    }
+                })
+            })
+            .collect();
+
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
+
+    let checked_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    AgentUpdateCheckReport {
+        agents: items,
+        npm_installed,
+        checked_at,
     }
 }
 
@@ -2561,5 +2929,75 @@ mod tests {
 
         let found = check_executable_in_dirs("my_tool", &deduped);
         assert_eq!(found, Some(bin_file.to_string_lossy().to_string()));
+    }
+
+    #[test]
+    fn test_compare_semver_ordering() {
+        use std::cmp::Ordering;
+        assert_eq!(compare_semver("1.0.0", "1.0.0"), Ordering::Equal);
+        assert_eq!(compare_semver("v1.2.3", "1.2.3"), Ordering::Equal);
+        assert_eq!(compare_semver("1.2.3", "1.2.4"), Ordering::Less);
+        assert_eq!(compare_semver("1.10.0", "1.2.9"), Ordering::Greater);
+        assert_eq!(compare_semver("1.0.0-alpha.1", "1.0.0"), Ordering::Less);
+        assert_eq!(compare_semver("1.0.0-alpha.1", "1.0.0-alpha.2"), Ordering::Less);
+        assert_eq!(compare_semver("1.0.0-alpha", "1.0.0-beta"), Ordering::Less);
+        assert_eq!(compare_semver("1.0.0+build.1", "1.0.0+build.2"), Ordering::Equal);
+        assert_eq!(compare_semver("1.2.3.1", "1.2.3.2"), Ordering::Less);
+    }
+
+    #[test]
+    fn test_detect_agent_update_plan_sources() {
+        let npm_mcode = detect_agent_update_plan(
+            "mcode",
+            Some(r"C:\Users\dev\AppData\Roaming\npm\mcode.cmd"),
+            true,
+        );
+        assert_eq!(npm_mcode.install_source, "npm");
+        assert_eq!(npm_mcode.display_command, "npm install -g @minimax-ai/code@latest");
+        assert!(npm_mcode.requires_npm);
+
+        let official_mcode = detect_agent_update_plan(
+            "mcode",
+            Some(r"C:\Users\dev\.minimax-code\bin\mcode.exe"),
+            true,
+        );
+        assert_eq!(official_mcode.install_source, "official");
+        assert!(!official_mcode.requires_npm);
+
+        let scoop_opencode = detect_agent_update_plan(
+            "opencode",
+            Some(r"C:\Users\dev\scoop\shims\opencode.exe"),
+            true,
+        );
+        assert_eq!(scoop_opencode.install_source, "scoop");
+        assert_eq!(scoop_opencode.display_command, "scoop update opencode");
+
+        let npm_opencode = detect_agent_update_plan(
+            "opencode",
+            Some(r"C:\Users\dev\AppData\Roaming\npm\opencode.cmd"),
+            true,
+        );
+        assert_eq!(npm_opencode.install_source, "npm");
+        assert_eq!(npm_opencode.display_command, "npm install -g opencode-ai@latest");
+
+        let agy_scoop = detect_agent_update_plan(
+            "agy",
+            Some(r"C:\Users\dev\scoop\shims\agy.exe"),
+            true,
+        );
+        assert_eq!(agy_scoop.install_source, "official");
+        assert_eq!(agy_scoop.display_command, "agy update");
+
+        let agy_npm = detect_agent_update_plan(
+            "agy",
+            Some("/usr/local/lib/node_modules/@google/antigravity-cli/bin/agy"),
+            true,
+        );
+        assert_eq!(agy_npm.install_source, "npm");
+        assert_eq!(agy_npm.display_command, "npm install -g @google/antigravity-cli@latest");
+
+        let unknown = detect_agent_update_plan("claude", Some("/usr/bin/claude"), true);
+        assert_eq!(unknown.install_source, "unknown");
+        assert!(!unknown.auto_update_supported);
     }
 }

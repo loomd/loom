@@ -275,6 +275,7 @@ export default function GeneralSettingsTab({
 		try {
 			await setUpdateCheckInterval(interval);
 			setCheckInterval(interval);
+			window.dispatchEvent(new Event("loom-update-check-interval-changed"));
 		} catch (err) {
 			console.error("Failed to set update check interval:", err);
 		}
@@ -1059,6 +1060,20 @@ export default function GeneralSettingsTab({
 							]}
 							onChange={(val) => void handleChangeInterval(val)}
 						/>
+					</div>
+
+					<div className="settings-row">
+						<div className="settings-row-info">
+							<div className="settings-row-title">{t("settings.agentUpdate.title")}</div>
+							<div className="settings-row-desc">{t("settings.agentUpdate.desc")}</div>
+						</div>
+						<button
+							type="button"
+							className="settings-btn-flat"
+							onClick={() => window.dispatchEvent(new Event("loom-check-agent-updates"))}
+						>
+							{t("settings.agentUpdate.checkBtn")}
+						</button>
 					</div>
 				</div>
 			</section>

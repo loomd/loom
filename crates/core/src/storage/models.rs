@@ -370,6 +370,8 @@ pub struct LoomStorage {
     pub autostart: bool,
     #[serde(default)]
     pub skipped_version: Option<String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub skipped_agent_versions: HashMap<String, String>,
     #[serde(default)]
     pub last_version: Option<String>,
     #[serde(default = "default_update_check_interval")]
@@ -430,6 +432,7 @@ impl Default for LoomStorage {
             global_skills: Vec::new(),
             autostart: false,
             skipped_version: None,
+            skipped_agent_versions: HashMap::new(),
             last_version: None,
             update_check_interval: default_update_check_interval(),
             has_onboarded: default_has_onboarded(),

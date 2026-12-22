@@ -155,6 +155,27 @@ export interface SingleAgentDiscovery {
   extra_config_paths?: AgentConfigFile[];
   install_command: string;
   download_url: string;
+  install_source?: string;
+  update_command?: string;
+}
+
+export interface AgentUpdateCheckItem {
+  name: string;
+  installed: boolean;
+  current_version?: string | null;
+  latest_version?: string | null;
+  has_update: boolean;
+  executable_path?: string | null;
+  install_source: string;
+  update_command: string;
+  requires_npm: boolean;
+  error?: string | null;
+}
+
+export interface AgentUpdateCheckReport {
+  agents: AgentUpdateCheckItem[];
+  npm_installed: boolean;
+  checked_at: number;
 }
 
 export interface AgentDiscoveryStatus {

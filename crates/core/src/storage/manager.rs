@@ -2241,6 +2241,33 @@ pub fn set_skipped_version(version: Option<String>) -> Result<()> {
     Ok(())
 }
 
+pub fn get_skipped_agent_versions() -> Result<HashMap<String, String>> {
+    let config = load_config()?;
+    Ok(config.skipped_agent_versions.clone())
+}
+
+pub fn skip_agent_versions(entries: HashMap<String, String>) -> Result<HashMap<String, String>> {
+    let mut config = load_config()?;
+    for (agent, version) in entries {
+        let key = agent.trim().to_ascii_lowercase();
+        let ver = version.trim().to_string();
+        if !key.is_empty() && !ver.is_empty() {
+            config.skipped_agent_versions.insert(key, ver);
+        }
+    }
+    save_config(&config)?;
+    Ok(config.skipped_agent_versions.clone())
+}
+
+pub fn clear_skipped_agent_version(agent_name: &str) -> Result<HashMap<String, String>> {
+    let key = agent_name.trim().to_ascii_lowercase();
+    let mut config = load_config()?;
+    if config.skipped_agent_versions.remove(&key).is_some() {
+        save_config(&config)?;
+    }
+    Ok(config.skipped_agent_versions.clone())
+}
+
 pub fn get_last_version() -> Result<Option<String>> {
     let config = load_config()?;
     Ok(config.last_version.clone())

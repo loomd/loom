@@ -80,7 +80,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [injectingSkill, setInjectingSkill] = useState<boolean>(false);
   const [injectedPaths, setInjectedPaths] = useState<string[]>([]);
-  const [skillVersion, setSkillVersion] = useState<string>('0.9.13');
+  const [skillVersion, setSkillVersion] = useState<string>('0.9.14');
   const [cliStatus, setCliStatus] = useState<CliInstallStatus | null>(null);
   const [installingCli, setInstallingCli] = useState<boolean>(false);
 
@@ -377,9 +377,17 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
     const onRefresh = () => {
       loadPreviewData();
     };
+    const onVersionsUpdated = () => {
+      loadDiscovery();
+      checkLatestVersions();
+    };
     window.addEventListener('loom-refresh-data', onRefresh);
-    return () => window.removeEventListener('loom-refresh-data', onRefresh);
-  }, [loadPreviewData]);
+    window.addEventListener('loom-agent-versions-updated', onVersionsUpdated);
+    return () => {
+      window.removeEventListener('loom-refresh-data', onRefresh);
+      window.removeEventListener('loom-agent-versions-updated', onVersionsUpdated);
+    };
+  }, [loadPreviewData, loadDiscovery, checkLatestVersions]);
 
   const handleRefresh = async () => {
     setRefreshing(true);

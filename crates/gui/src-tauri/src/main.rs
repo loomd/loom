@@ -6,7 +6,12 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 const MIN_WINDOW_WIDTH: u32 = 800;
 const MIN_WINDOW_HEIGHT: u32 = 560;
 
-use loom_core::agent_config::{discover_agents, fetch_agent_latest_version, fetch_models, get_agent_config_path as core_get_agent_config_path, write_agy_config, write_mcode_config, write_opencode_config, write_zcode_config, DiscoveryOverview, FetchedModel};
+use loom_core::agent_config::{
+    check_all_agent_updates, discover_agents, fetch_agent_latest_version, fetch_models,
+    get_agent_config_path as core_get_agent_config_path, write_agy_config, write_mcode_config,
+    write_opencode_config, write_zcode_config, AgentUpdateCheckReport, DiscoveryOverview,
+    FetchedModel,
+};
 use loom_core::cli_install::{self as cli_install, CliInstallStatus};
 use loom_core::git::{check_git_status, pull_git_project as core_pull_git_project, GitProjectStatus, GitPullResult};
 use loom_core::skills::{get_existing_skill_paths, inject_loom_skills, LOOM_SKILL_VERSION};
@@ -2464,6 +2469,23 @@ async fn check_agent_latest_version(agent_name: Option<String>, agentName: Optio
 }
 
 #[tauri::command]
+async fn check_agent_updates() -> Result<AgentUpdateCheckReport, String> {
+    tauri::async_runtime::spawn_blocking(check_all_agent_updates)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_skipped_agent_versions() -> Result<HashMap<String, String>, String> {
+    cstore::get_skipped_agent_versions().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn skip_agent_versions(entries: HashMap<String, String>) -> Result<HashMap<String, String>, String> {
+    cstore::skip_agent_versions(entries).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 #[allow(non_snake_case)]
 async fn fetch_provider_models(
     base_url: Option<String>,
@@ -3609,6 +3631,9 @@ fn main() {
             plugin_hub_diff,
             plugin_hub_sync,
             check_agent_latest_version,
+            check_agent_updates,
+            get_skipped_agent_versions,
+            skip_agent_versions,
             fetch_provider_models,
             configure_opencode_provider,
             configure_mcode_provider,

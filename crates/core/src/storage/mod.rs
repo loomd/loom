@@ -13,6 +13,7 @@ pub use manager::{
     get_terminal_font_family, get_terminal_cjk_font_family,
     get_global_env_vars, get_language, get_onboarded_status,
     get_last_version, get_project_agents, get_project_skills, get_projects, get_skipped_version,
+    get_skipped_agent_versions, skip_agent_versions, clear_skipped_agent_version,
     get_templates, get_templates_for_cli, resolve_cli_id, get_theme, get_project_column_align, get_update_check_interval, set_project_column_align,
     set_update_check_interval, get_floating_sidebar_enabled, set_floating_sidebar_enabled,
     get_floating_sidebar_position, set_floating_sidebar_position,

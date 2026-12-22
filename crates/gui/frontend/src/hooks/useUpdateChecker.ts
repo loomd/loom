@@ -1,8 +1,13 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 
 export interface DownloadProgress {
 	status: "idle" | "downloading" | "preparing" | "complete" | "error";
 	percent: number;
+}
+
+export interface UseUpdateCheckerOptions {
+	/** 每次 Loom 触发更新检测（启动/定时/手动）时同步回调，用于统一调度关联检测（如 Agent 更新）。 */
+	onCheck?: (isManual: boolean) => void;
 }
 
 export function useUpdateChecker(
@@ -12,6 +17,7 @@ export function useUpdateChecker(
 		success: (msg: string) => void;
 		error: (msg: string) => void;
 	},
+	options?: UseUpdateCheckerOptions,
 ) {
 	const [updateInfo, setUpdateInfo] = useState<{
 		hasUpdate: boolean;
@@ -26,9 +32,21 @@ export function useUpdateChecker(
 		status: "idle" | "downloading" | "preparing" | "complete" | "error";
 		percent: number;
 	}>({ status: "idle", percent: 0 });
+	const [intervalVersion, setIntervalVersion] = useState(0);
+	const onCheckRef = useRef(options?.onCheck);
+
+	useEffect(() => {
+		onCheckRef.current = options?.onCheck;
+	}, [options?.onCheck]);
 
 	const performUpdateCheck = useCallback(
 		async (isManual: boolean = false) => {
+			// 在 Loom 自身检查之前非阻塞触发联动检测，避免 Loom 检查失败/离线/dev 提前返回时漏检
+			try {
+				onCheckRef.current?.(isManual);
+			} catch (err) {
+				console.error("Failed to trigger linked update check:", err);
+			}
 			try {
 				const { getVersion } = await import("@tauri-apps/api/app");
 				const { check } = await import("@tauri-apps/plugin-updater");
@@ -168,12 +186,22 @@ export function useUpdateChecker(
 	}, [performUpdateCheck]);
 
 	useEffect(() => {
+		const onIntervalChanged = () => setIntervalVersion((v) => v + 1);
+		window.addEventListener("loom-update-check-interval-changed", onIntervalChanged);
+		return () => {
+			window.removeEventListener("loom-update-check-interval-changed", onIntervalChanged);
+		};
+	}, []);
+
+	useEffect(() => {
+		let cancelled = false;
 		let intervalId: ReturnType<typeof setInterval> | null = null;
 
 		const setupInterval = async () => {
 			try {
 				const { getUpdateCheckInterval } = await import("../api");
 				const interval = await getUpdateCheckInterval();
+				if (cancelled) return;
 
 				let ms: number | null = null;
 				if (interval === "30min") {
@@ -195,9 +223,10 @@ export function useUpdateChecker(
 		setupInterval();
 
 		return () => {
+			cancelled = true;
 			if (intervalId) clearInterval(intervalId);
 		};
-	}, [performUpdateCheck]);
+	}, [performUpdateCheck, intervalVersion]);
 
 	return {
 		updateInfo,

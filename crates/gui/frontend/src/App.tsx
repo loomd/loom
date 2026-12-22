@@ -13,6 +13,7 @@ import TopPanel from "./components/TopPanel";
 import WindowControlButtons from "./components/WindowControlButtons";
 import UpdateToast from "./components/UpdateToast";
 import WhatsNewDialog from "./components/WhatsNewDialog";
+import AgentUpdateModal from "./components/AgentUpdateModal";
 import NewProjectModal from "./components/NewProjectModal";
 
 import SpawnAgentPanel from "./components/SpawnAgentPanel";
@@ -20,6 +21,7 @@ import BottomPanel from "./components/BottomPanel";
 import { useProjects } from "./hooks/useProjects";
 import { useTheme } from "./hooks/useTheme";
 import { useUpdateChecker } from "./hooks/useUpdateChecker";
+import { useAgentUpdateChecker } from "./hooks/useAgentUpdateChecker";
 import { useWhatsNew } from "./hooks/useWhatsNew";
 import { useProjectCompositeStates } from "./hooks/useProjectCompositeStates";
 import { markStartup } from "./startupTiming";
@@ -101,11 +103,47 @@ function App() {
 	const [page, setPage] = useState<Page>("workspace");
 	const p = useProjects(toast, t);
 	const theme = useTheme(toast);
-	const updater = useUpdateChecker(t, toast);
-	const { whatsNewState, dismissWhatsNew } = useWhatsNew();
-	const compositeStates = useProjectCompositeStates(p.projects);
-
 	const [openSubWindowProjectIds, setOpenSubWindowProjectIds] = useState<string[]>([]);
+
+	const handleOpenAgentUpdateTerminal = useCallback(
+		(cmd: string) => {
+			if (p.projects.length === 0) return;
+			const target =
+				p.projects.find(
+					(proj) => proj.id === p.selectedProjectId && !openSubWindowProjectIds.includes(proj.id),
+				) ??
+				p.projects.find((proj) => !openSubWindowProjectIds.includes(proj.id)) ??
+				p.projects[0];
+			if (!target) return;
+			setPage("workspace");
+			p.setSelectedProjectId(target.id);
+			// 等待工作区切回可见状态并挂载事件监听后再打开终端执行更新命令
+			requestAnimationFrame(() => {
+				requestAnimationFrame(() => {
+					window.dispatchEvent(new CustomEvent("loom-open-terminal-cmd", { detail: { cmd } }));
+				});
+			});
+		},
+		[openSubWindowProjectIds, p, setPage],
+	);
+
+	const { whatsNewState, dismissWhatsNew } = useWhatsNew();
+	const agentUpdater = useAgentUpdateChecker({
+		hasProjects: p.projects.length > 0,
+		isStandaloneProject,
+		suppressAutoModal: Boolean(whatsNewState?.show),
+		onOpenTerminal: handleOpenAgentUpdateTerminal,
+		t,
+		toast,
+	});
+	const updater = useUpdateChecker(t, toast, {
+		onCheck: isStandaloneProject
+			? undefined
+			: (isManual) => {
+					void agentUpdater.performCheck(isManual);
+				},
+	});
+	const compositeStates = useProjectCompositeStates(p.projects);
 
 	// 监听子窗口状态与初始化
 	useEffect(() => {
@@ -862,6 +900,15 @@ function App() {
 			)}
 			{whatsNewState?.show && (
 				<WhatsNewDialog entries={whatsNewState.entries} t={t} onClose={dismissWhatsNew} />
+			)}
+			{agentUpdater.showModal && (
+				<AgentUpdateModal
+					items={agentUpdater.modalItems}
+					npmInstalled={Boolean(agentUpdater.report?.npm_installed)}
+					onClose={agentUpdater.handleDismiss}
+					onSkip={(names) => void agentUpdater.handleSkipVersions(names)}
+					onUpdate={agentUpdater.handleStartUpdate}
+				/>
 			)}
 			{p.showModal && (
 				<NewProjectModal

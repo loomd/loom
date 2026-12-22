@@ -82,6 +82,7 @@ let original = AppConfig {
 		global_skills: Vec::new(),
 		autostart: false,
 		skipped_version: None,
+		skipped_agent_versions: HashMap::new(),
 		last_version: None,
 		update_check_interval: String::new(),
 		has_onboarded: false,
@@ -1012,5 +1013,30 @@ fn test_project_skills_scan_toggle_hub_flow_and_docs() {
         } else {
             std::env::remove_var("LOOM_SKILL_HUB_DIR");
         }
+    });
+}
+
+#[test]
+fn test_skipped_agent_versions_persistence() {
+    run_test_with_temp_config(|_config_path| {
+        let initial = super::manager::get_skipped_agent_versions().unwrap();
+        assert!(initial.is_empty());
+
+        let mut entries = HashMap::new();
+        entries.insert("MCode".to_string(), " 1.2.3 ".to_string());
+        entries.insert("opencode".to_string(), "0.5.0".to_string());
+        entries.insert("".to_string(), "9.9.9".to_string());
+        entries.insert("zcode".to_string(), "   ".to_string());
+        let saved = super::manager::skip_agent_versions(entries).unwrap();
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved.get("mcode").map(String::as_str), Some("1.2.3"));
+        assert_eq!(saved.get("opencode").map(String::as_str), Some("0.5.0"));
+
+        let reloaded = super::manager::get_skipped_agent_versions().unwrap();
+        assert_eq!(reloaded, saved);
+
+        let cleared = super::manager::clear_skipped_agent_version("MCODE").unwrap();
+        assert!(!cleared.contains_key("mcode"));
+        assert_eq!(cleared.get("opencode").map(String::as_str), Some("0.5.0"));
     });
 }

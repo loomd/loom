@@ -14,6 +14,7 @@ import type {
 	AgentDoc,
 	ScanResult,
 	AgentDiscoveryStatus,
+	AgentUpdateCheckReport,
 	FetchedModel,
 	PersistedTerminal,
 	AgentHistoryEntry,
@@ -522,6 +523,17 @@ export const getAgentConfigPath = (agentName: string): Promise<string> =>
 
 export const checkAgentLatestVersion = (agentName: string): Promise<string> =>
 	invoke("check_agent_latest_version", { agentName });
+
+export const checkAgentUpdates = (): Promise<AgentUpdateCheckReport> =>
+	invoke("check_agent_updates");
+
+export const getSkippedAgentVersions = (): Promise<Record<string, string>> =>
+	invoke("get_skipped_agent_versions");
+
+export const skipAgentVersions = (
+	entries: Record<string, string>,
+): Promise<Record<string, string>> =>
+	invoke("skip_agent_versions", { entries });
 
 export const fetchProviderModels = (
 	baseUrl: string,
