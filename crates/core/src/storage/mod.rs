@@ -9,7 +9,7 @@ pub use manager::{
     delete_ai_agent, delete_category, delete_cli_tool, delete_global_env_var,
     delete_project, delete_project_skill, rename_project, delete_template, delete_template_by_name,
     get_active_instances, get_active_instances_list, get_agent_skill_map, get_autostart_enabled,
-    get_categories, get_cli_tools, get_config_path, get_font_family, get_font_size, get_terminal_font_size,
+    get_categories, get_cli_tools, get_config_path, get_release_config_paths, get_font_family, get_font_size, get_terminal_font_size,
     get_terminal_font_family, get_terminal_cjk_font_family,
     get_global_env_vars, get_language, get_onboarded_status,
     get_last_version, get_project_agents, get_project_skills, get_projects, get_skipped_version,

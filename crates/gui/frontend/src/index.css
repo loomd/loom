@@ -4913,6 +4913,71 @@ body.theme-day .ext-store-cat-chip.active {
   box-shadow: none;
 }
 
+/* ─── Global Secrets Tab ──────────────────────────────────── */
+.modal.ext-console-modal.ext-secrets-modal {
+  background: var(--bg-modal);
+  border: 1px solid var(--border-mid);
+  box-shadow: none;
+}
+
+.ext-secrets-banner {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ext-secrets-banner-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 180px;
+  flex: 1;
+}
+
+.ext-secrets-banner-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ext-secrets-banner-title {
+  font-size: var(--fs-13);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.ext-secrets-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ext-secrets-search {
+  width: 180px;
+  height: 26px;
+  padding: 0 8px;
+  font-size: var(--fs-12);
+}
+
+.ext-secrets-key {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+}
+
+.ext-secrets-value {
+  letter-spacing: 0.04em;
+}
+
+.ext-secrets-value.is-revealed {
+  letter-spacing: normal;
+  color: var(--text-primary);
+}
+
+.ext-secrets-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .ext-modal-warn {
   padding: 8px 10px;
   border-radius: 5px;

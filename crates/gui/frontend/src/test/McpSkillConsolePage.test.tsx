@@ -1335,4 +1335,60 @@ describe("McpSkillConsolePage", () => {
       group: "Docs",
     });
   });
+
+  it("switches to Secrets tab after Plugin, switches primary add button, and manages global secrets", async () => {
+    const vars = [
+      { id: "g-1", key: "TAVILY_API_KEY", value: "tvly-1234567890", description: "MCP: Tavily" },
+    ];
+    const mockInvoke = vi.mocked(invoke);
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "get_global_env_vars") return Promise.resolve(vars);
+      if (cmd === "create_global_env_var") {
+        return Promise.resolve({ id: "g-2", key: "NEW_KEY", value: "val-999", description: "" });
+      }
+      if (cmd === "hub_overview") return Promise.resolve(mockHub);
+      if (cmd === "mcp_overview") return Promise.resolve(mockMcp);
+      if (cmd === "skills_overview") return Promise.resolve([]);
+      if (cmd === "skill_hub_overview") return Promise.resolve({ skills: [], hub_file: "", ledger_file: "" });
+      if (cmd === "plugin_hub_overview") return Promise.resolve({ plugins: [], hub_file: "", ledger_file: "" });
+      if (cmd === "get_cli_tools") return Promise.resolve([]);
+      if (cmd === "get_templates") return Promise.resolve([]);
+      if (cmd === "mcp_registry_get_settings") return Promise.resolve({ feeds: [], allow_http: false });
+      return Promise.resolve(null);
+    });
+
+    renderConsole(true);
+    await act(async () => {});
+
+    // Tab 应位于 Plugin 插件之后且文案为「密钥」
+    const pluginBtn = screen.getByRole("button", { name: "Plugin 插件" });
+    const secretsBtn = screen.getByRole("button", { name: "密钥" });
+    expect(pluginBtn.nextElementSibling).toBe(secretsBtn);
+
+    await act(async () => {
+      fireEvent.click(secretsBtn);
+    });
+
+    expect(screen.getByText("全局密钥库")).toBeTruthy();
+    expect(screen.getByText("TAVILY_API_KEY")).toBeTruthy();
+    expect(screen.getByText("tvl••••90")).toBeTruthy();
+    expect(screen.queryByText("tvly-1234567890")).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "新增密钥" }));
+    });
+    expect(screen.getByText("新增全局密钥")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("键名"), { target: { value: "NEW_KEY" } });
+    fireEvent.change(screen.getByLabelText("密钥值"), { target: { value: "val-999" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    });
+
+    expect(mockInvoke).toHaveBeenCalledWith("create_global_env_var", {
+      key: "NEW_KEY",
+      value: "val-999",
+      description: "",
+    });
+  });
 });

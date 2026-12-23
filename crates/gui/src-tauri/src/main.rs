@@ -3339,7 +3339,64 @@ fn spawn_loom_hub_watcher(app_handle: tauri::AppHandle) {
     });
 }
 
+fn normalize_path_for_compare(path: &std::path::Path) -> String {
+    let raw = std::fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .to_string();
+    #[cfg(target_os = "windows")]
+    {
+        raw.replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        raw.trim_end_matches('/').to_string()
+    }
+}
+
+fn should_strip_dev_inherited_path(val: &std::ffi::OsStr, blocked: &[std::path::PathBuf]) -> bool {
+    if val.is_empty() {
+        return false;
+    }
+    let candidate = normalize_path_for_compare(std::path::Path::new(val));
+    blocked
+        .iter()
+        .any(|p| normalize_path_for_compare(p) == candidate)
+}
+
+#[cfg(debug_assertions)]
+fn sanitize_dev_inherited_env() {
+    if std::env::var_os("TAURI_TEST_CMD").is_some() {
+        return;
+    }
+    let release_configs = cstore::get_release_config_paths();
+    if let Some(val) = std::env::var_os("LOOM_CONFIG_PATH") {
+        if should_strip_dev_inherited_path(&val, &release_configs) {
+            eprintln!(
+                "[Startup] ignoring inherited Release LOOM_CONFIG_PATH in dev build: {}",
+                val.to_string_lossy()
+            );
+            std::env::remove_var("LOOM_CONFIG_PATH");
+        }
+    }
+    if let Some(release_home) = loom_core::cli_install::loom_release_home_dir() {
+        if let Some(val) = std::env::var_os("LOOM_HOME_DIR") {
+            if should_strip_dev_inherited_path(&val, &[release_home]) {
+                eprintln!(
+                    "[Startup] ignoring inherited Release LOOM_HOME_DIR in dev build: {}",
+                    val.to_string_lossy()
+                );
+                std::env::remove_var("LOOM_HOME_DIR");
+            }
+        }
+    }
+}
+
 fn main() {
+    #[cfg(debug_assertions)]
+    sanitize_dev_inherited_env();
     #[cfg(all(debug_assertions, target_os = "windows"))]
     {
         if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
@@ -4009,5 +4066,37 @@ mod tests {
         assert!(is_invalid_or_minimized_geometry(false, 100, -32000, 800, 560));
         assert!(!is_invalid_or_minimized_geometry(false, 583, 162, 1857, 1069));
         assert!(!is_invalid_or_minimized_geometry(false, -1920, 0, 1920, 1080));
+    }
+
+    #[test]
+    fn test_should_strip_dev_inherited_path() {
+        let release_cfg = std::path::PathBuf::from(r"C:\Users\demo\AppData\Roaming\loom\Loom\config\loom.json");
+        let release_home = std::path::PathBuf::from(r"C:\Users\demo\.loom");
+
+        assert!(should_strip_dev_inherited_path(
+            std::ffi::OsStr::new(r"C:\Users\demo\AppData\Roaming\loom\Loom\config\loom.json"),
+            std::slice::from_ref(&release_cfg),
+        ));
+        #[cfg(target_os = "windows")]
+        assert!(should_strip_dev_inherited_path(
+            std::ffi::OsStr::new("c:/users/demo/appdata/roaming/loom/loom/config/loom.json"),
+            std::slice::from_ref(&release_cfg),
+        ));
+        assert!(!should_strip_dev_inherited_path(
+            std::ffi::OsStr::new(r"C:\Users\demo\AppData\Roaming\loom\LoomDev\config\loom.json"),
+            std::slice::from_ref(&release_cfg),
+        ));
+        assert!(!should_strip_dev_inherited_path(
+            std::ffi::OsStr::new(r"C:\Temp\custom_loom.json"),
+            std::slice::from_ref(&release_cfg),
+        ));
+        assert!(should_strip_dev_inherited_path(
+            std::ffi::OsStr::new(r"C:\Users\demo\.loom\"),
+            std::slice::from_ref(&release_home),
+        ));
+        assert!(!should_strip_dev_inherited_path(
+            std::ffi::OsStr::new(r"C:\Users\demo\.loom-dev"),
+            std::slice::from_ref(&release_home),
+        ));
     }
 }

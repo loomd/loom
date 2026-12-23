@@ -496,6 +496,20 @@ fn migrate_legacy_config(new_path: &Path) {
     }
 }
 
+/// 返回正式版（Release）可能使用的 `loom.json` 路径列表（用于 Dev 启动防串库校验）。
+pub fn get_release_config_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(proj_dirs) = directories::ProjectDirs::from("com", "loom", "Loom") {
+        let cfg = proj_dirs.config_dir().join("loom.json");
+        let local = proj_dirs.data_local_dir().join("loom.json");
+        paths.push(cfg.clone());
+        if local != cfg {
+            paths.push(local);
+        }
+    }
+    paths
+}
+
 pub fn get_config_path() -> PathBuf {
     if let Ok(p) = env::var("LOOM_CONFIG_PATH") {
         PathBuf::from(p)
