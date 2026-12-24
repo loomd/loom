@@ -3091,6 +3091,17 @@ async fn automation_set_enabled(
 }
 
 #[tauri::command]
+async fn automation_reorder(app: tauri::AppHandle, ids: Vec<String>) -> Result<(), String> {
+    let changed = tauri::async_runtime::spawn_blocking(move || loom_core::automation_hub::reorder_rules(ids))
+        .await
+        .map_err(|e| e.to_string())??;
+    if changed {
+        automation_scheduler::emit_changed(&app);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn automation_set_global_paused(
     app: tauri::AppHandle,
     paused: bool,
@@ -3900,6 +3911,7 @@ fn main() {
             automation_upsert,
             automation_delete,
             automation_set_enabled,
+            automation_reorder,
             automation_set_global_paused,
             automation_set_feature_enabled,
             automation_run_now,

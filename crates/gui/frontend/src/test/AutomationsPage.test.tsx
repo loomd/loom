@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, createEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { I18nProvider, translate } from "../I18nContext";
 import { ToastProvider } from "../ToastContext";
@@ -231,6 +231,127 @@ describe("AutomationsPage", () => {
           }),
         }),
       );
+    });
+  });
+
+  it("persists manual drag reorder of rule cards and guards child dragLeave", async () => {
+    const betaRule = {
+      ...overview.rules[0],
+      id: "beta-1",
+      name: "Beta Rule",
+      last_run: null,
+      is_running: false,
+    };
+    const twoRules: AutomationHubOverview = {
+      ...overview,
+      rules: [overview.rules[0], betaRule],
+    };
+    const baseImpl = mockInvoke.getMockImplementation();
+    mockInvoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "automation_hub_overview") return Promise.resolve(twoRules);
+      return baseImpl ? baseImpl(cmd, args) : Promise.resolve(null);
+    });
+
+    renderPage();
+    await waitFor(() => {
+      expect(screen.getByText("Beta Rule")).toBeInTheDocument();
+    });
+
+    const dragCard = screen.getByText("Zentao Nightly").closest(".auto-card") as HTMLElement;
+    const dropCard = screen.getByText("Beta Rule").closest(".auto-card") as HTMLElement;
+    const dropChild = screen.getByText("Beta Rule");
+    const dataTransfer = {
+      setData: vi.fn(),
+      getData: vi.fn().mockReturnValue("zentao-nightly"),
+      effectAllowed: "",
+      dropEffect: "",
+    } as unknown as DataTransfer;
+
+    // External dragOver without starting on a card must be ignored.
+    fireEvent.dragOver(dropCard, { dataTransfer });
+    expect(dropCard.className).not.toContain("is-drag-over");
+
+    fireEvent.dragStart(dragCard, { dataTransfer });
+    fireEvent.dragOver(dropCard, { dataTransfer });
+    expect(dropCard.className).toContain("is-drag-over-after");
+
+    // Moving across a child element inside the target card keeps the indicator active.
+    const leaveInside = createEvent.dragLeave(dropCard);
+    Object.defineProperty(leaveInside, "relatedTarget", { value: dropChild });
+    fireEvent(dropCard, leaveInside);
+    expect(dropCard.className).toContain("is-drag-over-after");
+
+    // Leaving the target card to an outside element clears the indicator.
+    const leaveOutside = createEvent.dragLeave(dropCard);
+    Object.defineProperty(leaveOutside, "relatedTarget", { value: dragCard });
+    fireEvent(dropCard, leaveOutside);
+    expect(dropCard.className).not.toContain("is-drag-over");
+
+    // Re-enter and drop.
+    fireEvent.dragOver(dropCard, { dataTransfer });
+    expect(dropCard.className).toContain("is-drag-over-after");
+    fireEvent.drop(dropCard, { dataTransfer });
+
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("automation_reorder", {
+        ids: ["beta-1", "zentao-nightly"],
+      });
+    });
+
+    const names = Array.from(document.querySelectorAll(".auto-card-name")).map((el) => el.textContent);
+    expect(names).toEqual(["Beta Rule", "Zentao Nightly"]);
+  });
+
+  it("rolls back order by refreshing overview when reorder fails", async () => {
+    const betaRule = {
+      ...overview.rules[0],
+      id: "beta-1",
+      name: "Beta Rule",
+      last_run: null,
+      is_running: false,
+    };
+    const twoRules: AutomationHubOverview = {
+      ...overview,
+      rules: [overview.rules[0], betaRule],
+    };
+    let overviewCalls = 0;
+    const baseImpl = mockInvoke.getMockImplementation();
+    mockInvoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "automation_hub_overview") {
+        overviewCalls += 1;
+        return Promise.resolve(twoRules);
+      }
+      if (cmd === "automation_reorder") {
+        return Promise.reject(new Error("disk read-only"));
+      }
+      return baseImpl ? baseImpl(cmd, args) : Promise.resolve(null);
+    });
+
+    renderPage();
+    await waitFor(() => {
+      expect(screen.getByText("Beta Rule")).toBeInTheDocument();
+    });
+    const callsBeforeDrop = overviewCalls;
+
+    const dragCard = screen.getByText("Zentao Nightly").closest(".auto-card") as HTMLElement;
+    const dropCard = screen.getByText("Beta Rule").closest(".auto-card") as HTMLElement;
+    const dataTransfer = {
+      setData: vi.fn(),
+      getData: vi.fn().mockReturnValue("zentao-nightly"),
+      effectAllowed: "",
+      dropEffect: "",
+    } as unknown as DataTransfer;
+
+    fireEvent.dragStart(dragCard, { dataTransfer });
+    fireEvent.dragOver(dropCard, { dataTransfer });
+    fireEvent.drop(dropCard, { dataTransfer });
+
+    await waitFor(() => {
+      expect(overviewCalls).toBeGreaterThan(callsBeforeDrop);
+    });
+    await waitFor(() => {
+      const names = Array.from(document.querySelectorAll(".auto-card-name")).map((el) => el.textContent);
+      expect(names).toEqual(["Zentao Nightly", "Beta Rule"]);
     });
   });
 });

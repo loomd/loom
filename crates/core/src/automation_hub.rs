@@ -1042,6 +1042,30 @@ pub fn set_rule_enabled(id_or_name: &str, enabled: bool) -> Result<AutomationRul
     Ok(cloned)
 }
 
+/// 按给定 ID 顺序重排自动化规则；未出现在列表中的规则保持原相对顺序追加在尾部。
+/// 返回实际是否发生了顺序变化（未变化时跳过写盘）。
+pub fn reorder_rules(ids: Vec<String>) -> Result<bool, String> {
+    let mut hub = load_hub_file()?;
+    let prev_ids: Vec<String> = hub.automations.iter().map(|r| r.id.clone()).collect();
+    let mut reordered = Vec::with_capacity(hub.automations.len());
+    for id in &ids {
+        if let Some(pos) = hub.automations.iter().position(|r| &r.id == id) {
+            reordered.push(hub.automations.remove(pos));
+        }
+    }
+    reordered.append(&mut hub.automations);
+    let changed = reordered
+        .iter()
+        .map(|r| r.id.as_str())
+        .ne(prev_ids.iter().map(String::as_str));
+    if !changed {
+        return Ok(false);
+    }
+    hub.automations = reordered;
+    save_hub_file(&hub)?;
+    Ok(true)
+}
+
 pub fn set_global_paused(paused: bool) -> Result<bool, String> {
     let mut hub = load_hub_file()?;
     hub.global_paused = paused;
@@ -2098,6 +2122,62 @@ mod tests {
         assert!(ov_off.rules[0].next_run_at.is_none());
         assert!(set_feature_enabled(true).unwrap());
         assert!(delete_rule(&created.id, true).unwrap());
+
+        std::env::remove_var("LOOM_AUTOMATION_HUB_DIR");
+        std::env::remove_var("LOOM_CONFIG_PATH");
+    }
+
+    #[test]
+    fn test_reorder_rules() {
+        let _guard = ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = TempDir::new().unwrap();
+        let cfg_path = tmp.path().join("loom.json");
+        let hub_dir = tmp.path().join("hub");
+        let proj_dir = tmp.path().join("project");
+        fs::create_dir_all(&proj_dir).unwrap();
+        std::env::set_var("LOOM_CONFIG_PATH", &cfg_path);
+        std::env::set_var("LOOM_AUTOMATION_HUB_DIR", &hub_dir);
+
+        let mut cfg = LoomStorage::default();
+        cfg.cli_tools.push(sample_tool("cli-1", "agy", "agy"));
+        cfg.templates.push(sample_template("tpl-1", "cli-1", "Tpl"));
+        cfg.projects.push(sample_project("proj-1", "Demo", &proj_dir));
+        fs::write(&cfg_path, serde_json::to_string_pretty(&cfg).unwrap()).unwrap();
+
+        for name in ["alpha", "beta", "gamma"] {
+            create_rule(AutomationRuleInput {
+                id: None,
+                name: name.to_string(),
+                description: None,
+                enabled: Some(false),
+                project_id: "proj-1".to_string(),
+                template_id: "tpl-1".to_string(),
+                mode: Some(AutomationMode::Command),
+                payload: "echo hi".to_string(),
+                cron: "0 21 * * *".to_string(),
+                timezone: Some("UTC".to_string()),
+                timeout_secs: Some(30),
+                conflict_policy: None,
+                notify_on_success: None,
+                retain_runs: None,
+            })
+            .unwrap();
+        }
+        assert_eq!(
+            build_overview(&[]).unwrap().rules.iter().map(|r| r.rule.name.as_str()).collect::<Vec<_>>(),
+            ["alpha", "beta", "gamma"]
+        );
+
+        // Move gamma to the front; unknown ids ignored, missing ids kept at tail.
+        assert!(reorder_rules(vec!["gamma".to_string(), "ghost".to_string(), "alpha".to_string()]).unwrap());
+        assert_eq!(
+            build_overview(&[]).unwrap().rules.iter().map(|r| r.rule.name.as_str()).collect::<Vec<_>>(),
+            ["gamma", "alpha", "beta"]
+        );
+
+        // No-op reorder skips write and returns false.
+        assert!(!reorder_rules(vec!["gamma".to_string(), "alpha".to_string(), "beta".to_string()]).unwrap());
+        assert!(!reorder_rules(vec!["ghost".to_string()]).unwrap());
 
         std::env::remove_var("LOOM_AUTOMATION_HUB_DIR");
         std::env::remove_var("LOOM_CONFIG_PATH");

@@ -16,6 +16,7 @@ import {
   automationListRuns,
   automationOpenRunDir,
   automationReadArtifact,
+  automationReorder,
   automationRunNow,
   automationSetEnabled,
   automationSetGlobalPaused,
@@ -170,6 +171,8 @@ export default function AutomationsPage({
   const [overview, setOverview] = useState<AutomationHubOverview | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [armedDelete, setArmedDelete] = useState<string | null>(null);
+  const [dragRuleId, setDragRuleId] = useState<string | null>(null);
+  const [dragOverState, setDragOverState] = useState<{ id: string; position: 'before' | 'after' } | null>(null);
 
   // Narrow-screen split pane sizing (mirrors McpSkillConsolePage)
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -609,6 +612,68 @@ export default function AutomationsPage({
     }
   };
 
+  const handleRuleDragStart = useCallback((e: React.DragEvent, id: string) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, textarea, select')) {
+      e.preventDefault();
+      return;
+    }
+    setDragRuleId(id);
+    setDragOverState(null);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', id);
+  }, []);
+
+  const handleRuleDragOver = useCallback((e: React.DragEvent, id: string) => {
+    if (!dragRuleId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragRuleId === id) {
+      setDragOverState((prev) => (prev ? null : prev));
+      return;
+    }
+    const current = overview?.rules ?? [];
+    const from = current.findIndex((r) => r.id === dragRuleId);
+    const to = current.findIndex((r) => r.id === id);
+    if (from < 0 || to < 0) return;
+    const position: 'before' | 'after' = from < to ? 'after' : 'before';
+    setDragOverState((prev) =>
+      prev && prev.id === id && prev.position === position ? prev : { id, position },
+    );
+  }, [dragRuleId, overview]);
+
+  const handleRuleDragLeave = useCallback((e: React.DragEvent, id: string) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setDragOverState((prev) => (prev?.id === id ? null : prev));
+  }, []);
+
+  const handleRuleDrop = useCallback(async (e: React.DragEvent, targetId: string) => {
+    e.preventDefault();
+    const sourceId = dragRuleId || e.dataTransfer.getData('text/plain');
+    setDragRuleId(null);
+    setDragOverState(null);
+    if (!sourceId || sourceId === targetId) return;
+    const current = overview?.rules ?? [];
+    const from = current.findIndex((r) => r.id === sourceId);
+    const to = current.findIndex((r) => r.id === targetId);
+    if (from < 0 || to < 0 || from === to) return;
+    const next = [...current];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    if (overview) setOverview({ ...overview, rules: next });
+    try {
+      await automationReorder(next.map((r) => r.id));
+    } catch (err) {
+      toast.error(String(err));
+      await loadOverview(false);
+    }
+  }, [dragRuleId, loadOverview, overview, toast]);
+
+  const handleRuleDragEnd = useCallback(() => {
+    setDragRuleId(null);
+    setDragOverState(null);
+  }, []);
+
   const rules = overview?.rules ?? [];
 
   return (
@@ -860,169 +925,214 @@ export default function AutomationsPage({
                     const durationText = rule.last_run?.duration_ms != null
                       ? formatDuration(rule.last_run.duration_ms)
                       : null;
+                    const cardToneClass = rule.is_running
+                      ? 'is-running'
+                      : !rule.enabled
+                        ? 'is-paused'
+                        : lastStatus === 'failed' || lastStatus === 'timeout' || lastStatus === 'blocked'
+                          ? 'is-attention'
+                          : 'is-healthy';
+                    const dragOverClass =
+                      dragOverState?.id === rule.id && dragRuleId !== rule.id
+                        ? `is-drag-over-${dragOverState.position}`
+                        : '';
                     return (
-                      <article key={rule.id} className={`auto-card ${rule.enabled ? '' : 'is-paused'}`}>
-                        <div className="auto-card-head">
-                          <div className="auto-card-title-row">
-                            <span className="auto-card-name">{rule.name}</span>
-                            <span className={`auto-state-dot-wrap ${rule.enabled ? 'is-enabled' : ''}`}>
-                              <span className="auto-state-dot" aria-hidden="true" />
-                              <span>{rule.enabled ? t('auto.status.enabled') : t('auto.status.paused')}</span>
-                            </span>
-                          </div>
-                          <div className="auto-card-actions">
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={rule.enabled}
-                              aria-label={rule.enabled ? t('auto.btn.pause') : t('auto.btn.enable')}
-                              title={rule.enabled ? t('auto.btn.pause') : t('auto.btn.enable')}
-                              className={`auto-switch ${rule.enabled ? 'is-on' : ''}`}
-                              onClick={() => void handleToggleRule(rule)}
-                            >
-                              <span className="auto-switch-thumb" />
-                            </button>
-                            {rule.is_running ? (
-                              <button
-                                type="button"
-                                className="auto-btn auto-btn-xs auto-btn-running"
-                                onClick={() => void handleCancelRun(rule)}
-                              >
-                                <svg width="9" height="9" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-                                  <rect x="2" y="2" width="8" height="8" rx="1.5" />
-                                </svg>
-                                <span>{t('auto.btn.cancelRun')}</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="auto-btn auto-btn-xs"
-                                onClick={() => void handleRunNow(rule)}
-                              >
-                                <svg width="9" height="9" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-                                  <path d="M3 1.8l7 4.2-7 4.2z" />
-                                </svg>
-                                <span>{t('auto.btn.runNow')}</span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="auto-btn auto-btn-xs"
-                              onClick={() => void openDrawer(rule)}
-                            >
-                              {t('auto.btn.artifact')}
-                            </button>
-                            <button
-                              type="button"
-                              className="auto-icon-btn"
-                              title={t('auto.btn.edit')}
-                              aria-label={t('auto.btn.edit')}
-                              onClick={() => openEditModal(rule)}
-                            >
-                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M12 20h9" />
-                                <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4z" />
-                              </svg>
-                            </button>
-                            {armedDelete === rule.id ? (
-                              <button
-                                type="button"
-                                className="auto-btn auto-btn-xs auto-btn-danger"
-                                onClick={() => void handleDeleteRule(rule)}
-                              >
-                                {t('auto.btn.confirmDelete')}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="auto-icon-btn auto-icon-btn-danger"
-                                title={t('auto.btn.delete')}
-                                aria-label={t('auto.btn.delete')}
-                                onClick={() => void handleDeleteRule(rule)}
-                              >
-                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                  <path d="M3 6h18" />
-                                  <path d="M8 6V4h8v2" />
-                                  <path d="M19 6l-1 14H6L5 6" />
-                                </svg>
-                              </button>
-                            )}
-                          </div>
-                        </div>
+                      <article
+                        key={rule.id}
+                        className={`auto-card ${cardToneClass} ${dragRuleId === rule.id ? 'is-dragging' : ''} ${dragOverClass}`}
+                        draggable
+                        onDragStart={(e) => handleRuleDragStart(e, rule.id)}
+                        onDragOver={(e) => handleRuleDragOver(e, rule.id)}
+                        onDragLeave={(e) => handleRuleDragLeave(e, rule.id)}
+                        onDrop={(e) => void handleRuleDrop(e, rule.id)}
+                        onDragEnd={handleRuleDragEnd}
+                      >
+                        <span
+                          className="auto-card-grip"
+                          title={t('auto.btn.dragSort')}
+                          aria-label={t('auto.btn.dragSort')}
+                        >
+                          <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor" aria-hidden="true">
+                            <circle cx="2.5" cy="2.5" r="1.25" />
+                            <circle cx="7.5" cy="2.5" r="1.25" />
+                            <circle cx="2.5" cy="7" r="1.25" />
+                            <circle cx="7.5" cy="7" r="1.25" />
+                            <circle cx="2.5" cy="11.5" r="1.25" />
+                            <circle cx="7.5" cy="11.5" r="1.25" />
+                          </svg>
+                        </span>
 
-                        <div className="auto-meta-row">
-                          <span className="auto-chip">
-                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                            </svg>
-                            <span>{rule.project_name ?? rule.project_id}</span>
-                          </span>
-                          <span className="auto-chip auto-chip-template">
-                            <AgentIcon
-                              command={rule.cli_name ?? undefined}
-                              cliPath={rule.cli_path ?? undefined}
-                              name={rule.template_name ?? undefined}
-                              size={12}
-                            />
-                            <span>{rule.template_name ?? rule.template_id}</span>
-                          </span>
-                          <span className="auto-chip">
-                            {t(`auto.mode.${rule.mode}`)}
-                          </span>
-                          <span className="auto-chip" title={rule.cron}>
-                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <circle cx="12" cy="12" r="9" />
-                              <path d="M12 7v5l3 2" />
-                            </svg>
-                            <span>{describeSchedule(rule.cron, t)} ({rule.timezone})</span>
-                          </span>
-                        </div>
-
-                        <div className="auto-stats-row">
-                          <div className="auto-stats-left">
-                            <span className="auto-stat-item">
-                              {t('auto.nextRun')}: {formatDateTime(rule.next_run_at)}
-                            </span>
-                            <span
-                              className="auto-stat-item"
-                              title={t('auto.runCountRetainedHint', { limit: rule.retain_runs })}
-                            >
-                              {t('auto.runCount', { n: rule.run_count ?? (rule.last_run ? 1 : 0) })}
-                            </span>
-                          </div>
-                          {rule.last_run || rule.is_running ? (
-                            <button
-                              type="button"
-                              className="auto-last-run-btn"
-                              onClick={() => void openDrawer(rule)}
-                            >
-                              <span className="auto-last-run-label">{t('auto.lastRun')}</span>
-                              <span className={statusBadgeClass(lastStatus)}>
-                                {t(`auto.status.${lastStatus}`)}
+                        <div className="auto-card-main">
+                          <div className="auto-card-head">
+                            <div className="auto-card-title-row">
+                              <span className="auto-card-name">{rule.name}</span>
+                              <span className={`auto-state-dot-wrap ${rule.enabled ? 'is-enabled' : ''}`}>
+                                <span className="auto-state-dot" aria-hidden="true" />
+                                <span>{rule.enabled ? t('auto.status.enabled') : t('auto.status.paused')}</span>
                               </span>
-                              {rule.last_run && (
-                                <span className="auto-last-run-time">
-                                  {formatDateTime(rule.last_run.started_at)}
-                                  {durationText ? ` · ${durationText}` : ''}
-                                </span>
-                              )}
-                              {rule.last_run?.has_artifact && (
-                                <span className="auto-pill auto-pill-accent">{t('auto.artifactBadge')}</span>
-                              )}
-                              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="auto-last-run-chevron">
-                                <path d="M4.5 2.5L8 6l-3.5 3.5" />
+                            </div>
+                            <div className="auto-card-actions">
+                              <div className="auto-card-actions-primary">
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={rule.enabled}
+                                  aria-label={rule.enabled ? t('auto.btn.pause') : t('auto.btn.enable')}
+                                  title={rule.enabled ? t('auto.btn.pause') : t('auto.btn.enable')}
+                                  className={`auto-switch ${rule.enabled ? 'is-on' : ''}`}
+                                  onClick={() => void handleToggleRule(rule)}
+                                >
+                                  <span className="auto-switch-thumb" />
+                                </button>
+                                {rule.is_running ? (
+                                  <button
+                                    type="button"
+                                    className="auto-btn auto-btn-xs auto-btn-running"
+                                    onClick={() => void handleCancelRun(rule)}
+                                  >
+                                    <svg width="9" height="9" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                                      <rect x="2" y="2" width="8" height="8" rx="1.5" />
+                                    </svg>
+                                    <span>{t('auto.btn.cancelRun')}</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="auto-btn auto-btn-xs auto-btn-soft"
+                                    onClick={() => void handleRunNow(rule)}
+                                  >
+                                    <svg width="9" height="9" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                                      <path d="M3 1.8l7 4.2-7 4.2z" />
+                                    </svg>
+                                    <span>{t('auto.btn.runNow')}</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="auto-btn auto-btn-xs auto-btn-ghost"
+                                  onClick={() => void openDrawer(rule)}
+                                >
+                                  {t('auto.btn.artifact')}
+                                </button>
+                              </div>
+                              <div className={`auto-card-actions-secondary ${armedDelete === rule.id ? 'is-armed' : ''}`}>
+                                <button
+                                  type="button"
+                                  className="auto-icon-btn"
+                                  title={t('auto.btn.edit')}
+                                  aria-label={t('auto.btn.edit')}
+                                  onClick={() => openEditModal(rule)}
+                                >
+                                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                    <path d="M12 20h9" />
+                                    <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4z" />
+                                  </svg>
+                                </button>
+                                {armedDelete === rule.id ? (
+                                  <button
+                                    type="button"
+                                    className="auto-btn auto-btn-xs auto-btn-danger"
+                                    onClick={() => void handleDeleteRule(rule)}
+                                  >
+                                    {t('auto.btn.confirmDelete')}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="auto-icon-btn auto-icon-btn-danger"
+                                    title={t('auto.btn.delete')}
+                                    aria-label={t('auto.btn.delete')}
+                                    onClick={() => void handleDeleteRule(rule)}
+                                  >
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                      <path d="M3 6h18" />
+                                      <path d="M8 6V4h8v2" />
+                                      <path d="M19 6l-1 14H6L5 6" />
+                                    </svg>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="auto-meta-row">
+                            <span className="auto-meta-item">
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
                               </svg>
-                            </button>
-                          ) : (
-                            <span className="auto-stat-item">
-                              {t('auto.lastRun')}: {t('auto.status.never')}
+                              <span>{rule.project_name ?? rule.project_id}</span>
                             </span>
+                            <span className="auto-meta-sep" aria-hidden="true">·</span>
+                            <span className="auto-meta-item auto-meta-template">
+                              <AgentIcon
+                                command={rule.cli_name ?? undefined}
+                                cliPath={rule.cli_path ?? undefined}
+                                name={rule.template_name ?? undefined}
+                                size={12}
+                              />
+                              <span>{rule.template_name ?? rule.template_id}</span>
+                            </span>
+                            <span className="auto-meta-sep" aria-hidden="true">·</span>
+                            <span className="auto-meta-mode">
+                              {t(`auto.mode.${rule.mode}`)}
+                            </span>
+                            <span className="auto-meta-sep" aria-hidden="true">·</span>
+                            <span className="auto-meta-item" title={rule.cron}>
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <circle cx="12" cy="12" r="9" />
+                                <path d="M12 7v5l3 2" />
+                              </svg>
+                              <span>{describeSchedule(rule.cron, t)} ({rule.timezone})</span>
+                            </span>
+                          </div>
+
+                          <div className="auto-stats-row">
+                            <div className="auto-stats-left">
+                              <span className="auto-stat-item">
+                                {t('auto.nextRun')}: {formatDateTime(rule.next_run_at)}
+                              </span>
+                              <span className="auto-meta-sep" aria-hidden="true">·</span>
+                              <span
+                                className="auto-stat-item"
+                                title={t('auto.runCountRetainedHint', { limit: rule.retain_runs })}
+                              >
+                                {t('auto.runCount', { n: rule.run_count ?? (rule.last_run ? 1 : 0) })}
+                              </span>
+                            </div>
+                            {rule.last_run || rule.is_running ? (
+                              <button
+                                type="button"
+                                className="auto-last-run-btn"
+                                onClick={() => void openDrawer(rule)}
+                              >
+                                <span className="auto-last-run-label">{t('auto.lastRun')}</span>
+                                <span className={statusBadgeClass(lastStatus)}>
+                                  {t(`auto.status.${lastStatus}`)}
+                                </span>
+                                {rule.last_run && (
+                                  <span className="auto-last-run-time">
+                                    {formatDateTime(rule.last_run.started_at)}
+                                    {durationText ? ` · ${durationText}` : ''}
+                                  </span>
+                                )}
+                                {rule.last_run?.has_artifact && (
+                                  <span className="auto-pill auto-pill-accent">{t('auto.artifactBadge')}</span>
+                                )}
+                                <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="auto-last-run-chevron">
+                                  <path d="M4.5 2.5L8 6l-3.5 3.5" />
+                                </svg>
+                              </button>
+                            ) : (
+                              <span className="auto-stat-item auto-stat-muted">
+                                {t('auto.lastRun')}: {t('auto.status.never')}
+                              </span>
+                            )}
+                          </div>
+
+                          {rule.config_error && (
+                            <div className="auto-inline-error">{rule.config_error}</div>
                           )}
                         </div>
-
-                        {rule.config_error && (
-                          <div className="auto-inline-error">{rule.config_error}</div>
-                        )}
                       </article>
                     );
                   })}

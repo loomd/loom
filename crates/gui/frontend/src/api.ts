@@ -892,6 +892,9 @@ export const automationSetEnabled = (
 ): Promise<AutomationRule> =>
 	invoke("automation_set_enabled", { id, enabled });
 
+export const automationReorder = (ids: string[]): Promise<void> =>
+	invoke("automation_reorder", { ids });
+
 export const automationSetGlobalPaused = (paused: boolean): Promise<boolean> =>
 	invoke("automation_set_global_paused", { paused });
 
