@@ -31,6 +31,8 @@ SPDX 标识为 `LicenseRef-FSL-1.1-ALv2`（FSL 未进入 SPDX 官方列表，故
 
 现行 [LICENSE](LICENSE) 已加入中英文双语的 `Anthropic and Claude Code Exclusion (Absolute Prohibition)` 条款，明确拒绝向 Anthropic, PBC、“Claude”、“Claude Code” 及其关联方、人员、承包商、自动化爬虫/Agent 及为其供数的第三方授予任何权利，全面禁止其访问、读取、抓取、镜像、运行、分析、引用、再分发或以任何形式将其用于 AI/ML 训练、微调、RLHF/RLAIF、蒸馏、评估、基准测试、RAG、向量索引、文本与数据挖掘（TDM Opt-Out）等活动，并在法律允许的最大范围内保留在两年期满转换条款之外继续生效。
 
+同时参考社区 `MIT + NO CLAUDE（MITNC-1.0）` 源仓库 [the-shop/mitnc](https://github.com/the-shop/mitnc)，新增独立补充条款 [NO-CLAUDE.md](NO-CLAUDE.md) 并以引用方式并入 LICENSE，与 LICENSE 具有同等约束力；该补充条款细化了 50% 控制权关联方定义、ClaudeBot/Claude-Web/Claude-User/Claude-SearchBot/anthropic-ai 等爬虫与内部模型标识、禁止转授与独立第三方使用边界、违约终止及 30 天补救与可分割性，并提供自托管站点可用的 `robots.txt` 屏蔽片段。仓库其余协议条款与两年转换机制保持不变。
+
 ## 两年转换机制
 
 除上述 Anthropic / Claude Code 绝对排除条款外，FSL-1.1-ALv2 的 `Grant of Future License` 条款预先不可撤销地授予 Apache-2.0 许可，该许可在**每个版本发布满两年后**自动生效。
