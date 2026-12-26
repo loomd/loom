@@ -48,6 +48,10 @@ vi.mock("@xterm/addon-web-links", () => ({
   WebLinksAddon: vi.fn(function (this: Record<string, unknown>) {}),
 }));
 
+vi.mock("@xterm/addon-image", () => ({
+  ImageAddon: vi.fn(function (this: Record<string, unknown>) {}),
+}));
+
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
 }));

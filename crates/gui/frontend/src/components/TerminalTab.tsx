@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { ImageAddon } from '@xterm/addon-image';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { openUrl } from '../api';
@@ -245,6 +246,11 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
         openUrl(uri);
       });
       term.loadAddon(webLinksAddon);
+      const imageAddon = new ImageAddon({
+        sixelSupport: true,
+        iipSupport: true,
+      });
+      term.loadAddon(imageAddon);
       term.open(containerRef.current);
 
       // 当字体完全就绪后，强制触发一次终端视口全量重绘与网格重新贴合，刷新字模缓存
