@@ -53,6 +53,9 @@ import { TerminalTab } from '../components/TerminalTab';
 import { SkillInspectorModal } from '../components/SkillInspectorModal';
 import { McpStorePane, type McpStoreSnapshot } from '../components/McpStorePane';
 import { SecretEntryModal, SecretsPane, type SecretDraft } from '../components/SecretsPane';
+import { UiPluginEntryModal, UiPluginsPane, type UiPluginDraft } from '../components/UiPluginsPane';
+import { listUiPlugins } from '../api';
+import type { UiPluginView } from '../types';
 import { AgentIcon } from '../components/AgentIcon';
 import WindowControlButtons from '../components/WindowControlButtons';
 import type {
@@ -1199,7 +1202,7 @@ function FanoutStatusBar({ states }: { states: AgentSyncState[] }) {
   );
 }
 
-export default function McpSkillConsolePage({ active, theme, fontSize, fontFamily, isSidebarCollapsed, onToggleSidebar }: Props) {
+export default function McpSkillConsolePage({ active, projects, theme, fontSize, fontFamily, isSidebarCollapsed, onToggleSidebar }: Props) {
   const { t } = useI18n();
   const toast = useToast();
 
@@ -1210,7 +1213,7 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
   const [session, setSession] = useState<ConsoleSession | null>(null);
   const [mcp, setMcp] = useState<AgentMcpStatus[] | null>(null);
   const [skills, setSkills] = useState<AgentSkillStatus[] | null>(null);
-  const [tab, setTab] = useState<'mcp' | 'skill' | 'plugin' | 'secrets'>('mcp');
+  const [tab, setTab] = useState<'mcp' | 'skill' | 'plugin' | 'ui-plugins' | 'secrets'>('mcp');
   const [mcpAgent, setMcpAgent] = useState<string>('hub');
   const [skillAgent, setSkillAgent] = useState<string>('hub');
   const [draft, setDraft] = useState<EntryDraft | null>(null);
@@ -1260,6 +1263,8 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
   const [pluginHubSyncing, setPluginHubSyncing] = useState(false);
   const [armedPluginHub, setArmedPluginHub] = useState<string | null>(null);
   const [secretDraft, setSecretDraft] = useState<SecretDraft | null>(null);
+  const [uiPlugins, setUiPlugins] = useState<UiPluginView[]>([]);
+  const [uiPluginDraft, setUiPluginDraft] = useState<UiPluginDraft | null>(null);
   // 右栏推进式导航状态（spec 106）：控制台 <-> 商店页面（不弹窗）
   const [rightView, setRightView] = useState<'console' | 'store'>('console');
   const [rightNavDir, setRightNavDir] = useState<'idle' | 'push' | 'pop'>('idle');
@@ -1425,10 +1430,46 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
         if (!cancelled) setPluginHub(rows);
       })
       .catch(() => {});
+    listUiPlugins()
+      .then((rows) => {
+        if (!cancelled) setUiPlugins(rows);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [active, toast, t]);
+
+  const refreshUiPlugins = useCallback(async () => {
+    try {
+      const rows = await listUiPlugins();
+      setUiPlugins(rows);
+    } catch {
+      // ignore transient reload failure
+    }
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listen('ui-plugins-changed', () => {
+      if (!activeRef.current) return;
+      void refreshUiPlugins();
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    const onSelectUiPlugins = () => {
+      setRightView('console');
+      setTab('ui-plugins');
+      void refreshUiPlugins();
+    };
+    window.addEventListener('loom-console-select-ui-plugins', onSelectUiPlugins);
+    return () => {
+      unlisten?.();
+      window.removeEventListener('loom-console-select-ui-plugins', onSelectUiPlugins);
+    };
+  }, [refreshUiPlugins]);
 
   // 订阅后端 ~/.loom 文件变更事件：左栏终端跑完 loom mcp-hub / skill-hub / plugin-hub 后右侧无感自动刷新。
   useEffect(() => {
@@ -1802,6 +1843,7 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
     tab === 'mcp' && (mcpAgent === 'hub' || selectedMcpRow?.capability === 'writable');
   const canAddSkill = tab === 'skill' && skillAgent === 'hub';
   const canAddPlugin = tab === 'plugin';
+  const canAddUiPlugin = tab === 'ui-plugins';
   const canAddSecret = tab === 'secrets';
 
   const { mcpToPlugins, skillToPlugins } = useMemo(() => {
@@ -2214,6 +2256,8 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
       setSkillHubDraft({ mode: 'add' });
     } else if (tab === 'plugin') {
       setPluginHubDraft({ mode: 'add' });
+    } else if (tab === 'ui-plugins') {
+      setUiPluginDraft({ mode: 'add' });
     } else if (tab === 'secrets') {
       setSecretDraft({ mode: 'add' });
     }
@@ -2425,6 +2469,13 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
             >
               {t('console.tab.secrets')}
             </button>
+            <button
+              type="button"
+              className={`ext-seg-btn ${tab === 'ui-plugins' ? 'active' : ''}`}
+              onClick={() => setTab('ui-plugins')}
+            >
+              {t('console.tab.uiPlugins')}
+            </button>
           </div>
           <div data-tauri-drag-region className="ext-topbar-spacer" />
           {tab === 'mcp' && (
@@ -2478,7 +2529,7 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
               {t('console.pluginHub.importFolder')}
             </button>
           )}
-          {(canAddMcp || canAddSkill || canAddPlugin || canAddSecret) && (
+          {(canAddMcp || canAddSkill || canAddPlugin || canAddUiPlugin || canAddSecret) && (
             <button type="button" className="ext-btn-primary" onClick={handlePrimaryAdd}>
               {canAddMcp
                 ? t('console.addEntry')
@@ -2486,7 +2537,9 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
                   ? t('console.skillHub.addSkill')
                   : canAddPlugin
                     ? t('console.pluginHub.addPlugin')
-                    : t('console.secrets.add')}
+                    : canAddUiPlugin
+                      ? t('console.uiPlugins.add')
+                      : t('console.secrets.add')}
             </button>
           )}
         </div>
@@ -3595,6 +3648,16 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
             </div>
           )}
 
+          {tab === 'ui-plugins' && (
+            <UiPluginsPane
+              plugins={uiPlugins}
+              projects={projects}
+              onRefresh={refreshUiPlugins}
+              onOpenCreate={() => setUiPluginDraft({ mode: 'add' })}
+              onEdit={(item) => setUiPluginDraft({ mode: 'edit', item })}
+            />
+          )}
+
           {tab === 'secrets' && (
             <SecretsPane
               globalVars={globalVars}
@@ -3679,6 +3742,26 @@ export default function McpSkillConsolePage({ active, theme, fontSize, fontFamil
             setSecretDraft(null);
             toast.success(t('console.secrets.msg.saved'));
             void refreshGlobalVars();
+          }}
+        />
+      )}
+      {uiPluginDraft && (
+        <UiPluginEntryModal
+          draft={uiPluginDraft}
+          projects={projects}
+          onClose={() => setUiPluginDraft(null)}
+          onSaved={(saved) => {
+            const wasEdit = uiPluginDraft.mode === 'edit';
+            setUiPluginDraft(null);
+            toast.success(
+              t(
+                wasEdit
+                  ? 'console.uiPlugins.msg.updated'
+                  : 'console.uiPlugins.msg.created',
+                { name: saved.name },
+              ),
+            );
+            void refreshUiPlugins();
           }}
         />
       )}

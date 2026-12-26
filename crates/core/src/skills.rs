@@ -59,6 +59,10 @@ Templates define how to launch an agent/tool in the Loom workspace (parameters, 
 - Manage Skill hub (`~/.loom/skills/`): `loom skill-hub <list|add|rm|diff|sync|collect|group|group-rename|enable|disable>`
   - Supports custom groups via `--group <name>` on `add`, `loom skill-hub group <names...> --set <group>|--clear`, `group-rename <old> --to <new>|--dissolve`, and batch `enable`/`disable` by names or `--group`.
 - Manage Plugin hub (`~/.loom/plugins.json`): `loom plugin-hub <list|add|import|rm|diff|sync>`
+
+### 6. Global UI Tab Plugins (Live AI-Drawn Tabs)
+- Global UI plugins live in `~/.loom/ui-plugins/<id>/` (Dev mode: `~/.loom-dev/ui-plugins/<id>/`, or `$LOOM_HOME_DIR/ui-plugins/<id>/`).
+- Before creating or updating a UI Tab plugin, read `~/.loom/.agents/skills/loom-ui-plugin/SKILL.md` (or `~/.loom-dev/.agents/skills/loom-ui-plugin/SKILL.md` in Dev mode).
 "#,
         LOOM_SKILL_VERSION
     )
@@ -226,6 +230,101 @@ description: Loom 定时自动化任务（Automations）创建与运维指南。
     )
 }
 
+/// 生成 `~/.loom/.agents/skills/loom-ui-plugin/SKILL.md`：全局 UI Tab 插件创建与实时热更新指南。
+pub fn get_loom_ui_plugin_skill_content() -> String {
+    format!(
+        r#"---
+name: loom-ui-plugin
+version: {ver}
+description: Loom 全局 UI Tab 插件创建与实时热更新指南。通过写入 ~/.loom/ui-plugins/<id>/（Dev 模式为 ~/.loom-dev/ui-plugins/<id>/）下的 manifest.json 与纯静态 HTML/JS 页面，在派生列表中挂载入口并实时驱动交互式 Tab 页。
+---
+
+# Loom 全局 UI Tab 插件（实时画布）开发指南
+
+Loom 的 **UI Tab 插件** 是一套轻量、零构建、沙箱隔离的全局交互面板机制：
+- 插件挂载在 **派生列表（Spawn Panel）** 中，点击后在当前项目工作区打开一个专属 Tab 页。
+- 插件页默认是空白画布，由 AI 直接编写 `index.html` 绘制界面、挂载数据并持续实时更新。
+- 与 `plugins.json`（`loom plugin-hub` 跨 Agent MCP/Skill 扇出）完全独立，互不干扰。
+
+## 一、目录与环境隔离
+
+- **优先遵守环境变量 `LOOM_HOME_DIR`**（若已设置，插件根目录为 `$LOOM_HOME_DIR/ui-plugins/`）。
+- **Release 模式**：`~/.loom/ui-plugins/<id>/`
+- **Dev 模式**：`~/.loom-dev/ui-plugins/<id>/`
+
+每个插件是一个独立子目录（`<id>` 仅允许小写字母、数字、`-`、`_`，且以字母或数字开头）：
+
+```text
+<loom_home>/ui-plugins/<id>/
+├── manifest.json   # 必填：插件元数据与数据目录白名单
+├── index.html      # 可选：入口界面（可先留空，写完即自动热重载）
+└── data.json       # 可选：插件私有数据（插件自身目录默认允许读写）
+```
+
+## 二、`manifest.json` 规范
+
+```json
+{{
+  "id": "my-panel",
+  "name": "示例面板",
+  "description": "可交互并实时同步本地数据文件的面板",
+  "entry": "index.html",
+  "icon": "list",
+  "version": "0.1.0",
+  "dataRoots": [
+    "/path/to/your/data"
+  ],
+  "projectIds": []
+}}
+```
+
+- `id`：必填，必须与目录名完全一致。
+- `name`：必填，显示在派生列表和 Tab 标题上。
+- `entry`：可选，默认 `"index.html"`，必须是插件目录内的相对路径（禁止 `..`）。
+- `dataRoots`：可选，声明插件允许读/写/监听的外部目录路径列表（支持绝对路径、`~/` 前缀或相对插件目录）。**插件自身目录始终默认允许读写**；越界路径会被 Rust 后端严格拒绝。
+- `projectIds`：可选，绑定的项目 ID 列表；留空 `[]` 表示未绑定任何项目（所有项目均不可见），勾选/指定一个或多个项目 ID 后仅在对应项目的派生列表与 `+` 面板中显示，同时 Loom 会自动向对应项目注入只读指引指针 `<project>/.agents/skills/loom-ui-plugins/SKILL.md`（并写入 `.git/info/exclude`）。每个插件在单个项目中为单例 Tab（不会重复派生多个页）。
+
+## 三、运行时 SDK：`window.loom`
+
+Loom 通过自定义协议 `loom-plugin` 在 `<iframe sandbox="allow-scripts">` 中加载入口 HTML，并自动在 `<head>` 注入 `window.loom`（插件脚本可直接同步访问，无握手竞态）：
+
+```js
+window.loom.pluginId                                    // 当前插件 ID
+await window.loom.getContext()                          // {{ pluginId, name, dirPath, entryPath, dataRoots, projectRoot }}
+await window.loom.getTheme()                            // {{ theme, vars }}（Loom 当前主题与 CSS 变量）
+window.loom.applyThemeVars(vars)                        // 将 Loom CSS 变量应用到 :root
+await window.loom.readFile(path)                        // -> {{ path, content, mtimeMs }}
+await window.loom.writeFile(path, content, mtimeMs?)    // -> {{ path, mtimeMs }}（原子写入；传入 mtimeMs 开启乐观并发锁）
+await window.loom.listDir(path?)                        // -> {{ entries: [{{ name, path, isDir, size, mtimeMs }}] }}
+await window.loom.openInEditor(path)                    // 在 Loom 编辑器 Tab 中打开白名单内文件
+
+const offData = window.loom.onDataChange(({{ paths }}) => {{
+  // 插件自身目录或 manifest.dataRoots 中有文件变更时触发
+  // 在此处重新 readFile 并局部更新 DOM，可保留滚动位置与筛选状态
+}});
+const offTheme = window.loom.onThemeChange(({{ theme, vars }}) => {{
+  window.loom.applyThemeVars(vars);
+}});
+```
+
+## 四、双层实时热更新规则
+
+1. **新增 / 修改 `manifest.json`**：派生列表实时出现或更新入口；已打开的 Tab 自动同步标题与监听目录。
+2. **新增 / 修改 `index.html` 或其他前端资源（`.js` / `.css` / `.svg`）**：Loom 自动重载对应插件 `<iframe>`，无需重启应用，无需构建工具。
+3. **修改数据文件（如 `.jsonl` / `.json` / `.md` / `.csv`）**：Loom 通过 `onDataChange` 事件无感推送给插件前端，不整页重载，用户当前滚动位置和筛选条件不会丢失。
+
+## 五、AI 编写插件最佳实践
+
+1. **单文件零构建优先**：优先把 HTML/CSS/JS 写进单个 `index.html`（原生 JS + CSS 变量），避免引入需要打包的框架或外部 CDN 依赖（保证离线可用与秒级热更新）。
+2. **视觉融合**：启动时调用 `window.loom.getTheme()` 并 `applyThemeVars(vars)`，使用 `var(--bg-app)`、`var(--bg-card)`、`var(--text-primary)`、`var(--text-secondary)`、`var(--border-mid)` 等变量；界面克制分割线，优先靠留白和背景层级区分模块；除非用户要求，不要堆砌 Emoji。
+3. **并发安全（重要）**：写入共享数据文件（例如与终端 AI 共用的 `data.jsonl` 或 `state.json`）时，**务必传入上次读取得到的 `mtimeMs`** 作为 `expectedMtimeMs`；若捕获到 `CONFLICT:` 错误，提示用户或重新读取后再合并写入，严禁静默覆盖终端侧的新增内容。
+4. **保活与容错**：对 `JSON.parse` / 逐行解析 `.jsonl` 做 `try/catch`，数据为空或存在空行时保持界面可用。
+5. **变更前自检**：修改完 `manifest.json` 后确认 JSON 合法且 `id` 与目录名一致；若用户正在 Dev 环境测试，确认写入的是 `~/.loom-dev/ui-plugins/<id>/` 而非 `~/.loom/ui-plugins/<id>/`（若设置了 `LOOM_HOME_DIR` 则以它为准）。
+"#,
+        ver = LOOM_SKILL_VERSION
+    )
+}
+
 /// 生成 `~/.loom/AGENTS.md`：兼容不自动扫描 `.agents/skills` 的 CLI Agent 的入口指引。
 pub fn get_loom_hub_agents_md_content() -> String {
     format!(
@@ -236,6 +335,7 @@ pub fn get_loom_hub_agents_md_content() -> String {
 
 - 当用户要求新增、修改、排查、测活、收集或同步 **MCP 服务**、**全局 Skill** 或 **Plugin 组合插件** 时，**请先阅读 `./.agents/skills/loom-hub/SKILL.md`** 并严格按其中的 `loom mcp-hub` / `loom skill-hub` / `loom plugin-hub` SOP 执行。
 - 当用户要求用自然语言创建、修改、启用、停用、试跑或排查 **定时自动化任务（Automations）** 时，**请先阅读 `./.agents/skills/loom-automation/SKILL.md`** 并严格按其中的 `loom automation` SOP 执行；严禁直接手改 `automations.json`。
+- 当用户要求新增、绘制、修改或实时更新 **全局 UI Tab 插件**（挂载在派生列表、在 Tab 中打开交互界面）时，**请先阅读 `./.agents/skills/loom-ui-plugin/SKILL.md`** 并直接在 `./ui-plugins/<id>/` 下编写 `manifest.json` 与 `index.html`。
 - 在当前工作区请直接执行 `loom`（保持继承 `LOOM_CONFIG_PATH` / `LOOM_HOME_DIR`，不要硬编码切换环境）；如遇命令缺失或异常，先用 `Get-Command loom` / `which loom` 核实来源。
 - 严禁直接修改各 Agent 的原生配置文件（如 `opencode.json`、`setting.json`、`mcp_config.json`、`mcp.json`）或手改 `*-ledger.json` 台账文件。
 - 涉及密钥或敏感环境变量时，优先使用 `loom env list --json` / `loom env set` 收纳，并在中转站以 `'$LOOM:VAR_NAME'` 引用（PowerShell 中务必使用单引号包裹）。
@@ -354,15 +454,18 @@ fn should_write_workspace_doc(file_path: &Path, required_marker: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// 向指定 `loom_home` 目录（如 `~/.loom` 或 Dev 模式 `~/.loom-dev`）注入工作区级 `loom-hub` / `loom-automation` Skill 与 `AGENTS.md` 双层指引，
-/// 并确保 `skills/` 与 `automations/` 真身目录就绪。支持版本升级与 `user-override: true` 保护。
+/// 向指定 `loom_home` 目录（如 `~/.loom` 或 Dev 模式 `~/.loom-dev`）注入工作区级 `loom-hub` / `loom-automation` / `loom-ui-plugin` Skill 与 `AGENTS.md` 双层指引，
+/// 并确保 `skills/`、`automations/`、`ui-plugins/` 真身目录就绪。支持版本升级与 `user-override: true` 保护。
 pub fn inject_loom_hub_workspace_at(loom_home: &Path) -> Result<usize, String> {
     fs::create_dir_all(loom_home.join("skills")).map_err(|e| e.to_string())?;
     fs::create_dir_all(loom_home.join("automations")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(loom_home.join("ui-plugins")).map_err(|e| e.to_string())?;
     let skill_dir = loom_home.join(".agents").join("skills").join("loom-hub");
     fs::create_dir_all(&skill_dir).map_err(|e| e.to_string())?;
     let auto_skill_dir = loom_home.join(".agents").join("skills").join("loom-automation");
     fs::create_dir_all(&auto_skill_dir).map_err(|e| e.to_string())?;
+    let ui_plugin_skill_dir = loom_home.join(".agents").join("skills").join("loom-ui-plugin");
+    fs::create_dir_all(&ui_plugin_skill_dir).map_err(|e| e.to_string())?;
 
     let mut written = 0usize;
     let skill_file = skill_dir.join("SKILL.md");
@@ -377,8 +480,14 @@ pub fn inject_loom_hub_workspace_at(loom_home: &Path) -> Result<usize, String> {
         written += 1;
     }
 
+    let ui_plugin_skill_file = ui_plugin_skill_dir.join("SKILL.md");
+    if should_write_workspace_doc(&ui_plugin_skill_file, "window.loom") {
+        fs::write(&ui_plugin_skill_file, get_loom_ui_plugin_skill_content()).map_err(|e| e.to_string())?;
+        written += 1;
+    }
+
     let agents_file = loom_home.join("AGENTS.md");
-    if should_write_workspace_doc(&agents_file, "Get-Command loom") {
+    if should_write_workspace_doc(&agents_file, "loom-ui-plugin") {
         fs::write(&agents_file, get_loom_hub_agents_md_content()).map_err(|e| e.to_string())?;
         written += 1;
     }
@@ -421,40 +530,49 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&base);
 
-        // 1) 首次注入写入 loom-hub SKILL.md、loom-automation SKILL.md 与 AGENTS.md，并创建 skills/ 与 automations/ 目录。
+        // 1) 首次注入写入 loom-hub / loom-automation / loom-ui-plugin SKILL.md 与 AGENTS.md，并创建真身目录。
         let n1 = inject_loom_hub_workspace_at(&base).unwrap();
-        assert_eq!(n1, 3);
+        assert_eq!(n1, 4);
         let skill_md = base.join(".agents").join("skills").join("loom-hub").join("SKILL.md");
         let auto_skill_md = base.join(".agents").join("skills").join("loom-automation").join("SKILL.md");
+        let ui_plugin_skill_md = base.join(".agents").join("skills").join("loom-ui-plugin").join("SKILL.md");
         let agents_md = base.join("AGENTS.md");
         assert!(skill_md.is_file());
         assert!(auto_skill_md.is_file());
+        assert!(ui_plugin_skill_md.is_file());
         assert!(agents_md.is_file());
         assert!(base.join("skills").is_dir());
         assert!(base.join("automations").is_dir());
-        assert!(fs::read_to_string(&agents_md).unwrap().contains("loom-automation"));
+        assert!(base.join("ui-plugins").is_dir());
+        let agents_text = fs::read_to_string(&agents_md).unwrap();
+        assert!(agents_text.contains("loom-automation"));
+        assert!(agents_text.contains("loom-ui-plugin"));
 
         // 2) 同版本幂等跳过。
         let n2 = inject_loom_hub_workspace_at(&base).unwrap();
         assert_eq!(n2, 0);
 
-        // 3) 低版本自动升级（含旧版 AGENTS.md 缺少 loom-automation 指引）。
+        // 3) 低版本自动升级（含旧版 AGENTS.md 缺少 loom-ui-plugin 指引）。
         fs::write(&skill_md, "---\nname: loom-hub\nversion: 0.0.1\n---\nold").unwrap();
         fs::write(&auto_skill_md, "---\nname: loom-automation\nversion: 0.0.1\n---\nold").unwrap();
+        fs::write(&ui_plugin_skill_md, "---\nname: loom-ui-plugin\nversion: 0.0.1\n---\nold").unwrap();
         fs::write(&agents_md, "<!-- loom-version: 0.0.1 -->\nold").unwrap();
         let n3 = inject_loom_hub_workspace_at(&base).unwrap();
-        assert_eq!(n3, 3);
+        assert_eq!(n3, 4);
         assert!(fs::read_to_string(&skill_md).unwrap().contains("loom mcp-hub probe"));
         assert!(fs::read_to_string(&auto_skill_md).unwrap().contains("loom automation create"));
+        assert!(fs::read_to_string(&ui_plugin_skill_md).unwrap().contains("window.loom"));
 
         // 4) user-override: true 保护不被覆盖。
         fs::write(&skill_md, "---\nname: loom-hub\nversion: 0.0.1\nuser-override: true\n---\ncustom").unwrap();
         fs::write(&auto_skill_md, "---\nname: loom-automation\nversion: 0.0.1\nuser-override: true\n---\ncustom").unwrap();
+        fs::write(&ui_plugin_skill_md, "---\nname: loom-ui-plugin\nversion: 0.0.1\nuser-override: true\n---\ncustom").unwrap();
         fs::write(&agents_md, "<!-- loom-version: 0.0.1 -->\n<!-- user-override: true -->\ncustom").unwrap();
         let n4 = inject_loom_hub_workspace_at(&base).unwrap();
         assert_eq!(n4, 0);
         assert!(fs::read_to_string(&skill_md).unwrap().contains("custom"));
         assert!(fs::read_to_string(&auto_skill_md).unwrap().contains("custom"));
+        assert!(fs::read_to_string(&ui_plugin_skill_md).unwrap().contains("custom"));
         assert!(fs::read_to_string(&agents_md).unwrap().contains("custom"));
 
         let _ = fs::remove_dir_all(&base);

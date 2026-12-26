@@ -650,6 +650,52 @@ export interface AutomationArtifactView {
   log_truncated: boolean;
 }
 
+export interface UiPluginView {
+  id: string;
+  name: string;
+  description: string | null;
+  entry: string;
+  icon: string | null;
+  version: string | null;
+  dirPath: string;
+  entryPath: string;
+  entryExists: boolean;
+  dataRoots: string[];
+  projectIds: string[];
+  manifestError: string | null;
+}
+
+export interface UiPluginDataRead {
+  path: string;
+  content: string;
+  mtimeMs: number;
+}
+
+export interface UiPluginDataWrite {
+  path: string;
+  mtimeMs: number;
+}
+
+export interface UiPluginDirEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  mtimeMs: number;
+}
+
+export interface UiPluginsChangedEvent {
+  pluginIds: string[];
+  manifestChanged: boolean;
+  assetChanged: boolean;
+  dataPaths: string[];
+}
+
+export interface UiPluginDataChangedEvent {
+  pluginIds: string[];
+  paths: string[];
+}
+
 declare global {
   interface Window {
     __LOOM_PROJECT_WINDOW__?: ProjectWindowInitData;

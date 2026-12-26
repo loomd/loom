@@ -1,21 +1,30 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { getCliTools, getTemplates } from "../api";
+import { listen } from "@tauri-apps/api/event";
+import { getCliTools, getTemplates, listUiPlugins } from "../api";
 import { useI18n } from "../I18nContext";
 import { AgentIcon } from "./AgentIcon";
-import type { CliTool, Template } from "../types";
+import { UiPluginIcon } from "./UiPluginIcon";
+import type { CliTool, Template, UiPluginView } from "../types";
 
 interface Props {
+  projectId?: string | null;
   onSpawn: (template: Template) => void;
   onSpawnBlank: () => void;
+  onSpawnPlugin?: (plugin: UiPluginView) => void;
+  onManageUiPlugins?: () => void;
   onClose: () => void;
 }
 
-type Item = { kind: "blank" } | { kind: "template"; tpl: Template };
+type Item =
+  | { kind: "blank" }
+  | { kind: "template"; tpl: Template }
+  | { kind: "plugin"; plugin: UiPluginView };
 
-export default function SpawnAgentPanel({ onSpawn, onSpawnBlank, onClose }: Props) {
+export default function SpawnAgentPanel({ projectId, onSpawn, onSpawnBlank, onSpawnPlugin, onManageUiPlugins, onClose }: Props) {
   const { t } = useI18n();
   const [templates, setTemplates] = useState<Template[]>([]);
   const [tools, setTools] = useState<CliTool[]>([]);
+  const [plugins, setPlugins] = useState<UiPluginView[]>([]);
   const [search, setSearch] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -23,15 +32,45 @@ export default function SpawnAgentPanel({ onSpawn, onSpawnBlank, onClose }: Prop
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
+  const refreshPlugins = useCallback(() => {
+    listUiPlugins()
+      .then((pluginData) => {
+        setPlugins(Array.isArray(pluginData) ? pluginData : []);
+      })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
-    Promise.all([getTemplates(), getCliTools().catch(() => [])])
-      .then(([tplData, toolData]) => {
+    Promise.all([
+      getTemplates(),
+      getCliTools().catch(() => []),
+      listUiPlugins().catch(() => []),
+    ])
+      .then(([tplData, toolData, pluginData]) => {
         setTemplates(Array.isArray(tplData) ? tplData : []);
         setTools(Array.isArray(toolData) ? toolData : []);
+        setPlugins(Array.isArray(pluginData) ? pluginData : []);
       })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    listen("ui-plugins-changed", () => {
+      if (!disposed) refreshPlugins();
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [refreshPlugins]);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -44,19 +83,40 @@ export default function SpawnAgentPanel({ onSpawn, onSpawnBlank, onClose }: Prop
       ),
     [templates, search],
   );
-  // 列表第一项固定为"空白终端"，其后才是按名称过滤的派生模板
+  const filteredPlugins = useMemo(
+    () =>
+      plugins.filter((p) => {
+        const bound = p.projectIds ?? [];
+        if (!projectId || !bound.includes(projectId)) {
+          return false;
+        }
+        const q = search.toLowerCase();
+        return (
+          p.name.toLowerCase().includes(q) ||
+          p.id.toLowerCase().includes(q) ||
+          (p.description ?? "").toLowerCase().includes(q)
+        );
+      }),
+    [plugins, projectId, search],
+  );
+  // 列表第一项固定为"空白终端"，其后是派生模板与全局 UI 插件
   const items = useMemo<Item[]>(
-    () => [{ kind: "blank" }, ...filtered.map((tpl) => ({ kind: "template" as const, tpl }))],
-    [filtered],
+    () => [
+      { kind: "blank" },
+      ...filtered.map((tpl) => ({ kind: "template" as const, tpl })),
+      ...filteredPlugins.map((plugin) => ({ kind: "plugin" as const, plugin })),
+    ],
+    [filtered, filteredPlugins],
   );
   const selectedClamped = Math.min(selectedIndex, Math.max(0, items.length - 1));
 
   const handleSelect = useCallback(
     (item: Item) => {
       if (item.kind === "blank") onSpawnBlank();
-      else onSpawn(item.tpl);
+      else if (item.kind === "template") onSpawn(item.tpl);
+      else onSpawnPlugin?.(item.plugin);
     },
-    [onSpawn, onSpawnBlank],
+    [onSpawn, onSpawnBlank, onSpawnPlugin],
   );
 
   const handleKeyDown = useCallback(
@@ -134,34 +194,79 @@ export default function SpawnAgentPanel({ onSpawn, onSpawnBlank, onClose }: Prop
 
           {loading ? (
             <div className="spawn-agent-empty">{t("spawn.loading")}</div>
-          ) : filtered.length === 0 ? (
+          ) : filtered.length === 0 && filteredPlugins.length === 0 ? (
             <div className="spawn-agent-empty">
-              {templates.length === 0 ? t("spawn.empty.noTemplates") : t("spawn.empty.noMatch")}
+              {templates.length === 0 && plugins.length === 0 ? t("spawn.empty.noTemplates") : t("spawn.empty.noMatch")}
             </div>
           ) : (
-            filtered.map((tpl, i) => {
-              const idx = i + 1;
-              const tool = tools.find((item) => item.id === tpl.cli_id);
-              return (
-                <div
-                  key={tpl.id}
-                  className={`spawn-agent-item${selectedClamped === idx ? " selected" : ""}`}
-                  onClick={() => onSpawn(tpl)}
-                  onMouseEnter={() => setSelectedIndex(idx)}
-                >
-                  <div className="spawn-agent-item-icon">
-                    <AgentIcon command={tool?.name} cliPath={tool?.path} name={tpl.name} size={18} />
+            <>
+              {filtered.map((tpl, i) => {
+                const idx = i + 1;
+                const tool = tools.find((item) => item.id === tpl.cli_id);
+                return (
+                  <div
+                    key={tpl.id}
+                    className={`spawn-agent-item${selectedClamped === idx ? " selected" : ""}`}
+                    onClick={() => onSpawn(tpl)}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                  >
+                    <div className="spawn-agent-item-icon">
+                      <AgentIcon command={tool?.name} cliPath={tool?.path} name={tpl.name} size={18} />
+                    </div>
+                    <div className="spawn-agent-item-info">
+                      <div className="spawn-agent-item-name">{tpl.name}</div>
+                      <div className="spawn-agent-item-path">{tpl.args?.join(" ") || t("spawn.noArgs")}</div>
+                    </div>
+                    <div className="spawn-agent-item-badge">{t("spawn.badge.spawn")}</div>
                   </div>
-                  <div className="spawn-agent-item-info">
-                    <div className="spawn-agent-item-name">{tpl.name}</div>
-                    <div className="spawn-agent-item-path">{tpl.args?.join(" ") || t("spawn.noArgs")}</div>
+                );
+              })}
+              {filteredPlugins.map((plugin, i) => {
+                const idx = 1 + filtered.length + i;
+                return (
+                  <div
+                    key={`plugin:${plugin.id}`}
+                    className={`spawn-agent-item${selectedClamped === idx ? " selected" : ""}`}
+                    onClick={() => onSpawnPlugin?.(plugin)}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                  >
+                    <div className="spawn-agent-item-icon">
+                      <UiPluginIcon size={18} />
+                    </div>
+                    <div className="spawn-agent-item-info">
+                      <div className="spawn-agent-item-name">{plugin.name}</div>
+                      <div className="spawn-agent-item-path">
+                        {plugin.manifestError
+                          ? plugin.manifestError
+                          : plugin.description || (plugin.entryExists ? plugin.id : t("spawn.pluginEmptyDesc"))}
+                      </div>
+                    </div>
+                    <div className="spawn-agent-item-badge">{t("spawn.badge.plugin")}</div>
                   </div>
-                  <div className="spawn-agent-item-badge">{t("spawn.badge.spawn")}</div>
-                </div>
-              );
-            })
+                );
+              })}
+            </>
           )}
         </div>
+        {onManageUiPlugins && (
+          <div style={{ padding: "8px 12px", display: "flex", justifyContent: "flex-end", backgroundColor: "var(--bg-surface)" }}>
+            <button
+              type="button"
+              onClick={onManageUiPlugins}
+              style={{
+                border: "none",
+                background: "transparent",
+                color: "var(--text-secondary)",
+                fontSize: "0.76rem",
+                cursor: "pointer",
+                padding: "3px 6px",
+                borderRadius: "4px",
+              }}
+            >
+              {t("spawn.manageUiPlugins")}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

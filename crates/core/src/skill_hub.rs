@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 pub const SKILL_HUB_FILE_NAME: &str = "skill-hub.json";
 pub const SKILL_LEDGER_FILE_NAME: &str = "skill-ledger.json";
 pub const SKILL_DIR_NAME: &str = "skills";
-const RESERVED_NAMES: &[&str] = &["loom", "loom-hub", "loom-automation"];
+const RESERVED_NAMES: &[&str] = &["loom", "loom-hub", "loom-automation", "loom-ui-plugin", "loom-ui-plugins"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HubSkillEntry {

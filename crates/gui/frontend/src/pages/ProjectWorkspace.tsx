@@ -12,6 +12,8 @@ import { TemplateModal } from './TemplatesPage';
 import { AgentManagementPage } from './AgentManagementPage';
 import { AgentIcon } from '../components/AgentIcon';
 import { ProjectContextPanel } from '../components/ProjectContextPanel';
+import { UiPluginHost } from '../components/UiPluginHost';
+import { UiPluginIcon } from '../components/UiPluginIcon';
 
 const TEMPLATE_PRESET_COLORS = [
   '#3b82f6', // 蓝
@@ -28,11 +30,12 @@ const TEMPLATE_PRESET_COLORS = [
   '#84cc16', // 草绿
 ];
 import { EditorPlaceholder } from '../components/EditorPlaceholder';
-import { clearProjectTerminals, deleteProjectAgentHistory, getProjectAgentHistory, getProjectLayout, getProjectTerminals, getRestoreTerminals, pollAgentState, saveProjectAgentHistory, saveProjectLayout, saveProjectTerminals } from '../api';
+import { clearProjectTerminals, deleteProjectAgentHistory, getProjectAgentHistory, getProjectLayout, getProjectTerminals, getRestoreTerminals, listUiPlugins, pollAgentState, saveProjectAgentHistory, saveProjectLayout, saveProjectTerminals } from '../api';
+import { listen } from '@tauri-apps/api/event';
 import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildTraecliResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, isTraecliText, isUuidFormat, resolveTraecliCommand, type AgentType } from '../utils';
 import { syncProjectShells, useProjectCompositeStates } from '../hooks/useProjectCompositeStates';
 import type { CompositeState } from '../hooks/useProjectCompositeStates';
-import type { Project, AgentStateInfo, PersistedTerminal, AgentHistoryEntry } from '../types';
+import type { Project, AgentStateInfo, PersistedTerminal, AgentHistoryEntry, UiPluginView } from '../types';
 import type { ConsoleTab, GridLayout } from '../hooks/useTabs';
 import { gridCellCount } from '../hooks/useTabs';
 const FileEditor = React.lazy(() => import('../components/FileEditor').then(m => ({ default: m.FileEditor })));
@@ -492,6 +495,61 @@ const handleAddAgentsSkills = useCallback(() => {
   addTab(newTab);
   setActiveTabId(tabId);
 }, [tabs, showGrid, layoutMode, setPendingGridMode, setLayoutMode, addTab, setActiveTabId, project.root_path, t]);
+
+const handleAddPlugin = useCallback((plugin: UiPluginView) => {
+  const existingTab = tabs.find(t => t.type === 'plugin' && t.pluginId === plugin.id);
+  if (existingTab) {
+    if (showGrid && layoutMode) setPendingGridMode(layoutMode);
+    setLayoutMode(null);
+    setActiveTabId(existingTab.id);
+    return;
+  }
+  const tabId = `plugin:${plugin.id}`;
+  const newTab: ConsoleTab = {
+    id: tabId,
+    title: plugin.name,
+    type: 'plugin',
+    pluginId: plugin.id,
+    cwd: project.root_path,
+  };
+  if (showGrid && layoutMode) setPendingGridMode(layoutMode);
+  setLayoutMode(null);
+  addTab(newTab);
+  setActiveTabId(tabId);
+}, [tabs, showGrid, layoutMode, setPendingGridMode, setLayoutMode, addTab, setActiveTabId, project.root_path]);
+
+const [uiPlugins, setUiPlugins] = useState<UiPluginView[]>([]);
+
+useEffect(() => {
+  let cancelled = false;
+  const load = () => {
+    listUiPlugins()
+      .then((list) => {
+        if (!cancelled) setUiPlugins(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {});
+  };
+  load();
+  let unlisten: (() => void) | undefined;
+  listen('ui-plugins-changed', () => {
+    if (!cancelled) load();
+  })
+    .then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    unlisten?.();
+  };
+}, []);
+
+const visibleUiPlugins = useMemo(
+  () =>
+    uiPlugins.filter((plugin) => (plugin.projectIds ?? []).includes(project.id)),
+  [uiPlugins, project.id],
+);
 const openSpawnPanel = (targetSlotIndex?: number) => window.dispatchEvent(new CustomEvent("loom-open-spawn", { detail: { targetSlotIndex } }));
 
 const maybeRestoreGrid = useCallback((closedId: string, nextActive: string | null) => {
@@ -642,6 +700,12 @@ const closeActiveByShortcut = useCallback(() => {
 				handleAddModelConfig();
 				return;
 			}
+			if (e.type === "loom-open-plugin") {
+				if (detail && typeof detail === 'object' && !Array.isArray(detail) && detail.id) {
+					handleAddPlugin(detail as UiPluginView);
+				}
+				return;
+			}
 			if (detail && typeof detail === 'object' && !Array.isArray(detail) && detail.cmd) {
 				handleAddRawTerminal(false, detail.cmd, detail.targetSlotIndex);
 				return;
@@ -674,14 +738,16 @@ const closeActiveByShortcut = useCallback(() => {
 		window.addEventListener("loom-open-terminal-cmd", handler);
 		window.addEventListener("loom-new-blank-terminal", handler);
 		window.addEventListener("loom-open-model-config", handler);
+		window.addEventListener("loom-open-plugin", handler);
 		return () => {
 			window.removeEventListener("loom-shortcut", handler);
 			window.removeEventListener("loom-run-template", handler);
 			window.removeEventListener("loom-open-terminal-cmd", handler);
 			window.removeEventListener("loom-new-blank-terminal", handler);
 			window.removeEventListener("loom-open-model-config", handler);
+			window.removeEventListener("loom-open-plugin", handler);
 		};
-	}, [tabs, activeTabId, setActiveTabId, setLayoutMode, removeTabById, data, isVisible, showGrid, layoutMode, project.id, closeActiveByShortcut, handleAddRawTerminal, handleAddTerminal, handleAddModelConfig]);
+	}, [tabs, activeTabId, setActiveTabId, setLayoutMode, removeTabById, data, isVisible, showGrid, layoutMode, project.id, closeActiveByShortcut, handleAddRawTerminal, handleAddTerminal, handleAddModelConfig, handleAddPlugin]);
 
 	return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
@@ -826,6 +892,9 @@ const closeActiveByShortcut = useCallback(() => {
                   cursor: 'grab',
                 }}>
                 {tab.type === 'editor' && <span style={{ fontSize: '0.8rem', opacity: 0.8 }}>📄</span>}
+                {tab.type === 'plugin' && (
+                  <UiPluginIcon size={12} style={{ marginRight: '4px', opacity: 0.85, flexShrink: 0 }} />
+                )}
                 {tab.type === 'terminal' && isAgentTerminal(tab) && (
                   <span
                     className={`agent-status-dot ${agentStateMap[tab.id]?.state || 'waiting'}`}
@@ -986,6 +1055,28 @@ const closeActiveByShortcut = useCallback(() => {
                       {t('proj.launcher.skills')}
                     </span>
                   </button>
+                  {visibleUiPlugins.map((plugin) => (
+                    <button
+                      key={`launcher-plugin:${plugin.id}`}
+                      type="button"
+                      onClick={() => handleAddPlugin(plugin)}
+                      className="btn btn-ghost"
+                      title={plugin.description ?? plugin.name}
+                      style={{
+                        display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 14px',
+                        borderRadius: 'var(--radius-sm, 6px)', border: '1px dashed var(--border-mid, #3f3f46)',
+                        backgroundColor: 'var(--bg-elevated, rgba(255,255,255,0.04))',
+                        cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600, width: '100%',
+                        minWidth: 0, overflow: 'hidden', textAlign: 'left', justifyContent: 'flex-start',
+                        transition: 'background-color 0.2s, border-color 0.2s',
+                      }}
+                    >
+                      <UiPluginIcon size={16} style={{ flexShrink: 0, opacity: 0.82 }} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexGrow: 1 }}>
+                        {plugin.name}
+                      </span>
+                    </button>
+                  ))}
                  {(data.templates || []).map((tpl, i) => {
                   const isDragging = data.draggedIndex === i;
                   const isDragOver = data.dragOverIndex === i;
@@ -1366,6 +1457,33 @@ const closeActiveByShortcut = useCallback(() => {
                   refreshKey={tab.refreshKey}
                 />
               </Suspense>
+            </div>
+          );
+        })}
+
+        {tabs.map(tab => {
+          if (tab.type !== 'plugin' || !tab.pluginId) return null;
+          const isTabVisible = isVisible && !showGrid && tab.id === activeTabId;
+          return (
+            <div key={tab.id} style={{ display: isTabVisible ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, width: '100%', height: '100%', boxSizing: 'border-box' }}>
+              <UiPluginHost
+                pluginId={tab.pluginId}
+                projectRoot={project.root_path}
+                theme={theme}
+                active={isTabVisible}
+                onTitleChange={(nextTitle) => {
+                  setTabs(prev => prev.map(tItem => (
+                    tItem.id === tab.id && tItem.title !== nextTitle
+                      ? { ...tItem, title: nextTitle }
+                      : tItem
+                  )));
+                }}
+                onOpenEditorFile={(absPath) => {
+                  const parts = absPath.replace(/\\/g, '/').split('/');
+                  const name = parts[parts.length - 1] || absPath;
+                  handleOpenFile({ name, path: absPath, is_dir: false, size: 0 }, project.root_path);
+                }}
+              />
             </div>
           );
         })}

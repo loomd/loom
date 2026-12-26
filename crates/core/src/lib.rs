@@ -11,6 +11,7 @@ pub mod skill_console;
 pub mod skill_hub;
 pub mod skills;
 pub mod storage;
+pub mod ui_plugins;
 
 /// 进程级环境变量锁：所有修改 `LOOM_*` / `MINIMAX_DATA_DIR` / `ZCODE_DATA_BASE_DIR`
 /// 等环境变量的单元测试必须共用此锁，防止跨模块并发跑单测时相互污染。

@@ -7,7 +7,7 @@ import { useOptionalI18n } from '../I18nContext';
 export interface ConsoleTab {
   id: string;
   title: string;
-  type: 'overview' | 'terminal' | 'editor' | 'agents-skills' | 'model-config';
+  type: 'overview' | 'terminal' | 'editor' | 'agents-skills' | 'model-config' | 'plugin';
   cwd: string;
   command?: string;
   agentType?: AgentType;
@@ -16,6 +16,7 @@ export interface ConsoleTab {
   args?: string[];
   env?: Record<string, string>;
   filePath?: string;
+  pluginId?: string;
   isDirty?: boolean;
   initialCommand?: string;
   /** Incremented to force FileEditor to re-read the file from disk */

@@ -2268,6 +2268,7 @@ mod crash_shield;
 mod whats_new;
 mod hermes;
 mod automation_scheduler;
+mod ui_plugins_watch;
 
 fn get_window_state_path() -> std::path::PathBuf {
     let mut path = cstore::get_config_path();
@@ -3171,6 +3172,180 @@ async fn automation_read_artifact(
 }
 
 #[tauri::command]
+fn ui_plugin_list() -> Result<Vec<loom_core::ui_plugins::UiPluginView>, String> {
+    loom_core::ui_plugins::list_ui_plugins()
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+fn ui_plugin_create(
+    id: String,
+    name: String,
+    description: Option<String>,
+    dataRoots: Option<Vec<String>>,
+    projectIds: Option<Vec<String>>,
+) -> Result<loom_core::ui_plugins::UiPluginView, String> {
+    let view = loom_core::ui_plugins::create_ui_plugin(
+        &id,
+        &name,
+        description,
+        dataRoots.unwrap_or_default(),
+        projectIds.unwrap_or_default(),
+    )?;
+    let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
+    Ok(view)
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+fn ui_plugin_update(
+    id: String,
+    name: String,
+    description: Option<String>,
+    entry: Option<String>,
+    dataRoots: Option<Vec<String>>,
+    projectIds: Option<Vec<String>>,
+) -> Result<loom_core::ui_plugins::UiPluginView, String> {
+    let view = loom_core::ui_plugins::update_ui_plugin(
+        &id,
+        &name,
+        description,
+        entry,
+        dataRoots.unwrap_or_default(),
+        projectIds.unwrap_or_default(),
+    )?;
+    let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
+    Ok(view)
+}
+
+#[tauri::command]
+fn ui_plugin_delete(id: String) -> Result<(), String> {
+    loom_core::ui_plugins::delete_ui_plugin(&id)?;
+    let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
+    Ok(())
+}
+
+#[tauri::command]
+fn ui_plugin_read_data(
+    id: String,
+    path: String,
+) -> Result<loom_core::ui_plugins::UiPluginDataRead, String> {
+    loom_core::ui_plugins::read_ui_plugin_data(&id, &path)
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+fn ui_plugin_write_data(
+    id: String,
+    path: String,
+    content: String,
+    expectedMtimeMs: Option<u64>,
+) -> Result<loom_core::ui_plugins::UiPluginDataWrite, String> {
+    loom_core::ui_plugins::write_ui_plugin_data(&id, &path, &content, expectedMtimeMs)
+}
+
+#[tauri::command]
+fn ui_plugin_list_dir(
+    id: String,
+    path: Option<String>,
+) -> Result<Vec<loom_core::ui_plugins::UiPluginDirEntry>, String> {
+    loom_core::ui_plugins::list_ui_plugin_dir(&id, path.as_deref())
+}
+
+#[tauri::command]
+fn ui_plugin_watch_sync(app_handle: tauri::AppHandle) -> Result<(), String> {
+    ui_plugins_watch::sync_data_root_watches(app_handle);
+    Ok(())
+}
+
+#[tauri::command]
+fn ui_plugin_open_dir(id: String) -> Result<(), String> {
+    let view = loom_core::ui_plugins::get_ui_plugin(&id)?;
+    let target = std::path::PathBuf::from(&view.dir_path);
+    if !target.is_dir() {
+        return Err("插件目录不存在".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn decode_percent_uri(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h1), Some(h2)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h1 << 4) | h2) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn handle_loom_plugin_protocol(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    let raw_path = request.uri().path().trim_start_matches('/');
+    let decoded = decode_percent_uri(raw_path);
+    let mut parts = decoded.splitn(2, '/');
+    let plugin_id = parts.next().unwrap_or("");
+    let rel_path = parts.next().unwrap_or("");
+
+    match loom_core::ui_plugins::read_ui_plugin_asset(plugin_id, rel_path) {
+        Ok((body, mime)) => tauri::http::Response::builder()
+            .status(200)
+            .header("Content-Type", mime)
+            .header("Cache-Control", "no-store")
+            .header("Access-Control-Allow-Origin", "*")
+            .body(body)
+            .unwrap_or_else(|_| {
+                tauri::http::Response::builder()
+                    .status(500)
+                    .body(b"Failed to build response".to_vec())
+                    .unwrap()
+            }),
+        Err(err) => tauri::http::Response::builder()
+            .status(404)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .header("Cache-Control", "no-store")
+            .header("Access-Control-Allow-Origin", "*")
+            .body(err.into_bytes())
+            .unwrap_or_else(|_| {
+                tauri::http::Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .unwrap()
+            }),
+    }
+}
+
+#[tauri::command]
 #[allow(non_snake_case)]
 fn automation_open_run_dir(id: String, runId: Option<String>) -> Result<(), String> {
     let art = loom_core::automation_hub::read_run_artifact(&id, runId.as_deref())?;
@@ -3271,6 +3446,8 @@ fn spawn_loom_hub_watcher(app_handle: tauri::AppHandle) {
     let _ = std::fs::create_dir_all(&hub_dir);
     let skills_root = hub_dir.join("skills");
     let automations_root = hub_dir.join("automations");
+    let ui_plugins_root = hub_dir.join(loom_core::ui_plugins::UI_PLUGINS_DIR_NAME);
+    let _ = std::fs::create_dir_all(&ui_plugins_root);
 
     std::thread::spawn(move || {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -3287,8 +3464,50 @@ fn spawn_loom_hub_watcher(app_handle: tauri::AppHandle) {
         }
         let mut last_hub_emit = std::time::Instant::now() - std::time::Duration::from_secs(10);
         let mut last_auto_emit = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        let record_ui_plugin_event =
+            |p: &std::path::Path,
+             ids: &mut std::collections::BTreeSet<String>,
+             manifest_hit: &mut bool,
+             asset_hit: &mut bool,
+             data_paths: &mut std::collections::BTreeSet<String>| {
+                if !p.starts_with(&ui_plugins_root) {
+                    return;
+                }
+                let Ok(rel) = p.strip_prefix(&ui_plugins_root) else {
+                    return;
+                };
+                let mut comps = rel.components();
+                let Some(std::path::Component::Normal(plugin_seg)) = comps.next() else {
+                    *manifest_hit = true;
+                    return;
+                };
+                let plugin_id = plugin_seg.to_string_lossy().to_string();
+                if plugin_id.starts_with('.') {
+                    return;
+                }
+                ids.insert(plugin_id);
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if comps.next().is_none()
+                    || name == loom_core::ui_plugins::UI_PLUGIN_MANIFEST_FILE
+                {
+                    *manifest_hit = true;
+                } else if ui_plugins_watch::is_plugin_data_file(p) {
+                    let s = p.to_string_lossy().to_string();
+                    #[cfg(target_os = "windows")]
+                    let s = s.strip_prefix(r"\\?\").unwrap_or(&s).to_string();
+                    data_paths.insert(s);
+                } else {
+                    *asset_hit = true;
+                }
+            };
         while let Ok(ev) = rx.recv() {
             let (mut hub_hit, mut auto_hit) = (false, false);
+            let mut ui_plugin_ids: std::collections::BTreeSet<String> =
+                std::collections::BTreeSet::new();
+            let mut ui_manifest_hit = false;
+            let mut ui_asset_hit = false;
+            let mut ui_data_paths: std::collections::BTreeSet<String> =
+                std::collections::BTreeSet::new();
             if let Ok(event) = ev {
                 for p in &event.paths {
                     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -3307,9 +3526,17 @@ fn spawn_loom_hub_watcher(app_handle: tauri::AppHandle) {
                     if is_auto_file || p.starts_with(&automations_root) {
                         auto_hit = true;
                     }
+                    record_ui_plugin_event(
+                        p,
+                        &mut ui_plugin_ids,
+                        &mut ui_manifest_hit,
+                        &mut ui_asset_hit,
+                        &mut ui_data_paths,
+                    );
                 }
             }
-            if !hub_hit && !auto_hit {
+            let ui_hit = ui_manifest_hit || ui_asset_hit || !ui_data_paths.is_empty();
+            if !hub_hit && !auto_hit && !ui_hit {
                 continue;
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
@@ -3334,6 +3561,13 @@ fn spawn_loom_hub_watcher(app_handle: tauri::AppHandle) {
                         {
                             auto_hit = true;
                         }
+                        record_ui_plugin_event(
+                            p,
+                            &mut ui_plugin_ids,
+                            &mut ui_manifest_hit,
+                            &mut ui_asset_hit,
+                            &mut ui_data_paths,
+                        );
                     }
                 }
             }
@@ -3345,6 +3579,19 @@ fn spawn_loom_hub_watcher(app_handle: tauri::AppHandle) {
             if auto_hit && last_auto_emit.elapsed() >= std::time::Duration::from_millis(400) {
                 last_auto_emit = std::time::Instant::now();
                 let _ = app_handle.emit(automation_scheduler::AUTOMATIONS_CHANGED_EVENT, ());
+            }
+            if ui_manifest_hit || ui_asset_hit || !ui_data_paths.is_empty() {
+                if ui_manifest_hit {
+                    ui_plugins_watch::sync_data_root_watches(app_handle.clone());
+                    let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
+                }
+                let payload = ui_plugins_watch::UiPluginsChangedPayload {
+                    plugin_ids: ui_plugin_ids.into_iter().collect(),
+                    manifest_changed: ui_manifest_hit,
+                    asset_changed: ui_asset_hit,
+                    data_paths: ui_data_paths.into_iter().collect(),
+                };
+                let _ = app_handle.emit(ui_plugins_watch::UI_PLUGINS_CHANGED_EVENT, payload);
             }
         }
     });
@@ -3450,6 +3697,9 @@ fn main() {
     }
 
     let builder = tauri::Builder::default()
+        .register_uri_scheme_protocol("loom-plugin", |_ctx, request| {
+            handle_loom_plugin_protocol(request)
+        })
         .on_page_load(|_webview, payload| {
             println!(
                 "[Startup] webview page load {:?} t=+{}ms url={}",
@@ -3583,6 +3833,8 @@ fn main() {
             // removing templates) so the derive panel refreshes in real time.
             spawn_config_watcher(app.handle().clone());
             spawn_loom_hub_watcher(app.handle().clone());
+            ui_plugins_watch::sync_data_root_watches(app.handle().clone());
+            let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
             automation_scheduler::start_scheduler(app.handle().clone());
 
             // Restore autostart setting from config after version update
@@ -3919,6 +4171,15 @@ fn main() {
             automation_list_runs,
             automation_read_artifact,
             automation_open_run_dir,
+            ui_plugin_list,
+            ui_plugin_create,
+            ui_plugin_update,
+            ui_plugin_delete,
+            ui_plugin_read_data,
+            ui_plugin_write_data,
+            ui_plugin_list_dir,
+            ui_plugin_watch_sync,
+            ui_plugin_open_dir,
             check_agent_latest_version,
             check_agent_updates,
             get_skipped_agent_versions,

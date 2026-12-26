@@ -47,7 +47,7 @@ import HermesPage from "./pages/HermesPage";
 import McpSkillConsolePage from "./pages/McpSkillConsolePage";
 import AutomationsPage from "./pages/AutomationsPage";
 import { listen } from "@tauri-apps/api/event";
-import type { Template, AgentNotificationPayload, Page } from "./types";
+import type { Template, AgentNotificationPayload, Page, UiPluginView } from "./types";
 import { projectPathKey } from "./utils";
 
 function EmptyState({ onAdd, t }: { onAdd: () => void; t: (key: string) => string }) {
@@ -635,6 +635,19 @@ function App() {
 		window.dispatchEvent(new CustomEvent("loom-new-blank-terminal", { detail: { targetSlotIndex: spawnTargetSlot } }));
 	}, [spawnTargetSlot, setShowSpawnPanel]);
 
+	const handleSpawnPlugin = useCallback((plugin: UiPluginView) => {
+		setShowSpawnPanel(false);
+		window.dispatchEvent(new CustomEvent("loom-open-plugin", { detail: plugin }));
+	}, [setShowSpawnPanel]);
+
+	const handleManageUiPlugins = useCallback(() => {
+		setShowSpawnPanel(false);
+		setPage("console");
+		setTimeout(() => {
+			window.dispatchEvent(new Event("loom-console-select-ui-plugins"));
+		}, 0);
+	}, [setShowSpawnPanel, setPage]);
+
 	useEffect(() => {
 		const openSpawn = (e: Event) => {
 			const detail = (e as CustomEvent).detail;
@@ -756,8 +769,11 @@ function App() {
 				/>
 				{showSpawnPanel && (
 					<SpawnAgentPanel
+						projectId={targetProj?.id ?? null}
 						onSpawn={handleSpawnAgent}
 						onSpawnBlank={handleSpawnBlankTerminal}
+						onSpawnPlugin={handleSpawnPlugin}
+						onManageUiPlugins={handleManageUiPlugins}
 						onClose={() => setShowSpawnPanel(false)}
 					/>
 				)}
@@ -995,8 +1011,11 @@ function App() {
 			
 			{showSpawnPanel && (
 				<SpawnAgentPanel
+					projectId={p.selectedProjectId}
 					onSpawn={handleSpawnAgent}
 					onSpawnBlank={handleSpawnBlankTerminal}
+					onSpawnPlugin={handleSpawnPlugin}
+					onManageUiPlugins={handleManageUiPlugins}
 					onClose={() => setShowSpawnPanel(false)}
 				/>
 			)}

@@ -19,6 +19,10 @@ import type {
 	PersistedTerminal,
 	AgentHistoryEntry,
 	AgentHistoryPage,
+	UiPluginView,
+	UiPluginDataRead,
+	UiPluginDataWrite,
+	UiPluginDirEntry,
 } from "./types";
 
 // ─── CLI Tools ────────────────────────────────────────────
@@ -921,3 +925,73 @@ export const automationOpenRunDir = (
 	runId: string | null = null,
 ): Promise<void> =>
 	invoke("automation_open_run_dir", { id, runId });
+
+// ─── Global UI Tab Plugins ────────────────────────────────
+export const listUiPlugins = (): Promise<UiPluginView[]> =>
+	invoke("ui_plugin_list");
+
+export const createUiPlugin = (
+	id: string,
+	name: string,
+	description?: string | null,
+	dataRoots?: string[],
+	projectIds?: string[],
+): Promise<UiPluginView> =>
+	invoke("ui_plugin_create", {
+		id,
+		name,
+		description: description ?? null,
+		dataRoots: dataRoots ?? [],
+		projectIds: projectIds ?? [],
+	});
+
+export const updateUiPlugin = (
+	id: string,
+	name: string,
+	description?: string | null,
+	entry?: string | null,
+	dataRoots?: string[],
+	projectIds?: string[],
+): Promise<UiPluginView> =>
+	invoke("ui_plugin_update", {
+		id,
+		name,
+		description: description ?? null,
+		entry: entry ?? null,
+		dataRoots: dataRoots ?? [],
+		projectIds: projectIds ?? [],
+	});
+
+export const deleteUiPlugin = (id: string): Promise<void> =>
+	invoke("ui_plugin_delete", { id });
+
+export const readUiPluginData = (
+	id: string,
+	path: string,
+): Promise<UiPluginDataRead> =>
+	invoke("ui_plugin_read_data", { id, path });
+
+export const writeUiPluginData = (
+	id: string,
+	path: string,
+	content: string,
+	expectedMtimeMs?: number | null,
+): Promise<UiPluginDataWrite> =>
+	invoke("ui_plugin_write_data", {
+		id,
+		path,
+		content,
+		expectedMtimeMs: expectedMtimeMs ?? null,
+	});
+
+export const listUiPluginDir = (
+	id: string,
+	path?: string | null,
+): Promise<UiPluginDirEntry[]> =>
+	invoke("ui_plugin_list_dir", { id, path: path ?? null });
+
+export const syncUiPluginWatches = (): Promise<void> =>
+	invoke("ui_plugin_watch_sync");
+
+export const openUiPluginDir = (id: string): Promise<void> =>
+	invoke("ui_plugin_open_dir", { id });
