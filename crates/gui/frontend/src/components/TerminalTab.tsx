@@ -36,29 +36,39 @@ const parseFontSize = (size?: string | number): number => {
   return 15;
 };
 
+const hexToXtermRgb = (hex: string): string => {
+  const clean = hex.replace('#', '');
+  const r = clean.slice(0, 2).toLowerCase();
+  const g = clean.slice(2, 4).toLowerCase();
+  const b = clean.slice(4, 6).toLowerCase();
+  return `rgb:${r}${r}/${g}${g}/${b}${b}`;
+};
+
 const getTerminalTheme = (theme?: 'day' | 'gray') => {
   switch (theme) {
     case 'day':
       return {
-        background: '#1E1F22',
-        foreground: '#e4e4e7',
-        cursor: '#a1a1aa',
-        black: '#18181b',
-        red: '#ef4444',
-        green: '#22c55e',
-        yellow: '#eab308',
-        blue: '#3b82f6',
-        magenta: '#a855f7',
-        cyan: '#06b6d4',
-        white: '#f4f4f5',
-        brightBlack: '#71717a',
-        brightRed: '#f87171',
-        brightGreen: '#4ade80',
-        brightYellow: '#facc15',
-        brightBlue: '#60a5fa',
-        brightMagenta: '#c084fc',
-        brightCyan: '#22d3ee',
-        brightWhite: '#fafafa',
+        background: '#ffffff',
+        foreground: '#111827',
+        cursor: '#111827',
+        cursorAccent: '#ffffff',
+        selectionBackground: 'rgba(109, 40, 217, 0.20)',
+        black: '#111827',
+        red: '#dc2626',
+        green: '#15803d',
+        yellow: '#a16207',
+        blue: '#1d4ed8',
+        magenta: '#7e22ce',
+        cyan: '#0e7490',
+        white: '#475569',
+        brightBlack: '#52525b',
+        brightRed: '#b91c1c',
+        brightGreen: '#166534',
+        brightYellow: '#854d0e',
+        brightBlue: '#1e40af',
+        brightMagenta: '#6b21a8',
+        brightCyan: '#155e75',
+        brightWhite: '#18181b',
       };
     case 'gray':
     default:
@@ -66,6 +76,8 @@ const getTerminalTheme = (theme?: 'day' | 'gray') => {
         background: '#1E1F22',
         foreground: '#e0e0e0',
         cursor: '#a0a0a0',
+        cursorAccent: '#1E1F22',
+        selectionBackground: 'rgba(144, 97, 249, 0.30)',
         black: '#1a1a1f',
         red: '#f87171',
         green: '#4ade80',
@@ -105,6 +117,13 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
     fontFamilyRef.current = fontFamily;
   }, [fontFamily]);
 
+  const themeRef = useRef(theme);
+  useEffect(() => {
+    themeRef.current = theme;
+  }, [theme]);
+
+  const colorSchemeNotifyRef = useRef<boolean>(false);
+
   const isVisibleRef = useRef(isVisible);
   useEffect(() => {
     isVisibleRef.current = isVisible;
@@ -126,6 +145,7 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
     let active = true;
     let cleanupFn: (() => void) | null = null;
     let cleanupComposition: (() => void) | null = null;
+    let cleanupOsc: (() => void) | null = null;
     let isComposing = false;
     const ptyBuffer: Uint8Array[] = [];
 
@@ -214,7 +234,8 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
         fontFamily: resolvedFontFamily,
         fontSize: parseFontSize(fontSizeRef.current),
         scrollback: 10000,
-        theme: getTerminalTheme(theme)
+        theme: getTerminalTheme(themeRef.current),
+        minimumContrastRatio: themeRef.current === 'day' ? 6 : 1,
       });
 
       const fitAddon = new FitAddon();
@@ -347,6 +368,64 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
       termRef.current = term;
       fitAddonRef.current = fitAddon;
 
+      // Respond to OSC 10 (foreground) / OSC 11 (background) queries so
+      // theme-aware CLI TUIs can detect light vs. dark terminal surfaces.
+      const sendOscResponse = (seq: string) => {
+        const encoder = new TextEncoder();
+        const bytes = encoder.encode(seq);
+        invoke('pty_write', { sessionId, data: Array.from(bytes) }).catch(err => {
+          console.warn('PTY OSC response write failed:', err);
+        });
+      };
+      const osc10Sub = term.parser?.registerOscHandler?.(10, (data) => {
+        if (data === '?') {
+          const currentTheme = getTerminalTheme(themeRef.current);
+          sendOscResponse(`\x1b]10;${hexToXtermRgb(currentTheme.foreground)}\x1b\\`);
+          return true;
+        }
+        return false;
+      });
+      const osc11Sub = term.parser?.registerOscHandler?.(11, (data) => {
+        if (data === '?') {
+          const currentTheme = getTerminalTheme(themeRef.current);
+          sendOscResponse(`\x1b]11;${hexToXtermRgb(currentTheme.background)}\x1b\\`);
+          return true;
+        }
+        return false;
+      });
+      // Support DEC private mode 2031 (color scheme update notifications) and
+      // CSI ? 996 n (color scheme query) so theme-aware TUIs can switch live.
+      const hasCsiParam = (params: (number | number[])[], target: number) =>
+        params.some((p) => (Array.isArray(p) ? p[0] === target : p === target));
+      const csiEnableNotifySub = term.parser?.registerCsiHandler?.({ prefix: '?', final: 'h' }, (params) => {
+        if (hasCsiParam(params, 2031)) {
+          colorSchemeNotifyRef.current = true;
+        }
+        return false;
+      });
+      const csiDisableNotifySub = term.parser?.registerCsiHandler?.({ prefix: '?', final: 'l' }, (params) => {
+        if (hasCsiParam(params, 2031)) {
+          colorSchemeNotifyRef.current = false;
+        }
+        return false;
+      });
+      const csiQuerySchemeSub = term.parser?.registerCsiHandler?.({ prefix: '?', final: 'n' }, (params) => {
+        if (hasCsiParam(params, 996)) {
+          const seq = themeRef.current === 'day' ? '\x1b[?997;2n' : '\x1b[?997;1n';
+          sendOscResponse(seq);
+          return true;
+        }
+        return false;
+      });
+      cleanupOsc = () => {
+        osc10Sub?.dispose();
+        osc11Sub?.dispose();
+        csiEnableNotifySub?.dispose();
+        csiDisableNotifySub?.dispose();
+        csiQuerySchemeSub?.dispose();
+        colorSchemeNotifyRef.current = false;
+      };
+
       // Load History Buffer & attach events
       const initShell = async () => {
         // 1. Initial fit check: 确保容器已具备准确尺寸
@@ -367,13 +446,17 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
         const rows = term.rows && term.rows > 0 ? term.rows : 24;
 
         // 2. Spawn PTY process
+        const ptyEnv: Record<string, string> = { ...(env ?? {}) };
+        if (!('COLORFGBG' in ptyEnv)) {
+          ptyEnv.COLORFGBG = themeRef.current === 'day' ? '0;15' : '15;0';
+        }
         try {
           await invoke('pty_spawn', {
             sessionId,
             cwd,
             command,
             args,
-            env,
+            env: ptyEnv,
             cols,
             rows
           });
@@ -521,6 +604,7 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
       resizeObserver.disconnect();
       if (cleanupFn) cleanupFn();
       if (cleanupComposition) cleanupComposition();
+      if (cleanupOsc) cleanupOsc();
 
       document.removeEventListener('scroll', preventGlobalScroll, true);
 
@@ -659,14 +743,37 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
     }
   }, [fontFamily, sessionId]);
 
-  const getOuterBg = (theme?: 'day' | 'gray') => {
-    switch (theme) {
-      case 'gray': return '#1E1F22';
-      default: return '#1E1F22';
+  // Dynamically update terminal color theme when theme prop changes
+  useEffect(() => {
+    themeRef.current = theme;
+    const nextBg = theme === 'day' ? '#ffffff' : '#1E1F22';
+    if (outerRef.current) {
+      outerRef.current.style.backgroundColor = nextBg;
+      outerRef.current.style.setProperty('--loom-term-bg', nextBg);
     }
+    if (!termRef.current) return;
+    if (termRef.current.options) {
+      termRef.current.options.theme = getTerminalTheme(theme);
+      termRef.current.options.minimumContrastRatio = theme === 'day' ? 6 : 1;
+    }
+    if (typeof termRef.current.refresh === 'function') {
+      termRef.current.refresh(0, Math.max(0, termRef.current.rows - 1));
+    }
+    if (colorSchemeNotifyRef.current && spawnSuccessRef.current) {
+      const encoder = new TextEncoder();
+      const seq = theme === 'day' ? '\x1b[?997;2n' : '\x1b[?997;1n';
+      invoke('pty_write', { sessionId, data: Array.from(encoder.encode(seq)) }).catch((err) => {
+        console.warn('PTY color scheme notification failed:', err);
+      });
+    }
+  }, [theme, sessionId]);
+
+  const getOuterBg = (theme?: 'day' | 'gray') => {
+    return theme === 'day' ? '#ffffff' : '#1E1F22';
   };
 
   const parsedFontSize = parseFontSize(fontSize);
+  const outerBg = getOuterBg(theme);
 
   return (
     <div
@@ -677,7 +784,8 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
       style={{
         width: '100%',
         height: '100%',
-        backgroundColor: getOuterBg(theme),
+        backgroundColor: outerBg,
+        ['--loom-term-bg' as string]: outerBg,
         padding: `0px`,
         margin: '0px',
         overflow: 'hidden',
@@ -695,7 +803,7 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
         }
         .xterm-viewport {
           height: 100% !important;
-          background-color: ${getOuterBg(theme)} !important;
+          background-color: var(--loom-term-bg, var(--terminal-bg, #1E1F22)) !important;
         }
         .xterm .xterm-helpers {
           left: 0;

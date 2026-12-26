@@ -29,8 +29,27 @@ function FakeTerminal(this: Record<string, unknown>, opts?: Record<string, unkno
   textarea.addEventListener("compositionupdate", updateCompositionElements);
   textarea.addEventListener("compositionend", () => { composing = false; });
   const line = { getCell: vi.fn() };
+  const oscHandlers = new Map<number, (data: string) => boolean>();
+  const csiHandlers = new Map<string, (params: (number | number[])[]) => boolean>();
   Object.assign(this, {
-    options: { fontSize: opts?.fontSize ?? 13 },
+    options: {
+      fontSize: opts?.fontSize ?? 13,
+      theme: opts?.theme,
+      minimumContrastRatio: opts?.minimumContrastRatio,
+    },
+    parser: {
+      registerOscHandler: vi.fn((code: number, cb: (data: string) => boolean) => {
+        oscHandlers.set(code, cb);
+        return { dispose: vi.fn(() => oscHandlers.delete(code)) };
+      }),
+      registerCsiHandler: vi.fn((id: { prefix?: string; final: string }, cb: (params: (number | number[])[]) => boolean) => {
+        const key = `${id.prefix ?? ""}${id.final}`;
+        csiHandlers.set(key, cb);
+        return { dispose: vi.fn(() => csiHandlers.delete(key)) };
+      }),
+    },
+    _oscHandlers: oscHandlers,
+    _csiHandlers: csiHandlers,
     loadAddon: vi.fn(),
     open: vi.fn((container: HTMLElement) => container.append(element)),
     onData: vi.fn(() => ({ dispose: vi.fn() })),
@@ -271,17 +290,114 @@ describe("TerminalTab", () => {
     expect(mockInvoke).toHaveBeenCalledWith("pty_close", { sessionId: "sess-1" });
   });
 
-  it("renders with different themes", async () => {
+  it("renders with different themes and updates theme dynamically", async () => {
     const { TerminalTab } = await import("../components/TerminalTab");
-    const { container: dayContainer } = render(
-      <TerminalTab sessionId="s-1" cwd="/tmp" isVisible={true} theme="day" />
+    const { container, rerender } = render(
+      <TerminalTab sessionId="s-theme" cwd="/tmp" isVisible={true} theme="gray" />
     );
-    expect(dayContainer.querySelector('[style*="background-color"]')).toBeTruthy();
+    await vi.waitFor(() => {
+      expect(mockTerminalInstance).toBeDefined();
+      const opts = mockTerminalInstance.options as { theme?: { background?: string }; minimumContrastRatio?: number };
+      expect(opts.theme?.background).toBe("#1E1F22");
+      expect(opts.minimumContrastRatio).toBe(1);
+    });
+    expect(container.querySelector('[style*="background-color: rgb(30, 31, 34)"]')).toBeTruthy();
 
-    const { container: grayContainer } = render(
-      <TerminalTab sessionId="s-2" cwd="/tmp" isVisible={true} theme="gray" />
+    rerender(
+      <TerminalTab sessionId="s-theme" cwd="/tmp" isVisible={true} theme="day" />
     );
-    expect(grayContainer.querySelector('[style*="background-color"]')).toBeTruthy();
+    await vi.waitFor(() => {
+      const opts = mockTerminalInstance.options as { theme?: { background?: string; foreground?: string }; minimumContrastRatio?: number };
+      expect(opts.theme?.background).toBe("#ffffff");
+      expect(opts.theme?.foreground).toBe("#111827");
+      expect(opts.minimumContrastRatio).toBe(6);
+    });
+    expect(container.querySelector('[style*="background-color: rgb(255, 255, 255)"]')).toBeTruthy();
+    expect(mockTerminalInstance.refresh).toHaveBeenCalled();
+
+    rerender(
+      <TerminalTab sessionId="s-theme" cwd="/tmp" isVisible={true} theme="gray" />
+    );
+    await vi.waitFor(() => {
+      const opts = mockTerminalInstance.options as { theme?: { background?: string }; minimumContrastRatio?: number };
+      expect(opts.theme?.background).toBe("#1E1F22");
+      expect(opts.minimumContrastRatio).toBe(1);
+    });
+  });
+
+  it("passes COLORFGBG and responds to OSC 10/11 color queries", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const mockInvoke = invoke as ReturnType<typeof vi.fn>;
+    mockInvoke.mockClear();
+    mockInvoke.mockResolvedValue(undefined);
+
+    const { TerminalTab } = await import("../components/TerminalTab");
+    render(
+      <TerminalTab sessionId="s-osc" cwd="/tmp" isVisible={true} theme="day" />
+    );
+
+    await vi.waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith(
+        "pty_spawn",
+        expect.objectContaining({
+          sessionId: "s-osc",
+          env: expect.objectContaining({ COLORFGBG: "0;15" }),
+        })
+      );
+    });
+
+    const oscHandlers = mockTerminalInstance._oscHandlers as Map<number, (data: string) => boolean>;
+    expect(oscHandlers.get(10)?.("?")).toBe(true);
+    expect(oscHandlers.get(11)?.("?")).toBe(true);
+
+    const decoder = new TextDecoder();
+    const writeCalls = mockInvoke.mock.calls.filter(([cmd]) => cmd === "pty_write");
+    const decoded = writeCalls.map(([, args]) => decoder.decode(new Uint8Array((args as { data: number[] }).data)));
+    expect(decoded).toContain("\x1b]10;rgb:1111/1818/2727\x1b\\");
+    expect(decoded).toContain("\x1b]11;rgb:ffff/ffff/ffff\x1b\\");
+  });
+
+  it("supports DEC mode 2031 and CSI ? 996 n live color scheme notifications", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const mockInvoke = invoke as ReturnType<typeof vi.fn>;
+    mockInvoke.mockClear();
+    mockInvoke.mockResolvedValue(undefined);
+
+    const { TerminalTab } = await import("../components/TerminalTab");
+    const { rerender } = render(
+      <TerminalTab sessionId="s-2031" cwd="/tmp" isVisible={true} theme="day" />
+    );
+
+    await vi.waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith(
+        "pty_spawn",
+        expect.objectContaining({ sessionId: "s-2031" })
+      );
+    });
+
+    const csiHandlers = mockTerminalInstance._csiHandlers as Map<string, (params: (number | number[])[]) => boolean>;
+    expect(csiHandlers.get("?h")?.([2031])).toBe(false);
+    expect(csiHandlers.get("?n")?.([996])).toBe(true);
+
+    rerender(
+      <TerminalTab sessionId="s-2031" cwd="/tmp" isVisible={true} theme="gray" />
+    );
+
+    const decoder = new TextDecoder();
+    await vi.waitFor(() => {
+      const writeCalls = mockInvoke.mock.calls.filter(([cmd]) => cmd === "pty_write");
+      const decoded = writeCalls.map(([, args]) => decoder.decode(new Uint8Array((args as { data: number[] }).data)));
+      expect(decoded).toContain("\x1b[?997;2n");
+      expect(decoded).toContain("\x1b[?997;1n");
+    });
+
+    mockInvoke.mockClear();
+    expect(csiHandlers.get("?l")?.([2031])).toBe(false);
+    rerender(
+      <TerminalTab sessionId="s-2031" cwd="/tmp" isVisible={true} theme="day" />
+    );
+    await vi.advanceTimersByTimeAsync(50);
+    expect(mockInvoke).not.toHaveBeenCalledWith("pty_write", expect.anything());
   });
 
   it("updates terminal font size dynamically when fontSize prop changes", async () => {

@@ -212,31 +212,31 @@ body.theme-gray {
 
 /* ─── Day/Light Theme Override ─── */
 body.theme-day {
-  --bg-base:       #f2f2ed; /* Warm eye-care light background */
-  --bg-surface:    rgba(0,0,0,0.025);
-  --bg-elevated:   rgba(0,0,0,0.045);
-  --bg-hover:      rgba(0,0,0,0.065);
+  --bg-base:       #f0f1f4; /* Crisp neutral light shell background */
+  --bg-surface:    rgba(15,23,42,0.04);
+  --bg-elevated:   rgba(15,23,42,0.075);
+  --bg-hover:      rgba(15,23,42,0.10);
 
-  --border-subtle: rgba(0,0,0,0.06);
-  --border-mid:    rgba(0,0,0,0.11);
-  --border-bright: rgba(0,0,0,0.16);
+  --border-subtle: rgba(15,23,42,0.10);
+  --border-mid:    rgba(15,23,42,0.16);
+  --border-bright: rgba(15,23,42,0.24);
 
-  --text-primary:  #1e1e21; /* Soft near-black for comfortable reading */
-  --text-secondary:#6b6b72; /* Muted gray text */
-  --text-tertiary: #8b8b93;
+  --text-primary:  #111827; /* Crisp near-black for strong legibility */
+  --text-secondary:#475569; /* Higher-contrast slate secondary text */
+  --text-tertiary: #64748b;
 
-  --accent-purple: #7c3aed; /* Deeper purple for readability */
-  --accent-purple-dim: rgba(124,58,237,0.09);
-  --accent-emerald:#059669; /* Deeper emerald for readability */
-  --accent-emerald-dim: rgba(5,150,105,0.09);
+  --accent-purple: #6d28d9; /* Deeper purple for readability */
+  --accent-purple-dim: rgba(109,40,217,0.10);
+  --accent-emerald:#047857; /* Deeper emerald for readability */
+  --accent-emerald-dim: rgba(4,120,87,0.10);
   --accent-blue:   #1d4ed8;
-  --accent-sky:    #0284c7;
+  --accent-sky:    #0369a1;
 
-  --bg-sidebar:    rgba(0,0,0,0.015);
-  --bg-card-outer: rgba(0,0,0,0.012);
-  --bg-card-inner: rgba(0,0,0,0.02);
-  --bg-modal:      #f7f7f3;
-  --border-inset:  rgba(0,0,0,0.04);
+  --bg-sidebar:    #e8eaef; /* Subtle step below base for clear hierarchy */
+  --bg-card-outer: rgba(15,23,42,0.025);
+  --bg-card-inner: #ffffff;
+  --bg-modal:      #ffffff;
+  --border-inset:  rgba(15,23,42,0.08);
   --shadow-card-inset: none;
 
   --shadow-glow-purple: none;
@@ -247,9 +247,9 @@ body.theme-day {
   --ambient-orb-emerald: none;
 
   /* ─── Terminal variables (day) ─── */
-  --terminal-bg: #1E1F22;
-  --terminal-text: #c8c8c8;
-  --terminal-error: #f87171;
+  --terminal-bg: #ffffff;
+  --terminal-text: #111827;
+  --terminal-error: #dc2626;
 }
 
 /* ─── Scrollbar ──────────────────────────────────────────── */
@@ -472,6 +472,13 @@ body.theme-day {
   background: var(--bg-elevated);
   color: var(--text-primary);
   border-color: var(--border-subtle);
+}
+
+body.theme-day .nav-item.active,
+body.theme-day .workspace-tab-item.active {
+  background: #ffffff;
+  color: var(--text-primary);
+  border-color: var(--border-mid);
 }
 
 
@@ -1670,6 +1677,14 @@ body.theme-day .settings-nav-tab.active {
 
 .spec-preview-env {
   color: #7dd3fc;
+}
+
+body.theme-day .spec-preview-terminal {
+  box-shadow: none;
+}
+
+body.theme-day .spec-preview-env {
+  color: #0369a1;
 }
 
 .spec-preview-cmd {

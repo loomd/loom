@@ -685,8 +685,8 @@ export default function GeneralSettingsTab({
 							</div>
 						</div>
 
-						<div className="settings-font-preview" style={{ background: "#1E1F22" }}>
-							<span className="settings-field-label" style={{ color: "#a1a1aa" }}>
+						<div className="settings-font-preview" style={{ background: "var(--terminal-bg, #1E1F22)" }}>
+							<span className="settings-field-label" style={{ color: theme === "day" ? "#475569" : "#a1a1aa" }}>
 								{t("settings.font.termPreview")}
 							</span>
 							<div
@@ -695,16 +695,16 @@ export default function GeneralSettingsTab({
 									fontSize: terminalFontSize || "15px",
 									fontWeight: 400,
 									lineHeight: 1.5,
-									color: "#e4e4e7",
+									color: theme === "day" ? "#111827" : "#e4e4e7",
 								}}
 							>
 								<div>
-									<span style={{ color: "#4ade80" }}>user@loom</span>:
-									<span style={{ color: "#60a5fa" }}>~/project</span>${" "}
-									<span style={{ color: "#facc15" }}>loom run test</span>
+									<span style={{ color: theme === "day" ? "#15803d" : "#4ade80" }}>user@loom</span>:
+									<span style={{ color: theme === "day" ? "#1d4ed8" : "#60a5fa" }}>~/project</span>${" "}
+									<span style={{ color: theme === "day" ? "#a16207" : "#facc15" }}>loom run test</span>
 								</div>
-								<div style={{ color: "#a1a1aa" }}>{t("settings.font.termPreviewSample1")}</div>
-								<div style={{ color: "#4ade80" }}>{t("settings.font.termPreviewSample2")}</div>
+								<div style={{ color: theme === "day" ? "#475569" : "#a1a1aa" }}>{t("settings.font.termPreviewSample1")}</div>
+								<div style={{ color: theme === "day" ? "#15803d" : "#4ade80" }}>{t("settings.font.termPreviewSample2")}</div>
 							</div>
 						</div>
 					</div>
@@ -1297,9 +1297,11 @@ export default function GeneralSettingsTab({
 									<div
 										style={{
 											height: "52px",
-											backgroundColor: "#1E1F22",
+											backgroundColor: "var(--terminal-bg, #1E1F22)",
 											backgroundImage:
-												"linear-gradient(45deg, rgba(255,255,255,0.03) 25%, transparent 25%, transparent 75%, rgba(255,255,255,0.03) 75%), linear-gradient(45deg, rgba(255,255,255,0.03) 25%, transparent 25%, transparent 75%, rgba(255,255,255,0.03) 75%)",
+												theme === "day"
+													? "linear-gradient(45deg, rgba(0,0,0,0.035) 25%, transparent 25%, transparent 75%, rgba(0,0,0,0.035) 75%), linear-gradient(45deg, rgba(0,0,0,0.035) 25%, transparent 25%, transparent 75%, rgba(0,0,0,0.035) 75%)"
+													: "linear-gradient(45deg, rgba(255,255,255,0.03) 25%, transparent 25%, transparent 75%, rgba(255,255,255,0.03) 75%), linear-gradient(45deg, rgba(255,255,255,0.03) 25%, transparent 25%, transparent 75%, rgba(255,255,255,0.03) 75%)",
 											backgroundSize: "16px 16px",
 											backgroundPosition: "0 0, 8px 8px",
 											borderRadius: "6px",
