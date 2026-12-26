@@ -1,4 +1,4 @@
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { UiPluginHost } from '../components/UiPluginHost';
 import type { UiPluginView } from '../types';
@@ -186,5 +186,56 @@ describe('UiPluginHost', () => {
       />,
     );
     expect(screen.getByTitle('示例面板')).toBe(firstIframe);
+  });
+
+  it('shows icon-only bottom-right actions only when hovering the corner zone', async () => {
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === 'ui_plugin_list') {
+        return Promise.resolve([{ ...basePlugin, entryExists: true }]);
+      }
+      if (cmd === 'ui_plugin_watch_sync') return Promise.resolve(undefined);
+      if (cmd === 'ui_plugin_open_dir') return Promise.resolve(undefined);
+      return Promise.resolve(undefined);
+    });
+
+    const { container } = render(
+      <UiPluginHost
+        pluginId="demo-panel"
+        projectRoot="/mock/project"
+        theme="dark"
+        active={true}
+      />,
+    );
+
+    await screen.findByTitle('示例面板');
+    const cornerZone = screen.getByTestId('ui-plugin-corner-actions');
+    const reloadBtn = screen.getByRole('button', { name: '刷新' });
+    const openDirBtn = screen.getByRole('button', { name: '打开目录' });
+
+    expect(cornerZone.style.right).toBe('0px');
+    expect(cornerZone.style.bottom).toBe('0px');
+    expect(reloadBtn.textContent).toBe('');
+    expect(openDirBtn.textContent).toBe('');
+    expect(reloadBtn.style.opacity).toBe('0');
+    expect(openDirBtn.style.opacity).toBe('0');
+
+    // Hovering outer plugin container must NOT reveal corner actions
+    fireEvent.mouseEnter(container.firstElementChild as Element);
+    expect(reloadBtn.style.opacity).toBe('0');
+    expect(openDirBtn.style.opacity).toBe('0');
+
+    // Hovering bottom-right corner zone reveals icon actions
+    fireEvent.mouseEnter(cornerZone);
+    expect(Number(reloadBtn.style.opacity)).toBeGreaterThan(0);
+    expect(Number(openDirBtn.style.opacity)).toBeGreaterThan(0);
+    expect(reloadBtn.style.pointerEvents).toBe('auto');
+
+    fireEvent.click(openDirBtn);
+    expect(mockInvoke).toHaveBeenCalledWith('ui_plugin_open_dir', { id: 'demo-panel' });
+
+    // Leaving the corner zone hides them again
+    fireEvent.mouseLeave(cornerZone);
+    expect(reloadBtn.style.opacity).toBe('0');
+    expect(openDirBtn.style.opacity).toBe('0');
   });
 });

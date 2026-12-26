@@ -95,6 +95,7 @@ export function UiPluginHost({
   const [reloadNonce, setReloadNonce] = useState(1);
   const [copied, setCopied] = useState(false);
   const [hovered, setHovered] = useState(false);
+  const [hoveredAction, setHoveredAction] = useState<'reload' | 'openDir' | null>(null);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const pluginRef = useRef<UiPluginView | null>(null);
@@ -355,8 +356,6 @@ export function UiPluginHost({
         flexDirection: 'column',
         backgroundColor: 'var(--bg-base)',
       }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
     >
       {loading ? (
         <div
@@ -544,52 +543,106 @@ export function UiPluginHost({
             }}
           />
           <div
+            data-testid="ui-plugin-corner-actions"
+            onMouseEnter={() => setHovered(true)}
+            onMouseLeave={() => {
+              setHovered(false);
+              setHoveredAction(null);
+            }}
+            onFocus={() => setHovered(true)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) {
+                setHovered(false);
+                setHoveredAction(null);
+              }
+            }}
             style={{
               position: 'absolute',
-              top: '8px',
-              right: '10px',
+              right: 0,
+              bottom: 0,
+              zIndex: 10,
+              padding: '10px',
               display: 'flex',
-              gap: '4px',
-              opacity: hovered ? 0.92 : 0,
-              pointerEvents: hovered ? 'auto' : 'none',
-              transition: 'opacity 140ms ease',
-              backgroundColor: 'var(--bg-modal, var(--bg-base))',
-              border: '1px solid var(--border-mid)',
-              borderRadius: '6px',
-              padding: '3px',
+              alignItems: 'center',
+              gap: '6px',
             }}
           >
             <button
               type="button"
               onClick={handleManualReload}
+              onMouseEnter={() => setHoveredAction('reload')}
+              onMouseLeave={() => setHoveredAction(null)}
               title={t('plugin.action.reload')}
+              aria-label={t('plugin.action.reload')}
               style={{
-                padding: '3px 7px',
-                borderRadius: '4px',
-                border: 'none',
-                backgroundColor: 'transparent',
-                color: 'var(--text-secondary)',
-                fontSize: '0.72rem',
+                width: '28px',
+                height: '28px',
+                padding: 0,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRadius: '6px',
+                border: `1px solid ${hoveredAction === 'reload' ? 'var(--border-bright)' : 'var(--border-mid)'}`,
+                backgroundColor: 'var(--bg-modal, var(--bg-base))',
+                color: hoveredAction === 'reload' ? 'var(--text-primary)' : 'var(--text-secondary)',
                 cursor: 'pointer',
+                opacity: hovered ? 0.96 : 0,
+                pointerEvents: hovered ? 'auto' : 'none',
+                transition: 'opacity 140ms ease, color 140ms ease, border-color 140ms ease',
               }}
             >
-              {t('plugin.action.reload')}
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <polyline points="21 3 21 9 15 9" />
+              </svg>
             </button>
             <button
               type="button"
               onClick={handleOpenDir}
+              onMouseEnter={() => setHoveredAction('openDir')}
+              onMouseLeave={() => setHoveredAction(null)}
               title={t('plugin.action.openDir')}
+              aria-label={t('plugin.action.openDir')}
               style={{
-                padding: '3px 7px',
-                borderRadius: '4px',
-                border: 'none',
-                backgroundColor: 'transparent',
-                color: 'var(--text-secondary)',
-                fontSize: '0.72rem',
+                width: '28px',
+                height: '28px',
+                padding: 0,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRadius: '6px',
+                border: `1px solid ${hoveredAction === 'openDir' ? 'var(--border-bright)' : 'var(--border-mid)'}`,
+                backgroundColor: 'var(--bg-modal, var(--bg-base))',
+                color: hoveredAction === 'openDir' ? 'var(--text-primary)' : 'var(--text-secondary)',
                 cursor: 'pointer',
+                opacity: hovered ? 0.96 : 0,
+                pointerEvents: hovered ? 'auto' : 'none',
+                transition: 'opacity 140ms ease, color 140ms ease, border-color 140ms ease',
               }}
             >
-              {t('plugin.action.openDir')}
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+              </svg>
             </button>
           </div>
         </>
