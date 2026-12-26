@@ -17,6 +17,7 @@ import type {
 	AgentUpdateCheckReport,
 	FetchedModel,
 	PersistedTerminal,
+	SplitWeights,
 	AgentHistoryEntry,
 	AgentHistoryPage,
 	UiPluginView,
@@ -602,6 +603,18 @@ export const getProjectLayout = (projectId: string): Promise<string | null> =>
 
 export const saveProjectLayout = (projectId: string, layout: string | null): Promise<void> =>
 	invoke("save_project_layout", { projectId, layout });
+
+export const getProjectTerminalSlots = (projectId: string): Promise<(string | null)[]> =>
+	invoke("get_project_terminal_slots", { projectId });
+
+export const saveProjectTerminalSlots = (projectId: string, slots: (string | null)[]): Promise<void> =>
+	invoke("save_project_terminal_slots", { projectId, slots });
+
+export const getProjectSplitWeights = (projectId: string): Promise<Record<string, SplitWeights>> =>
+	invoke("get_project_split_weights", { projectId });
+
+export const saveProjectSplitWeights = (projectId: string, weights: Record<string, SplitWeights>): Promise<void> =>
+	invoke("save_project_split_weights", { projectId, weights });
 
 export const clearProjectTerminals = (projectId: string): Promise<void> =>
 	invoke("clear_project_terminals", { projectId });

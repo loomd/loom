@@ -2,7 +2,7 @@ use crate::i18n;
 use crate::storage::error::{Result, StorageError};
 use crate::storage::models::{
     AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, AppConfig, Category, CliTool, CurrentState, GlobalEnvVar,
-    GlobalSkillTemplate, LoomStorage, PersistedTerminal, Project, ProjectSkill, Template,
+    GlobalSkillTemplate, LoomStorage, PersistedTerminal, Project, ProjectSkill, SplitWeights, Template,
 };
 use std::collections::HashMap;
 use std::env;
@@ -133,6 +133,72 @@ pub fn get_project_layout(project_id: &str) -> Option<String> {
     state.project_layouts.get(project_id).cloned()
 }
 
+pub fn get_project_terminal_slots(project_id: &str) -> Vec<Option<String>> {
+    let state = get_current_state();
+    state
+        .project_terminal_slots
+        .get(project_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
+pub fn save_project_terminal_slots(project_id: &str, slots: Vec<Option<String>>) -> Result<()> {
+    let mut state = get_current_state();
+    let has_any = slots.iter().any(|s| s.as_deref().is_some_and(|id| !id.is_empty()));
+    if slots.is_empty() || !has_any {
+        state.project_terminal_slots.remove(project_id);
+    } else {
+        let normalized = slots
+            .into_iter()
+            .map(|s| s.filter(|id| !id.is_empty()))
+            .collect();
+        state
+            .project_terminal_slots
+            .insert(project_id.to_string(), normalized);
+    }
+    save_current_state(&state)
+}
+
+pub fn get_project_split_weights(project_id: &str) -> HashMap<String, SplitWeights> {
+    let state = get_current_state();
+    state
+        .project_split_weights
+        .get(project_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn is_valid_split_weights(w: &SplitWeights) -> bool {
+    !w.col.is_empty()
+        && !w.row.is_empty()
+        && w.col.iter().all(|v| v.is_finite() && *v > 0.0)
+        && w.row.iter().all(|v| v.is_finite() && *v > 0.0)
+}
+
+fn is_default_split_weights(w: &SplitWeights) -> bool {
+    w.col.iter().all(|v| (*v - 1.0).abs() < 1e-6)
+        && w.row.iter().all(|v| (*v - 1.0).abs() < 1e-6)
+}
+
+pub fn save_project_split_weights(
+    project_id: &str,
+    weights: HashMap<String, SplitWeights>,
+) -> Result<()> {
+    let mut state = get_current_state();
+    let filtered: HashMap<String, SplitWeights> = weights
+        .into_iter()
+        .filter(|(k, v)| !k.is_empty() && is_valid_split_weights(v) && !is_default_split_weights(v))
+        .collect();
+    if filtered.is_empty() {
+        state.project_split_weights.remove(project_id);
+    } else {
+        state
+            .project_split_weights
+            .insert(project_id.to_string(), filtered);
+    }
+    save_current_state(&state)
+}
+
 pub const MAX_PROJECT_AGENT_HISTORY: usize = 100;
 
 pub fn get_project_agent_history(project_id: &str) -> Vec<AgentHistoryEntry> {
@@ -212,7 +278,8 @@ pub fn clear_project_terminals(project_id: &str) -> Result<()> {
     let mut state = get_current_state();
     let r1 = state.project_terminals.remove(project_id).is_some();
     let r2 = state.project_layouts.remove(project_id).is_some();
-    if r1 || r2 {
+    let r3 = state.project_terminal_slots.remove(project_id).is_some();
+    if r1 || r2 || r3 {
         save_current_state(&state)?;
     }
     Ok(())

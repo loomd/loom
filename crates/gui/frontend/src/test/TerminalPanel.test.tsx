@@ -696,4 +696,69 @@ describe("TerminalPanel", () => {
     expect(countCloses("t1")).toBe(0);
     expect(countCloses("t2")).toBe(0);
   });
+
+  it("restores persisted split weights, notifies on drag end and reset, and ignores invalid weights", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const invokeMock = invoke as ReturnType<typeof vi.fn>;
+    invokeMock.mockClear();
+    invokeMock.mockResolvedValue([]);
+
+    const { TerminalPanel } = await import("../components/TerminalPanel");
+    const t1 = makeTerminal("t1");
+    const t2 = makeTerminal("t2");
+    const onSplitWeightsChange = vi.fn();
+    let weights: Record<string, { col: number[]; row: number[] }> = {
+      "2x1": { col: [1.3, 0.7], row: [1, 1] },
+    };
+
+    const renderPanel = () => (
+      <TerminalPanel
+        terminals={[t1, t2]}
+        activeTabId="t1"
+        layoutMode="2x1"
+        showGrid={true}
+        isVisible={true}
+        projectId="proj-1"
+        initialSplitWeightsMap={weights}
+        onSplitWeightsChange={(next) => {
+          onSplitWeightsChange(next);
+          weights = next;
+        }}
+      />
+    );
+
+    const { container, rerender } = render(renderPanel());
+    await vi.waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("pty_spawn", expect.objectContaining({ sessionId: "t2" }));
+    });
+
+    const grid = container.querySelector(".grid-pane-container")!;
+    expect(grid.getAttribute("style")).toContain("grid-template-columns: 1.3fr 0.7fr");
+
+    mockContainerRect(grid);
+    const splitter = container.querySelector('[data-testid="split-col-0"]')!;
+    fireEvent.mouseDown(splitter, { clientX: 650 });
+    fireEvent.mouseMove(window, { clientX: 750 });
+    expect(onSplitWeightsChange).not.toHaveBeenCalled();
+    fireEvent.mouseUp(window);
+    expect(onSplitWeightsChange).toHaveBeenCalledTimes(1);
+    const dragged = onSplitWeightsChange.mock.calls[0][0]["2x1"];
+    expect(dragged.col[0]).toBeGreaterThan(1.4);
+    expect(dragged.col[1]).toBeLessThan(0.6);
+    rerender(renderPanel());
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent("loom-reset-splits", { detail: { projectId: "proj-1", layout: "2x1" } }));
+    });
+    rerender(renderPanel());
+    await vi.waitFor(() => {
+      expect(grid.getAttribute("style")).toContain("grid-template-columns: 1fr 1fr");
+    });
+    expect(onSplitWeightsChange).toHaveBeenLastCalledWith({});
+
+    // Invalid persisted weights should fall back to equal shares
+    weights = { "2x1": { col: [NaN, -1], row: [1] } };
+    rerender(renderPanel());
+    expect(grid.getAttribute("style")).toContain("grid-template-columns: 1fr 1fr");
+  });
 });

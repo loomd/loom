@@ -667,6 +667,44 @@ describe("api - File Explorer", () => {
     expect(mockInvoke).toHaveBeenCalledWith("save_project_layout", { projectId: "proj-1", layout: "1x2" });
   });
 
+  it("getProjectTerminalSlots calls invoke with projectId", async () => {
+    mockInvoke.mockResolvedValueOnce(["t2", null]);
+    const { getProjectTerminalSlots } = await import("../api");
+    const res = await getProjectTerminalSlots("proj-1");
+    expect(mockInvoke).toHaveBeenCalledWith("get_project_terminal_slots", { projectId: "proj-1" });
+    expect(res).toEqual(["t2", null]);
+  });
+
+  it("saveProjectTerminalSlots calls invoke with projectId and slots", async () => {
+    mockInvoke.mockResolvedValueOnce(undefined);
+    const { saveProjectTerminalSlots } = await import("../api");
+    await saveProjectTerminalSlots("proj-1", ["t2", "t1"]);
+    expect(mockInvoke).toHaveBeenCalledWith("save_project_terminal_slots", {
+      projectId: "proj-1",
+      slots: ["t2", "t1"],
+    });
+  });
+
+  it("getProjectSplitWeights calls invoke with projectId", async () => {
+    const weights = { "2x1": { col: [1.4, 0.6], row: [1, 1] } };
+    mockInvoke.mockResolvedValueOnce(weights);
+    const { getProjectSplitWeights } = await import("../api");
+    const res = await getProjectSplitWeights("proj-1");
+    expect(mockInvoke).toHaveBeenCalledWith("get_project_split_weights", { projectId: "proj-1" });
+    expect(res).toEqual(weights);
+  });
+
+  it("saveProjectSplitWeights calls invoke with projectId and weights", async () => {
+    const weights = { "2x1": { col: [1.4, 0.6], row: [1, 1] } };
+    mockInvoke.mockResolvedValueOnce(undefined);
+    const { saveProjectSplitWeights } = await import("../api");
+    await saveProjectSplitWeights("proj-1", weights);
+    expect(mockInvoke).toHaveBeenCalledWith("save_project_split_weights", {
+      projectId: "proj-1",
+      weights,
+    });
+  });
+
   it("clearProjectTerminals calls invoke with projectId", async () => {
     mockInvoke.mockResolvedValueOnce(undefined);
     const { clearProjectTerminals } = await import("../api");

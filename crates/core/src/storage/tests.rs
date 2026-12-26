@@ -525,10 +525,12 @@ fn test_current_state_persistence() {
     run_test_with_temp_config(|_config_path| {
         use super::manager::{
             clear_project_terminals, get_current_state_path, get_project_layout,
-            get_project_terminals, get_selected_project_id, save_project_layout,
-            save_project_terminals, save_selected_project_id,
+            get_project_split_weights, get_project_terminal_slots, get_project_terminals,
+            get_selected_project_id, save_project_layout, save_project_split_weights,
+            save_project_terminal_slots, save_project_terminals, save_selected_project_id,
         };
-        use super::models::PersistedTerminal;
+        use super::models::{PersistedTerminal, SplitWeights};
+        use std::collections::HashMap;
 
         let proj_id = "proj_test_123";
         // Initially empty
@@ -565,24 +567,67 @@ fn test_current_state_persistence() {
             initial_command: None,
         };
 
-        // Save terminals and layout
+        // Save terminals, layout, terminal slots, and split weights
         save_project_terminals(proj_id, vec![t1.clone(), t2.clone()]).unwrap();
-        save_project_layout(proj_id, Some("1x2".to_string())).unwrap();
+        save_project_layout(proj_id, Some("2x1".to_string())).unwrap();
+        save_project_terminal_slots(
+            proj_id,
+            vec![Some("term_2".to_string()), Some("term_1".to_string())],
+        )
+        .unwrap();
+        let mut weights = HashMap::new();
+        weights.insert(
+            "2x1".to_string(),
+            SplitWeights {
+                col: vec![1.4, 0.6],
+                row: vec![1.0, 1.0],
+            },
+        );
+        weights.insert(
+            "1x2".to_string(),
+            SplitWeights {
+                col: vec![1.0, 1.0],
+                row: vec![1.0, 1.0],
+            },
+        );
+        save_project_split_weights(proj_id, weights).unwrap();
         assert!(get_current_state_path().exists());
 
-        // Read terminals and layout
+        // Read terminals, layout, slots, and weights
         let loaded = get_project_terminals(proj_id);
         assert_eq!(loaded.len(), 2);
         assert_eq!(loaded[0].id, "term_1");
         assert_eq!(loaded[1].opencode_session_id, Some("ses_abc456".to_string()));
         assert!(loaded[1].is_opencode);
-        assert_eq!(get_project_layout(proj_id), Some("1x2".to_string()));
+        assert_eq!(get_project_layout(proj_id), Some("2x1".to_string()));
+        assert_eq!(
+            get_project_terminal_slots(proj_id),
+            vec![Some("term_2".to_string()), Some("term_1".to_string())]
+        );
+        let loaded_weights = get_project_split_weights(proj_id);
+        assert_eq!(loaded_weights.len(), 1);
+        assert_eq!(loaded_weights["2x1"].col, vec![1.4, 0.6]);
+        assert_eq!(loaded_weights["2x1"].row, vec![1.0, 1.0]);
 
-        // Clear terminals and layout
+        // Clear terminals, layout, and slots (keep user split weight preferences)
         clear_project_terminals(proj_id).unwrap();
         let after_clear = get_project_terminals(proj_id);
         assert!(after_clear.is_empty());
         assert_eq!(get_project_layout(proj_id), None);
+        assert!(get_project_terminal_slots(proj_id).is_empty());
+        assert_eq!(get_project_split_weights(proj_id)["2x1"].col, vec![1.4, 0.6]);
+
+        // Invalid or default weights clear the entry
+        let mut reset_weights = HashMap::new();
+        reset_weights.insert(
+            "2x1".to_string(),
+            SplitWeights {
+                col: vec![f64::NAN, 1.0],
+                row: vec![1.0],
+            },
+        );
+        save_project_split_weights(proj_id, reset_weights).unwrap();
+        assert!(get_project_split_weights(proj_id).is_empty());
     });
 }
 

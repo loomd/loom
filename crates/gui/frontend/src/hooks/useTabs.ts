@@ -79,7 +79,7 @@ export interface SplitWeights {
 
 export function isDefaultSplitWeights(w: SplitWeights | undefined): boolean {
   if (!w) return true;
-  return w.col.every(v => v === 1) && w.row.every(v => v === 1);
+  return w.col.every(v => Math.abs(v - 1) < 1e-6) && w.row.every(v => Math.abs(v - 1) < 1e-6);
 }
 
 export function splitLines(areas: string): GridSplitLine[] {
@@ -133,32 +133,36 @@ function calculateNextSlots(
   return currentSlots;
 }
 
+export function isSplittableTab(tab: ConsoleTab): boolean {
+  return tab.type === 'terminal' || tab.type === 'plugin';
+}
+
 function orderTabsWithSlots(allTabs: ConsoleTab[], slots: (string | null)[]): ConsoleTab[] {
   const overviewTab = allTabs.find(t => t.id === 'overview');
-  const termMap = new Map<string, ConsoleTab>();
+  const splitMap = new Map<string, ConsoleTab>();
   for (const t of allTabs) {
-    if (t.type === 'terminal') {
-      termMap.set(t.id, t);
+    if (isSplittableTab(t)) {
+      splitMap.set(t.id, t);
     }
   }
 
   const slotted: ConsoleTab[] = [];
   for (const id of slots) {
-    if (id && termMap.has(id)) {
-      slotted.push(termMap.get(id)!);
-      termMap.delete(id);
+    if (id && splitMap.has(id)) {
+      slotted.push(splitMap.get(id)!);
+      splitMap.delete(id);
     }
   }
 
   const unslotted: ConsoleTab[] = [];
   for (const t of allTabs) {
-    if (t.type === 'terminal' && termMap.has(t.id)) {
+    if (isSplittableTab(t) && splitMap.has(t.id)) {
       unslotted.push(t);
-      termMap.delete(t.id);
+      splitMap.delete(t.id);
     }
   }
 
-  const otherTabs = allTabs.filter(t => t.id !== 'overview' && t.type !== 'terminal');
+  const otherTabs = allTabs.filter(t => t.id !== 'overview' && !isSplittableTab(t));
 
   const result: ConsoleTab[] = [];
   if (overviewTab) result.push(overviewTab);
@@ -179,6 +183,7 @@ export function useTabs(projectRoot: string) {
   const [terminalSlots, setTerminalSlots] = useState<(string | null)[]>([]);
 
   const terminals = tabs.filter(t => t.type === 'terminal');
+  const splittableTabs = tabs.filter(isSplittableTab);
   const showGrid = layoutMode !== null;
 
   const setLayoutMode = useCallback((
@@ -196,13 +201,13 @@ export function useTabs(projectRoot: string) {
             return initialSlots;
           }
           const slotsSource = initialSlots && initialSlots.length > 0 ? initialSlots : prevSlots;
-          const activeTerminalIds = new Set(tabs.filter(t => t.type === 'terminal').map(t => t.id));
+          const activeSplittableIds = new Set(tabs.filter(isSplittableTab).map(t => t.id));
           const nextSlots: (string | null)[] = Array.from({ length: count }, (_, i) => {
             const existing = slotsSource[i];
-            return existing && activeTerminalIds.has(existing) ? existing : null;
+            return existing && activeSplittableIds.has(existing) ? existing : null;
           });
           const slottedSet = new Set(nextSlots.filter((id): id is string => id !== null));
-          const unslotted = tabs.filter(t => t.type === 'terminal' && !slottedSet.has(t.id));
+          const unslotted = tabs.filter(t => isSplittableTab(t) && !slottedSet.has(t.id));
           let unslottedIdx = 0;
           for (let i = 0; i < count; i++) {
             if (!nextSlots[i] && unslottedIdx < unslotted.length) {
@@ -307,7 +312,7 @@ export function useTabs(projectRoot: string) {
   }, [projectRoot, layoutMode, setLayoutMode]);
 
   const addTab = useCallback((tab: ConsoleTab, targetSlotIndex?: number) => {
-    if (tab.type === 'terminal' && layoutMode) {
+    if (isSplittableTab(tab) && layoutMode) {
       const count = gridCellCount(layoutMode);
       setTerminalSlots(prevSlots => {
         const nextSlots = calculateNextSlots(prevSlots, count, tab.id, targetSlotIndex);
@@ -355,8 +360,8 @@ export function useTabs(projectRoot: string) {
 
       if (layoutMode) {
         const count = gridCellCount(layoutMode);
-        const nextTerms = next.filter(t => t.type === 'terminal');
-        setTerminalSlots(Array.from({ length: count }, (_, i) => nextTerms[i]?.id ?? null));
+        const nextSplittable = next.filter(isSplittableTab);
+        setTerminalSlots(Array.from({ length: count }, (_, i) => nextSplittable[i]?.id ?? null));
       }
 
       return next;
@@ -373,6 +378,7 @@ export function useTabs(projectRoot: string) {
     terminalSlots,
     setTerminalSlots,
     terminals,
+    splittableTabs,
     showGrid,
     handleAddRawTerminal,
     handleCloseTerminal,

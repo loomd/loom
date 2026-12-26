@@ -30,14 +30,14 @@ const TEMPLATE_PRESET_COLORS = [
   '#84cc16', // 草绿
 ];
 import { EditorPlaceholder } from '../components/EditorPlaceholder';
-import { clearProjectTerminals, deleteProjectAgentHistory, getProjectAgentHistory, getProjectLayout, getProjectTerminals, getRestoreTerminals, listUiPlugins, pollAgentState, saveProjectAgentHistory, saveProjectLayout, saveProjectTerminals } from '../api';
+import { clearProjectTerminals, deleteProjectAgentHistory, getProjectAgentHistory, getProjectLayout, getProjectSplitWeights, getProjectTerminalSlots, getProjectTerminals, getRestoreTerminals, listUiPlugins, pollAgentState, saveProjectAgentHistory, saveProjectLayout, saveProjectSplitWeights, saveProjectTerminalSlots, saveProjectTerminals } from '../api';
 import { listen } from '@tauri-apps/api/event';
 import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildTraecliResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, isTraecliText, isUuidFormat, resolveTraecliCommand, type AgentType } from '../utils';
 import { syncProjectShells, useProjectCompositeStates } from '../hooks/useProjectCompositeStates';
 import type { CompositeState } from '../hooks/useProjectCompositeStates';
 import type { Project, AgentStateInfo, PersistedTerminal, AgentHistoryEntry, UiPluginView } from '../types';
-import type { ConsoleTab, GridLayout } from '../hooks/useTabs';
-import { gridCellCount } from '../hooks/useTabs';
+import type { ConsoleTab, GridLayout, SplitWeights } from '../hooks/useTabs';
+import { gridCellCount, isSplittableTab } from '../hooks/useTabs';
 const FileEditor = React.lazy(() => import('../components/FileEditor').then(m => ({ default: m.FileEditor })));
 
 interface Props {
@@ -73,8 +73,8 @@ export default function ProjectWorkspace({ project, isVisible, onUnregisterProje
 
 	const tabsState = useTabs(project.root_path);
 	const {
-		tabs, setTabs, activeTabId, setActiveTabId, layoutMode, setLayoutMode,
-		terminals, showGrid, terminalSlots, handleAddRawTerminal, handleCloseTerminal,
+		tabs, setTabs, activeTabId, setActiveTabId, layoutMode, setLayoutMode, setTerminalSlots,
+		terminals, splittableTabs, showGrid, terminalSlots, handleAddRawTerminal, handleCloseTerminal,
 		handleOpenFile, updateTabDirty, removeTabById, moveTab, addTab,
 	} = tabsState;
 	const isAgentTerminal = useCallback((t: { isOpencode?: boolean; agentType?: AgentType; title?: string; command?: string; initialCommand?: string; args?: string[]; opencodeSessionId?: string }) => {
@@ -115,6 +115,26 @@ const [pendingGridMode, setPendingGridMode] = useState<GridLayout | null>(null);
 const [dragTabId, setDragTabId] = useState<string | null>(null);
 const [pendingRestoreTerminals, setPendingRestoreTerminals] = useState<PersistedTerminal[] | null>(null);
 const [pendingRestoreLayout, setPendingRestoreLayout] = useState<GridLayout | null>(null);
+const [pendingRestoreSlots, setPendingRestoreSlots] = useState<(string | null)[] | null>(null);
+const [splitWeightsMap, setSplitWeightsMap] = useState<Record<string, SplitWeights>>({});
+const pendingGridSlotsRef = useRef<(string | null)[]>([]);
+const tabsRef = useRef(tabs);
+useEffect(() => {
+  tabsRef.current = tabs;
+}, [tabs]);
+useEffect(() => {
+  if (layoutMode !== null) {
+    pendingGridSlotsRef.current = terminalSlots;
+  } else if (pendingGridMode === null) {
+    pendingGridSlotsRef.current = [];
+  }
+}, [layoutMode, terminalSlots, pendingGridMode]);
+const handleSplitWeightsChange = useCallback((nextWeights: Record<string, SplitWeights>) => {
+  setSplitWeightsMap(nextWeights);
+  saveProjectSplitWeights(project.id, nextWeights).catch((e) => {
+    console.error('Failed to save project split weights:', e);
+  });
+}, [project.id]);
 const [restoreReady, setRestoreReady] = useState(false);
 const gridCount = layoutMode ? gridCellCount(layoutMode) : 0;
 
@@ -182,11 +202,24 @@ useEffect(() => {
   return () => document.removeEventListener('mousedown', handler);
 }, [historyCtxMenu]);
 
-const performRestore = useCallback((list: PersistedTerminal[], layout: GridLayout | null = null, notify = true) => {
+const performRestore = useCallback((
+  list: PersistedTerminal[],
+  layout: GridLayout | null = null,
+  notify = true,
+  savedSlots: (string | null)[] | null = null,
+) => {
   if (!list || list.length === 0) return;
+  if (tabsRef.current.some(t => t.type === 'terminal')) {
+    setPendingRestoreTerminals(null);
+    setPendingRestoreLayout(null);
+    setPendingRestoreSlots(null);
+    return;
+  }
   const newTabs: ConsoleTab[] = [];
+  const idMap = new Map<string, string>();
   for (const p of list) {
     const newId = crypto.randomUUID();
+    idMap.set(p.id, newId);
     let args = p.args ? [...p.args] : undefined;
     let initialCommand = p.initial_command;
     const command = p.command;
@@ -287,6 +320,18 @@ const performRestore = useCallback((list: PersistedTerminal[], layout: GridLayou
       initialCommand,
     });
   }
+  let initialSlots: (string | null)[] | undefined;
+  if (layout) {
+    const cellCount = gridCellCount(layout);
+    const mappedFromSaved =
+      savedSlots && savedSlots.length === cellCount
+        ? savedSlots.map(id => (id ? idMap.get(id) ?? null : null))
+        : null;
+    const hasValidSavedSlot = mappedFromSaved?.some(id => id !== null) ?? false;
+    initialSlots = hasValidSavedSlot
+      ? mappedFromSaved!
+      : Array.from({ length: cellCount }, (_, i) => newTabs[i]?.id ?? null);
+  }
   setTabs(prev => {
     const hasExistingTerminals = prev.some(t => t.type === 'terminal');
     if (hasExistingTerminals) {
@@ -294,11 +339,14 @@ const performRestore = useCallback((list: PersistedTerminal[], layout: GridLayou
     }
     return [...prev, ...newTabs];
   });
-  if (newTabs.length > 0) {
+  const firstVisibleSlotId = initialSlots?.find((id): id is string => id !== null) ?? null;
+  if (firstVisibleSlotId) {
+    setActiveTabId(firstVisibleSlotId);
+  } else if (newTabs.length > 0) {
     setActiveTabId(newTabs[0].id);
   }
-  if (layout) {
-    const initialSlots: (string | null)[] = Array.from({ length: gridCellCount(layout) }, (_, i) => newTabs[i]?.id ?? null);
+  if (layout && initialSlots) {
+    pendingGridSlotsRef.current = initialSlots;
     setLayoutMode(layout, initialSlots);
   }
   if (notify) {
@@ -306,6 +354,7 @@ const performRestore = useCallback((list: PersistedTerminal[], layout: GridLayou
   }
   setPendingRestoreTerminals(null);
   setPendingRestoreLayout(null);
+  setPendingRestoreSlots(null);
 }, [setTabs, setActiveTabId, setLayoutMode, toast, t]);
 
 const performRestoreRef = React.useRef(performRestore);
@@ -319,20 +368,27 @@ useEffect(() => {
   Promise.all([
     getProjectTerminals(project.id),
     getProjectLayout(project.id).catch(() => null),
+    getProjectTerminalSlots(project.id).catch(() => []),
+    getProjectSplitWeights(project.id).catch(() => ({})),
     getRestoreTerminals().catch(() => true),
-  ]).then(([saved, savedLayout, autoRestore]) => {
+  ]).then(([saved, savedLayout, savedSlots, savedWeights, autoRestore]) => {
     if (isCancelled) return;
+    if (savedWeights && typeof savedWeights === 'object') {
+      setSplitWeightsMap(prev => ({ ...savedWeights, ...prev }));
+    }
     if (!saved || saved.length === 0) {
       setRestoreReady(true);
       return;
     }
     const layout = (savedLayout as GridLayout | null) || null;
+    const slots = Array.isArray(savedSlots) && savedSlots.length > 0 ? savedSlots : null;
     if (autoRestore) {
-      performRestoreRef.current(saved, layout, false);
+      performRestoreRef.current(saved, layout, false, slots);
       setRestoreReady(true);
     } else {
       setPendingRestoreTerminals(saved);
       setPendingRestoreLayout(layout);
+      setPendingRestoreSlots(slots);
       setRestoreReady(true);
     }
   }).catch((err) => {
@@ -349,14 +405,15 @@ useEffect(() => {
 
 const handleRestoreSavedTerminals = useCallback(() => {
   if (pendingRestoreTerminals) {
-    performRestore(pendingRestoreTerminals, pendingRestoreLayout, true);
+    performRestore(pendingRestoreTerminals, pendingRestoreLayout, true, pendingRestoreSlots);
   }
-}, [pendingRestoreTerminals, pendingRestoreLayout, performRestore]);
+}, [pendingRestoreTerminals, pendingRestoreLayout, pendingRestoreSlots, performRestore]);
 
 const handleDismissRestore = useCallback(() => {
   clearProjectTerminals(project.id).catch((e) => console.error('Failed to clear terminals:', e));
   setPendingRestoreTerminals(null);
   setPendingRestoreLayout(null);
+  setPendingRestoreSlots(null);
 }, [project.id]);
 
 const lastSavedJsonRef = useRef<string>('');
@@ -428,7 +485,16 @@ useEffect(() => {
       };
     });
 
-    const currentSnapshot = JSON.stringify({ list, layoutMode });
+    const effectiveLayout = layoutMode ?? pendingGridMode ?? null;
+    const rawSlots = layoutMode ? terminalSlots : (pendingGridMode ? pendingGridSlotsRef.current : []);
+    const activeIdSet = new Set(terminals.map(t => t.id));
+    const normalizedSlots = effectiveLayout && rawSlots.length > 0
+      ? rawSlots.map(id => (id && activeIdSet.has(id) ? id : null))
+      : [];
+    const layoutToSave = list.length > 0 ? effectiveLayout : null;
+    const slotsToSave = list.length > 0 && layoutToSave ? normalizedSlots : [];
+
+    const currentSnapshot = JSON.stringify({ list, layoutToSave, slotsToSave });
     if (lastSavedJsonRef.current === currentSnapshot) {
       return;
     }
@@ -437,12 +503,15 @@ useEffect(() => {
     saveProjectTerminals(project.id, list).catch((e) => {
       console.error('Failed to save project terminals:', e);
     });
-    saveProjectLayout(project.id, layoutMode).catch((e) => {
+    saveProjectLayout(project.id, layoutToSave).catch((e) => {
       console.error('Failed to save project layout:', e);
+    });
+    saveProjectTerminalSlots(project.id, slotsToSave).catch((e) => {
+      console.error('Failed to save project terminal slots:', e);
     });
   }, 1000);
   return () => clearTimeout(timer);
-}, [restoreReady, terminals, agentStateMap, project.id, pendingRestoreTerminals, layoutMode, isAgentTerminal]);
+}, [restoreReady, terminals, agentStateMap, project.id, pendingRestoreTerminals, layoutMode, pendingGridMode, terminalSlots, isAgentTerminal]);
 
 const handleAddTerminal = useCallback((targetSlotIndex?: number) => {
   const isFull = layoutMode ? (terminalSlots.length === gridCount && terminalSlots.every(id => id !== null && terminals.some(t => t.id === id))) : false;
@@ -496,11 +565,39 @@ const handleAddAgentsSkills = useCallback(() => {
   setActiveTabId(tabId);
 }, [tabs, showGrid, layoutMode, setPendingGridMode, setLayoutMode, addTab, setActiveTabId, project.root_path, t]);
 
-const handleAddPlugin = useCallback((plugin: UiPluginView) => {
+const handleAddPlugin = useCallback((plugin: UiPluginView, targetSlotIndex?: number) => {
   const existingTab = tabs.find(t => t.type === 'plugin' && t.pluginId === plugin.id);
+  const isFull = layoutMode
+    ? (terminalSlots.length === gridCount && terminalSlots.every(id => id !== null && splittableTabs.some(t => t.id === id)))
+    : false;
   if (existingTab) {
-    if (showGrid && layoutMode) setPendingGridMode(layoutMode);
-    setLayoutMode(null);
+    if (showGrid && layoutMode) {
+      if (terminalSlots.includes(existingTab.id)) {
+        setActiveTabId(existingTab.id);
+        return;
+      }
+      if (targetSlotIndex !== undefined && targetSlotIndex >= 0 && targetSlotIndex < gridCount) {
+        setTerminalSlots(prev => {
+          const next = Array.from({ length: gridCount }, (_, i) => prev[i] ?? null);
+          next[targetSlotIndex] = existingTab.id;
+          return next;
+        });
+        setActiveTabId(existingTab.id);
+        return;
+      }
+      if (!isFull) {
+        setTerminalSlots(prev => {
+          const next = Array.from({ length: gridCount }, (_, i) => prev[i] ?? null);
+          const emptyIdx = next.findIndex(id => id === null || !splittableTabs.some(t => t.id === id));
+          if (emptyIdx !== -1) next[emptyIdx] = existingTab.id;
+          return next;
+        });
+        setActiveTabId(existingTab.id);
+        return;
+      }
+      setPendingGridMode(layoutMode);
+      setLayoutMode(null);
+    }
     setActiveTabId(existingTab.id);
     return;
   }
@@ -512,11 +609,16 @@ const handleAddPlugin = useCallback((plugin: UiPluginView) => {
     pluginId: plugin.id,
     cwd: project.root_path,
   };
+  if (showGrid && layoutMode && (targetSlotIndex !== undefined || !isFull)) {
+    addTab(newTab, targetSlotIndex);
+    setActiveTabId(tabId);
+    return;
+  }
   if (showGrid && layoutMode) setPendingGridMode(layoutMode);
   setLayoutMode(null);
   addTab(newTab);
   setActiveTabId(tabId);
-}, [tabs, showGrid, layoutMode, setPendingGridMode, setLayoutMode, addTab, setActiveTabId, project.root_path]);
+}, [tabs, showGrid, layoutMode, gridCount, terminalSlots, splittableTabs, setTerminalSlots, setPendingGridMode, setLayoutMode, addTab, setActiveTabId, project.root_path]);
 
 const [uiPlugins, setUiPlugins] = useState<UiPluginView[]>([]);
 
@@ -554,22 +656,26 @@ const openSpawnPanel = (targetSlotIndex?: number) => window.dispatchEvent(new Cu
 
 const maybeRestoreGrid = useCallback((closedId: string, nextActive: string | null) => {
   if (nextActive === null || layoutMode !== null || !pendingGridMode) return;
-  const remaining = terminals.filter(t => t.id !== closedId);
+  const remaining = splittableTabs.filter(t => t.id !== closedId);
   const idx = remaining.findIndex(t => t.id === nextActive);
   if (idx >= 0 && idx < gridCellCount(pendingGridMode)) {
-    setLayoutMode(pendingGridMode);
+    const savedSlots = pendingGridSlotsRef.current.length > 0
+      ? pendingGridSlotsRef.current.map(id => (id === closedId ? null : id))
+      : undefined;
+    setLayoutMode(pendingGridMode, savedSlots);
     setPendingGridMode(null);
   }
-}, [layoutMode, pendingGridMode, terminals, setLayoutMode, setPendingGridMode]);
+}, [layoutMode, pendingGridMode, splittableTabs, setLayoutMode, setPendingGridMode]);
 const handleRestoreGrid = useCallback(() => {
   if (!pendingGridMode) return;
   const targetMode = pendingGridMode;
+  const savedSlots = pendingGridSlotsRef.current.length > 0 ? pendingGridSlotsRef.current : undefined;
   setPendingGridMode(null);
-  setLayoutMode(targetMode);
-  if (terminals.length > 0 && !terminals.some(t => t.id === activeTabId)) {
-    setActiveTabId(terminals[0].id);
+  setLayoutMode(targetMode, savedSlots);
+  if (splittableTabs.length > 0 && !splittableTabs.some(t => t.id === activeTabId)) {
+    setActiveTabId(splittableTabs[0].id);
   }
-}, [pendingGridMode, terminals, activeTabId, setActiveTabId, setLayoutMode, setPendingGridMode]);
+}, [pendingGridMode, splittableTabs, activeTabId, setActiveTabId, setLayoutMode, setPendingGridMode]);
 const closeTerminalTab = useCallback(async (id: string, e: React.MouseEvent) => {
   const next = await handleCloseTerminal(id, e);
   if (next !== null) maybeRestoreGrid(id, next);
@@ -702,7 +808,7 @@ const closeActiveByShortcut = useCallback(() => {
 			}
 			if (e.type === "loom-open-plugin") {
 				if (detail && typeof detail === 'object' && !Array.isArray(detail) && detail.id) {
-					handleAddPlugin(detail as UiPluginView);
+					handleAddPlugin(detail as UiPluginView, detail.targetSlotIndex);
 				}
 				return;
 			}
@@ -856,7 +962,7 @@ const closeActiveByShortcut = useCallback(() => {
             </svg>
           </button>
           {tabs.filter(tab => tab.id !== 'overview').map(tab => {
-            const isTabInGrid = showGrid && tab.type === 'terminal' && terminalSlots.includes(tab.id);
+            const isTabInGrid = showGrid && isSplittableTab(tab) && terminalSlots.includes(tab.id);
             const isActive = showGrid ? isTabInGrid : tab.id === activeTabId;
             return (
               <div key={tab.id}
@@ -872,15 +978,16 @@ const closeActiveByShortcut = useCallback(() => {
                 }}
                 onDrop={(e) => { e.preventDefault(); setDragTabId(null); }}
                 onClick={() => {
-                  if (showGrid && tab.type === 'terminal' && terminalSlots.includes(tab.id)) return;
+                  if (showGrid && isSplittableTab(tab) && terminalSlots.includes(tab.id)) return;
                   if (showGrid && layoutMode) {
                     setPendingGridMode(layoutMode);
                     setLayoutMode(null);
                     setActiveTabId(tab.id);
                     return;
                   }
-                  if (pendingGridMode && tab.type === 'terminal' && terminals.findIndex(t => t.id === tab.id) < gridCellCount(pendingGridMode)) {
-                    setLayoutMode(pendingGridMode);
+                  if (pendingGridMode && isSplittableTab(tab) && splittableTabs.findIndex(t => t.id === tab.id) < gridCellCount(pendingGridMode)) {
+                    const savedSlots = pendingGridSlotsRef.current.length > 0 ? pendingGridSlotsRef.current : undefined;
+                    setLayoutMode(pendingGridMode, savedSlots);
                     setPendingGridMode(null);
                   }
                   setActiveTabId(tab.id);
@@ -1427,7 +1534,7 @@ const closeActiveByShortcut = useCallback(() => {
         )}
 
         <TerminalPanel
-          terminals={terminals}
+          terminals={splittableTabs}
           terminalSlots={terminalSlots}
           activeTabId={activeTabId}
           layoutMode={layoutMode}
@@ -1439,9 +1546,34 @@ const closeActiveByShortcut = useCallback(() => {
           onAddTerminal={openSpawnPanel}
           onPaneFocus={setActiveTabId}
           projectId={project.id}
+          initialSplitWeightsMap={splitWeightsMap}
+          onSplitWeightsChange={handleSplitWeightsChange}
           shellBorderEnabled={shellBorderEnabled}
           shellBorderColor={shellBorderColor}
           shellBorderWidth={shellBorderWidth}
+          renderCustomPane={(tab, visible) => {
+            if (tab.type !== 'plugin' || !tab.pluginId) return null;
+            return (
+              <UiPluginHost
+                pluginId={tab.pluginId}
+                projectRoot={project.root_path}
+                theme={theme}
+                active={visible}
+                onTitleChange={(nextTitle) => {
+                  setTabs(prev => prev.map(tItem => (
+                    tItem.id === tab.id && tItem.title !== nextTitle
+                      ? { ...tItem, title: nextTitle }
+                      : tItem
+                  )));
+                }}
+                onOpenEditorFile={(absPath) => {
+                  const parts = absPath.replace(/\\/g, '/').split('/');
+                  const name = parts[parts.length - 1] || absPath;
+                  handleOpenFile({ name, path: absPath, is_dir: false, size: 0 }, project.root_path);
+                }}
+              />
+            );
+          }}
         />
 
         {tabs.map(tab => {
@@ -1457,33 +1589,6 @@ const closeActiveByShortcut = useCallback(() => {
                   refreshKey={tab.refreshKey}
                 />
               </Suspense>
-            </div>
-          );
-        })}
-
-        {tabs.map(tab => {
-          if (tab.type !== 'plugin' || !tab.pluginId) return null;
-          const isTabVisible = isVisible && !showGrid && tab.id === activeTabId;
-          return (
-            <div key={tab.id} style={{ display: isTabVisible ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, width: '100%', height: '100%', boxSizing: 'border-box' }}>
-              <UiPluginHost
-                pluginId={tab.pluginId}
-                projectRoot={project.root_path}
-                theme={theme}
-                active={isTabVisible}
-                onTitleChange={(nextTitle) => {
-                  setTabs(prev => prev.map(tItem => (
-                    tItem.id === tab.id && tItem.title !== nextTitle
-                      ? { ...tItem, title: nextTitle }
-                      : tItem
-                  )));
-                }}
-                onOpenEditorFile={(absPath) => {
-                  const parts = absPath.replace(/\\/g, '/').split('/');
-                  const name = parts[parts.length - 1] || absPath;
-                  handleOpenFile({ name, path: absPath, is_dir: false, size: 0 }, project.root_path);
-                }}
-              />
             </div>
           );
         })}

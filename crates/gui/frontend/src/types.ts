@@ -200,6 +200,11 @@ export interface FetchedModel {
   name: string;
 }
 
+export interface SplitWeights {
+  col: number[];
+  row: number[];
+}
+
 export interface PersistedTerminal {
   id: string;
   title: string;

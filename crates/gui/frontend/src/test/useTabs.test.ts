@@ -94,4 +94,31 @@ describe('useTabs slot allocation', () => {
 
     expect(result.current.terminalSlots).toEqual(['slot-1', 'slot-2']);
   });
+
+  it('allocates UI plugin tabs into active split grid slots alongside terminals', () => {
+    const { result } = renderHook(() => useTabs('/test/path'), { wrapper });
+
+    act(() => {
+      result.current.setLayoutMode('2x1');
+    });
+    act(() => {
+      result.current.handleAddRawTerminal(true);
+    });
+
+    const termId = result.current.terminalSlots[0];
+    act(() => {
+      result.current.addTab({
+        id: 'plugin:demo-panel',
+        title: '示例面板',
+        type: 'plugin',
+        pluginId: 'demo-panel',
+        cwd: '/test/path',
+      });
+    });
+
+    expect(result.current.terminalSlots).toEqual([termId, 'plugin:demo-panel']);
+    expect(result.current.splittableTabs.map(t => t.id)).toEqual([termId, 'plugin:demo-panel']);
+    // terminals array stays strictly PTY terminals for persistence isolation
+    expect(result.current.terminals.map(t => t.id)).toEqual([termId]);
+  });
 });

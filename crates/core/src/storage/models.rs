@@ -535,7 +535,16 @@ pub struct AgentHistoryPage {
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+/// 分屏布局的列/行权重比例（按 fr 归一化/相对权重存储）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SplitWeights {
+    #[serde(default)]
+    pub col: Vec<f64>,
+    #[serde(default)]
+    pub row: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct CurrentState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_project_id: Option<String>,
@@ -543,6 +552,12 @@ pub struct CurrentState {
     pub project_terminals: HashMap<String, Vec<PersistedTerminal>>,
     #[serde(default)]
     pub project_layouts: HashMap<String, String>,
+    /// 每个项目当前分屏布局的槽位映射（保存 PersistedTerminal.id，空槽位为 None）
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub project_terminal_slots: HashMap<String, Vec<Option<String>>>,
+    /// 每个项目各分屏布局的列/行权重比例（project_id -> layout_key -> SplitWeights）
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub project_split_weights: HashMap<String, HashMap<String, SplitWeights>>,
     /// 每个项目最近 100 条 agent 历史会话
     #[serde(default)]
     pub project_agent_history: HashMap<String, Vec<AgentHistoryEntry>>,

@@ -5,6 +5,14 @@ import { isDefaultSplitWeights, splitLines } from '../hooks/useTabs';
 const MIN_RATIO = 0.1;
 const HANDLE_SIZE = 6;
 
+function isValidWeightArray(arr: unknown, expectedLen: number): arr is number[] {
+  return (
+    Array.isArray(arr) &&
+    arr.length === expectedLen &&
+    arr.every(v => typeof v === 'number' && Number.isFinite(v) && v > 0)
+  );
+}
+
 interface SplitGridProps {
   cols: number;
   rows: number;
@@ -12,25 +20,55 @@ interface SplitGridProps {
   grid: boolean;
   layoutKey?: string | null;
   projectId?: string;
+  initialWeightsMap?: Record<string, SplitWeights>;
+  onWeightsChange?: (weightsMap: Record<string, SplitWeights>) => void;
   children: React.ReactNode;
 }
 
-export function SplitGrid({ cols, rows, areas, grid, layoutKey, projectId, children }: SplitGridProps) {
+export function SplitGrid({
+  cols,
+  rows,
+  areas,
+  grid,
+  layoutKey,
+  projectId,
+  initialWeightsMap,
+  onWeightsChange,
+  children,
+}: SplitGridProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const latestRef = useRef<SplitWeights | null>(null);
-  const [weightsMap, setWeightsMap] = useState<Record<string, SplitWeights>>({});
+  const latestMapRef = useRef<Record<string, SplitWeights> | null>(null);
+  const [internalWeightsMap, setInternalWeightsMap] = useState<Record<string, SplitWeights>>({});
+  const [draggingWeightsMap, setDraggingWeightsMap] = useState<Record<string, SplitWeights> | null>(null);
+  const isControlled = initialWeightsMap !== undefined && onWeightsChange !== undefined;
+  const weightsMap = isControlled
+    ? (draggingWeightsMap ?? initialWeightsMap)
+    : (Object.keys(internalWeightsMap).length > 0 ? internalWeightsMap : (initialWeightsMap ?? internalWeightsMap));
+  const weightsMapRef = useRef<Record<string, SplitWeights>>(weightsMap);
+  const onWeightsChangeRef = useRef(onWeightsChange);
+  const isControlledRef = useRef(isControlled);
   const [hovered, setHovered] = useState<GridSplitLine | null>(null);
+
+  useEffect(() => {
+    weightsMapRef.current = weightsMap;
+  }, [weightsMap]);
+
+  useEffect(() => {
+    onWeightsChangeRef.current = onWeightsChange;
+    isControlledRef.current = isControlled;
+  }, [onWeightsChange, isControlled]);
 
   const key = grid && layoutKey ? layoutKey : '__single__';
   const stored = weightsMap[key];
-  const storedCol = stored && stored.col.length === cols ? stored.col : Array(cols).fill(1);
-  const storedRow = stored && stored.row.length === rows ? stored.row : Array(rows).fill(1);
+  const storedCol = stored && isValidWeightArray(stored.col, cols) ? stored.col : Array(cols).fill(1);
+  const storedRow = stored && isValidWeightArray(stored.row, rows) ? stored.row : Array(rows).fill(1);
 
   const lines = useMemo(() => (grid ? splitLines(areas) : []), [grid, areas]);
   const totalCol = storedCol.reduce((a, b) => a + b, 0);
   const totalRow = storedRow.reduce((a, b) => a + b, 0);
 
-  const reportDirty = (w: SplitWeights) => {
+  const reportDirty = (w: SplitWeights | undefined) => {
     if (!layoutKey) return;
     window.dispatchEvent(new CustomEvent('loom-splits-dirty', {
       detail: { projectId, layout: layoutKey, dirty: !isDefaultSplitWeights(w) },
@@ -38,12 +76,22 @@ export function SplitGrid({ cols, rows, areas, grid, layoutKey, projectId, child
   };
 
   const updateWeights = (isCol: boolean, next: number[]) => {
-    setWeightsMap(prev => {
-      const cur = prev[key] ?? { col: Array(cols).fill(1), row: Array(rows).fill(1) };
-      const merged = isCol ? { ...cur, col: next } : { ...cur, row: next };
-      latestRef.current = merged;
-      return { ...prev, [key]: merged };
-    });
+    const prev = weightsMapRef.current;
+    const cur = prev[key] ?? { col: Array(cols).fill(1), row: Array(rows).fill(1) };
+    const safeCur: SplitWeights = {
+      col: isValidWeightArray(cur.col, cols) ? cur.col : Array(cols).fill(1),
+      row: isValidWeightArray(cur.row, rows) ? cur.row : Array(rows).fill(1),
+    };
+    const merged = isCol ? { ...safeCur, col: next } : { ...safeCur, row: next };
+    const nextMap = { ...prev, [key]: merged };
+    weightsMapRef.current = nextMap;
+    latestRef.current = merged;
+    latestMapRef.current = nextMap;
+    if (isControlledRef.current) {
+      setDraggingWeightsMap(nextMap);
+    } else {
+      setInternalWeightsMap(nextMap);
+    }
   };
 
   useEffect(() => {
@@ -57,10 +105,15 @@ export function SplitGrid({ cols, rows, areas, grid, layoutKey, projectId, child
       const layout = typeof detail === 'string' ? detail : detail?.layout;
       const pid = typeof detail === 'string' ? undefined : detail?.projectId;
       if (pid !== projectId || layout !== layoutKey) return;
-      setWeightsMap(prev => ({
-        ...prev,
-        [key]: { col: Array(cols).fill(1), row: Array(rows).fill(1) },
-      }));
+      const nextMap = { ...weightsMapRef.current };
+      delete nextMap[key];
+      weightsMapRef.current = nextMap;
+      if (isControlledRef.current) {
+        setDraggingWeightsMap(null);
+      } else {
+        setInternalWeightsMap(nextMap);
+      }
+      onWeightsChangeRef.current?.(nextMap);
       if (layoutKey) {
         window.dispatchEvent(new CustomEvent('loom-splits-dirty', {
           detail: { projectId, layout: layoutKey, dirty: false },
@@ -74,6 +127,7 @@ export function SplitGrid({ cols, rows, areas, grid, layoutKey, projectId, child
   const startDrag = (line: GridSplitLine) => (e: React.MouseEvent) => {
     e.preventDefault();
     latestRef.current = null;
+    latestMapRef.current = null;
     const container = containerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
@@ -97,7 +151,15 @@ export function SplitGrid({ cols, rows, areas, grid, layoutKey, projectId, child
       window.removeEventListener('blur', up);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
-      if (latestRef.current) reportDirty(latestRef.current);
+      if (latestRef.current) {
+        reportDirty(latestRef.current);
+        if (latestMapRef.current) {
+          onWeightsChangeRef.current?.(latestMapRef.current);
+        }
+      }
+      if (isControlledRef.current) {
+        setDraggingWeightsMap(null);
+      }
     };
     document.body.style.cursor = isCol ? 'col-resize' : 'row-resize';
     document.body.style.userSelect = 'none';

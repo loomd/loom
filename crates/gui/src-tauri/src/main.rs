@@ -15,7 +15,7 @@ use loom_core::agent_config::{
 use loom_core::cli_install::{self as cli_install, CliInstallStatus};
 use loom_core::git::{check_git_status, pull_git_project as core_pull_git_project, GitProjectStatus, GitPullResult};
 use loom_core::skills::{get_existing_skill_paths, inject_loom_skills, LOOM_SKILL_VERSION};
-use loom_core::storage::{self as cstore, AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, Category, CliTool, GlobalEnvVar, PersistedTerminal, Project, ProjectSkill, ScanResult, Template};
+use loom_core::storage::{self as cstore, AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, Category, CliTool, GlobalEnvVar, PersistedTerminal, Project, ProjectSkill, ScanResult, SplitWeights, Template};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
@@ -1277,6 +1277,26 @@ fn save_project_layout(project_id: String, layout: Option<String>) -> Result<(),
 }
 
 #[tauri::command]
+fn get_project_terminal_slots(project_id: String) -> Result<Vec<Option<String>>, String> {
+    Ok(cstore::get_project_terminal_slots(&project_id))
+}
+
+#[tauri::command]
+fn save_project_terminal_slots(project_id: String, slots: Vec<Option<String>>) -> Result<(), String> {
+    cstore::save_project_terminal_slots(&project_id, slots).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_project_split_weights(project_id: String) -> Result<std::collections::HashMap<String, SplitWeights>, String> {
+    Ok(cstore::get_project_split_weights(&project_id))
+}
+
+#[tauri::command]
+fn save_project_split_weights(project_id: String, weights: std::collections::HashMap<String, SplitWeights>) -> Result<(), String> {
+    cstore::save_project_split_weights(&project_id, weights).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn clear_project_terminals(project_id: String) -> Result<(), String> {
     cstore::clear_project_terminals(&project_id).map_err(|e| e.to_string())
 }
@@ -2148,6 +2168,43 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
                 .ok_or_else(|| "Missing argument 'projectId'".to_string())?;
             let layout = args.get("layout").and_then(|v| v.as_str()).map(|s| s.to_string());
             save_project_layout(project_id.to_string(), layout)?;
+            Ok("null".to_string())
+        }
+        "get_project_terminal_slots" => {
+            let project_id = args["project_id"]
+                .as_str()
+                .or_else(|| args["projectId"].as_str())
+                .ok_or_else(|| "Missing argument 'projectId'".to_string())?;
+            let res = get_project_terminal_slots(project_id.to_string())?;
+            serde_json::to_string(&res).map_err(|e| e.to_string())
+        }
+        "save_project_terminal_slots" => {
+            let project_id = args["project_id"]
+                .as_str()
+                .or_else(|| args["projectId"].as_str())
+                .ok_or_else(|| "Missing argument 'projectId'".to_string())?;
+            let slots: Vec<Option<String>> = serde_json::from_value(args["slots"].clone())
+                .map_err(|e| format!("Invalid slots array: {}", e))?;
+            save_project_terminal_slots(project_id.to_string(), slots)?;
+            Ok("null".to_string())
+        }
+        "get_project_split_weights" => {
+            let project_id = args["project_id"]
+                .as_str()
+                .or_else(|| args["projectId"].as_str())
+                .ok_or_else(|| "Missing argument 'projectId'".to_string())?;
+            let res = get_project_split_weights(project_id.to_string())?;
+            serde_json::to_string(&res).map_err(|e| e.to_string())
+        }
+        "save_project_split_weights" => {
+            let project_id = args["project_id"]
+                .as_str()
+                .or_else(|| args["projectId"].as_str())
+                .ok_or_else(|| "Missing argument 'projectId'".to_string())?;
+            let weights: std::collections::HashMap<String, SplitWeights> =
+                serde_json::from_value(args["weights"].clone())
+                    .map_err(|e| format!("Invalid weights map: {}", e))?;
+            save_project_split_weights(project_id.to_string(), weights)?;
             Ok("null".to_string())
         }
         "clear_project_terminals" => {
@@ -4195,6 +4252,10 @@ fn main() {
             save_project_terminals,
             get_project_layout,
             save_project_layout,
+            get_project_terminal_slots,
+            save_project_terminal_slots,
+            get_project_split_weights,
+            save_project_split_weights,
             clear_project_terminals,
             get_project_agent_history,
             save_project_agent_history,

@@ -637,8 +637,8 @@ function App() {
 
 	const handleSpawnPlugin = useCallback((plugin: UiPluginView) => {
 		setShowSpawnPanel(false);
-		window.dispatchEvent(new CustomEvent("loom-open-plugin", { detail: plugin }));
-	}, [setShowSpawnPanel]);
+		window.dispatchEvent(new CustomEvent("loom-open-plugin", { detail: { ...plugin, targetSlotIndex: spawnTargetSlot } }));
+	}, [spawnTargetSlot, setShowSpawnPanel]);
 
 	const handleManageUiPlugins = useCallback(() => {
 		setShowSpawnPanel(false);

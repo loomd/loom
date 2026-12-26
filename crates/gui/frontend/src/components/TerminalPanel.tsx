@@ -2,7 +2,7 @@ import React, { Suspense } from 'react';
 import { TerminalPlaceholder } from './TerminalPlaceholder';
 import { SplitGrid } from './SplitGrid';
 import { useOptionalI18n } from '../I18nContext';
-import type { ConsoleTab, GridLayout } from '../hooks/useTabs';
+import type { ConsoleTab, GridLayout, SplitWeights } from '../hooks/useTabs';
 import { gridCellAreas, gridCellCount, gridDims, layoutPreview } from '../hooks/useTabs';
 import { computeCollapsedBorders } from '../utils';
 
@@ -21,12 +21,16 @@ interface TerminalPanelProps {
   onAddTerminal?: (targetSlotIndex?: number) => void;
   onPaneFocus?: (tabId: string) => void;
   projectId?: string;
+  initialSplitWeightsMap?: Record<string, SplitWeights>;
+  onSplitWeightsChange?: (weightsMap: Record<string, SplitWeights>) => void;
   shellBorderEnabled?: boolean;
   shellBorderColor?: string;
   shellBorderWidth?: string;
+  /** 渲染非终端分屏槽位内容（如 UI 插件 Tab），保持同一列表 key 稳定以防切换布局时重载。 */
+  renderCustomPane?: (tab: ConsoleTab, visible: boolean, isFocused: boolean) => React.ReactNode;
 }
 
-export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMode, showGrid, isVisible, theme, fontSize, fontFamily, onAddTerminal, onPaneFocus, projectId, shellBorderEnabled, shellBorderColor, shellBorderWidth }: TerminalPanelProps) {
+export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMode, showGrid, isVisible, theme, fontSize, fontFamily, onAddTerminal, onPaneFocus, projectId, initialSplitWeightsMap, onSplitWeightsChange, shellBorderEnabled, shellBorderColor, shellBorderWidth, renderCustomPane }: TerminalPanelProps) {
   const { t } = useOptionalI18n();
   const dims = showGrid && layoutMode ? gridDims(layoutMode) : null;
   const areas = showGrid && layoutMode ? (gridCellAreas(layoutMode) ?? layoutPreview(layoutMode).areas) : null;
@@ -81,7 +85,31 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
     </Suspense>
   );
 
-  // 保持所有存在的终端在同一个单一列表中渲染（key={tab.id} 始终稳定在同一层级），
+  const renderPaneContent = (tab: ConsoleTab, visible: boolean, isTabFocused: boolean, borderStyle?: React.CSSProperties) => {
+    if (tab.type !== 'terminal' && renderCustomPane) {
+      return (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            flex: 1,
+            minWidth: 0,
+            minHeight: 0,
+            width: '100%',
+            height: '100%',
+            boxSizing: 'border-box',
+            overflow: 'hidden',
+            ...borderStyle,
+          }}
+        >
+          {renderCustomPane(tab, isVisible && visible, isVisible && visible && isTabFocused)}
+        </div>
+      );
+    }
+    return renderTerminal(tab, visible, isTabFocused, borderStyle);
+  };
+
+  // 保持所有存在的可分屏面板（终端 / UI 插件）在同一个单一列表中渲染（key={tab.id} 始终稳定在同一层级），
   // 避免在分屏网格、单屏模式或不同槽位布局切换时发生 React Keyed 卸载与销毁重建。
   const terminalPanes = terminals.map((tab) => {
     if (dims) {
@@ -108,7 +136,7 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
             gridArea: areaName,
           }}
         >
-          {renderTerminal(tab, isSlotted, isTabFocused, appliedBorderStyle)}
+          {renderPaneContent(tab, isSlotted, isTabFocused, appliedBorderStyle)}
         </div>
       );
     }
@@ -131,7 +159,7 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
           flex: 1,
         }}
       >
-        {renderTerminal(tab, isTabVisible, isTabFocused)}
+        {renderPaneContent(tab, isTabVisible, isTabFocused)}
       </div>
     );
   });
@@ -189,7 +217,16 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
       overflow: 'hidden',
       padding: (showGrid && dims) ? '0 1px 1.5px 0' : 0,
     }}>
-      <SplitGrid cols={dims?.cols ?? 1} rows={dims?.rows ?? 1} areas={areas ?? '"a"'} grid={!!dims} layoutKey={layoutMode} projectId={projectId}>
+      <SplitGrid
+        cols={dims?.cols ?? 1}
+        rows={dims?.rows ?? 1}
+        areas={areas ?? '"a"'}
+        grid={!!dims}
+        layoutKey={layoutMode}
+        projectId={projectId}
+        initialWeightsMap={initialSplitWeightsMap}
+        onWeightsChange={onSplitWeightsChange}
+      >
         {terminalPanes}
         {emptyPanes}
       </SplitGrid>

@@ -34,6 +34,8 @@ pub use manager::{
     get_selected_project_id, save_selected_project_id,
     get_project_terminals, save_project_terminals, clear_project_terminals,
     get_project_layout, save_project_layout,
+    get_project_terminal_slots, save_project_terminal_slots,
+    get_project_split_weights, save_project_split_weights,
     get_project_agent_history, get_project_agent_history_page, save_project_agent_history, delete_project_agent_history, MAX_PROJECT_AGENT_HISTORY,
     import_cli_tool, import_hub_skill_to_project, promote_project_skill_to_hub, resolve_or_register_cli_tool, sync_known_agent_tools,
     kill_cli_instance, read_agent_logs,
@@ -47,7 +49,7 @@ pub use manager::{
 pub use models::{
     default_language, AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, AppConfig,
     Category, CliTool, CurrentState, GlobalEnvVar, GlobalSkillTemplate,
-    LoomStorage, PersistedTerminal, Project, ProjectSkill, Template,
+    LoomStorage, PersistedTerminal, Project, ProjectSkill, SplitWeights, Template,
 };
 
 #[cfg(test)]
