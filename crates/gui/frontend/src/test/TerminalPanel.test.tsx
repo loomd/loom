@@ -794,7 +794,12 @@ describe("TerminalPanel", () => {
     expect(container.querySelector('[data-testid="split-drag-overlay"]')).toBeNull();
 
     // Primary button drag enables overlay and loom-resizing guard
+    fireEvent.mouseEnter(splitter);
     fireEvent.mouseDown(splitter, { clientX: 500, button: 0 });
+    fireEvent.mouseLeave(splitter);
+    const indicator = splitter.firstElementChild as HTMLElement;
+    expect(indicator.style.width).toBe("2px");
+    expect(indicator.style.backgroundColor).toBe("var(--accent-purple)");
     expect(document.body.classList.contains("loom-resizing")).toBe(true);
     expect(document.body.style.cursor).toBe("col-resize");
     expect(document.body.style.userSelect).toBe("none");
@@ -807,6 +812,7 @@ describe("TerminalPanel", () => {
     fireEvent.mouseMove(window, { clientX: 700 });
     expect(grid.getAttribute("style")).toContain("grid-template-columns: 1.4fr 0.6");
     fireEvent.mouseUp(window);
+    expect(indicator.style.backgroundColor).toBe("transparent");
     expect(document.body.classList.contains("loom-resizing")).toBe(false);
     expect(document.body.style.cursor).toBe("");
     expect(document.body.style.userSelect).toBe("");

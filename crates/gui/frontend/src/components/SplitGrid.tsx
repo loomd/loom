@@ -4,6 +4,7 @@ import { isDefaultSplitWeights, splitLines } from '../hooks/useTabs';
 
 const MIN_RATIO = 0.1;
 const HANDLE_SIZE = 6;
+const HIGHLIGHT_SIZE = 2;
 
 function isValidWeightArray(arr: unknown, expectedLen: number): arr is number[] {
   return (
@@ -42,7 +43,7 @@ export function SplitGrid({
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const [internalWeightsMap, setInternalWeightsMap] = useState<Record<string, SplitWeights>>({});
   const [draggingWeightsMap, setDraggingWeightsMap] = useState<Record<string, SplitWeights> | null>(null);
-  const [dragAxis, setDragAxis] = useState<'col' | 'row' | null>(null);
+  const [activeLine, setActiveLine] = useState<GridSplitLine | null>(null);
   const isControlled = initialWeightsMap !== undefined && onWeightsChange !== undefined;
   const weightsMap = isControlled
     ? (draggingWeightsMap ?? initialWeightsMap)
@@ -172,7 +173,7 @@ export function SplitGrid({
         activeDragCleanupRef.current = null;
       }
       if (!commit) return;
-      setDragAxis(null);
+      setActiveLine(null);
       if (latestRef.current) {
         reportDirty(latestRef.current);
         if (latestMapRef.current) {
@@ -190,7 +191,7 @@ export function SplitGrid({
     document.body.classList.add('loom-resizing');
     document.body.style.cursor = isCol ? 'col-resize' : 'row-resize';
     document.body.style.userSelect = 'none';
-    setDragAxis(isCol ? 'col' : 'row');
+    setActiveLine(line);
     window.addEventListener('mousemove', move, true);
     window.addEventListener('mouseup', up, true);
     window.addEventListener('blur', up);
@@ -219,7 +220,9 @@ export function SplitGrid({
       backgroundColor: grid ? 'var(--border-subtle, #27272a)' : undefined,
     }}>
       {children}
-      {grid && lines.map(line => line.axis === 'col' ? (
+      {grid && lines.map(line => {
+        const isHighlighted = hovered === line || (activeLine !== null && activeLine.axis === line.axis && activeLine.index === line.index);
+        return line.axis === 'col' ? (
         <div
           key={`col-${line.index}`}
           data-testid={`split-col-${line.index}`}
@@ -234,11 +237,22 @@ export function SplitGrid({
             width: HANDLE_SIZE,
             cursor: 'col-resize',
             zIndex: 20,
-            borderRadius: 2,
-            backgroundColor: hovered === line ? 'rgba(16, 185, 129, 0.45)' : 'transparent',
-            transition: 'background-color 0.15s',
+            display: 'flex',
+            justifyContent: 'center',
           }}
-        />
+        >
+          <div
+            aria-hidden="true"
+            style={{
+              width: HIGHLIGHT_SIZE,
+              height: '100%',
+              borderRadius: 1,
+              pointerEvents: 'none',
+              backgroundColor: isHighlighted ? 'var(--accent-purple)' : 'transparent',
+              transition: 'background-color 0.15s',
+            }}
+          />
+        </div>
       ) : (
         <div
           key={`row-${line.index}`}
@@ -254,20 +268,32 @@ export function SplitGrid({
             height: HANDLE_SIZE,
             cursor: 'row-resize',
             zIndex: 20,
-            borderRadius: 2,
-            backgroundColor: hovered === line ? 'rgba(16, 185, 129, 0.45)' : 'transparent',
-            transition: 'background-color 0.15s',
+            display: 'flex',
+            alignItems: 'center',
           }}
-        />
-      ))}
-      {dragAxis && (
+        >
+          <div
+            aria-hidden="true"
+            style={{
+              width: '100%',
+              height: HIGHLIGHT_SIZE,
+              borderRadius: 1,
+              pointerEvents: 'none',
+              backgroundColor: isHighlighted ? 'var(--accent-purple)' : 'transparent',
+              transition: 'background-color 0.15s',
+            }}
+          />
+        </div>
+      );
+      })}
+      {activeLine && (
         <div
           data-testid="split-drag-overlay"
           style={{
             position: 'fixed',
             inset: 0,
             zIndex: 9999,
-            cursor: dragAxis === 'col' ? 'col-resize' : 'row-resize',
+            cursor: activeLine.axis === 'col' ? 'col-resize' : 'row-resize',
             userSelect: 'none',
             backgroundColor: 'transparent',
           }}
