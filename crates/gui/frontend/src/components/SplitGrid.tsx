@@ -39,8 +39,10 @@ export function SplitGrid({
   const containerRef = useRef<HTMLDivElement>(null);
   const latestRef = useRef<SplitWeights | null>(null);
   const latestMapRef = useRef<Record<string, SplitWeights> | null>(null);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const [internalWeightsMap, setInternalWeightsMap] = useState<Record<string, SplitWeights>>({});
   const [draggingWeightsMap, setDraggingWeightsMap] = useState<Record<string, SplitWeights> | null>(null);
+  const [dragAxis, setDragAxis] = useState<'col' | 'row' | null>(null);
   const isControlled = initialWeightsMap !== undefined && onWeightsChange !== undefined;
   const weightsMap = isControlled
     ? (draggingWeightsMap ?? initialWeightsMap)
@@ -124,33 +126,53 @@ export function SplitGrid({
     return () => window.removeEventListener('loom-reset-splits', onReset);
   }, [key, cols, rows, layoutKey, projectId, weightsMap]);
 
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+    };
+  }, []);
+
   const startDrag = (line: GridSplitLine) => (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
     e.preventDefault();
+    e.stopPropagation();
+    activeDragCleanupRef.current?.();
     latestRef.current = null;
     latestMapRef.current = null;
     const container = containerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
     const isCol = line.axis === 'col';
+    const size = isCol ? rect.width : rect.height;
+    if (size <= 0) return;
     const startPos = isCol ? e.clientX : e.clientY;
     const startWeights = (isCol ? storedCol : storedRow).slice();
     const total = startWeights.reduce((a, b) => a + b, 0);
     const min = total * MIN_RATIO;
+    let finished = false;
 
     const move = (ev: MouseEvent) => {
-      const delta = ((isCol ? ev.clientX : ev.clientY) - startPos) / (isCol ? rect.width : rect.height) * total;
+      const delta = ((isCol ? ev.clientX : ev.clientY) - startPos) / size * total;
       const next = startWeights.slice();
       const maxNext = startWeights[line.index] + (startWeights[line.index + 1] - min);
       next[line.index] = Math.min(Math.max(startWeights[line.index] + delta, min), maxNext);
       next[line.index + 1] = startWeights[line.index + 1] - (next[line.index] - startWeights[line.index]);
       updateWeights(isCol, next);
     };
-    const up = () => {
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
+    const cleanup = (commit: boolean) => {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener('mousemove', move, true);
+      window.removeEventListener('mouseup', up, true);
       window.removeEventListener('blur', up);
+      document.body.classList.remove('loom-resizing');
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
+      if (activeDragCleanupRef.current === unmountCleanup) {
+        activeDragCleanupRef.current = null;
+      }
+      if (!commit) return;
+      setDragAxis(null);
       if (latestRef.current) {
         reportDirty(latestRef.current);
         if (latestMapRef.current) {
@@ -161,10 +183,16 @@ export function SplitGrid({
         setDraggingWeightsMap(null);
       }
     };
+    const up = () => cleanup(true);
+    const unmountCleanup = () => cleanup(false);
+
+    activeDragCleanupRef.current = unmountCleanup;
+    document.body.classList.add('loom-resizing');
     document.body.style.cursor = isCol ? 'col-resize' : 'row-resize';
     document.body.style.userSelect = 'none';
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    setDragAxis(isCol ? 'col' : 'row');
+    window.addEventListener('mousemove', move, true);
+    window.addEventListener('mouseup', up, true);
     window.addEventListener('blur', up);
   };
 
@@ -205,7 +233,7 @@ export function SplitGrid({
             height: `${rowRange(line).span}%`,
             width: HANDLE_SIZE,
             cursor: 'col-resize',
-            zIndex: 5,
+            zIndex: 20,
             borderRadius: 2,
             backgroundColor: hovered === line ? 'rgba(16, 185, 129, 0.45)' : 'transparent',
             transition: 'background-color 0.15s',
@@ -225,13 +253,26 @@ export function SplitGrid({
             width: `${colRange(line).span}%`,
             height: HANDLE_SIZE,
             cursor: 'row-resize',
-            zIndex: 5,
+            zIndex: 20,
             borderRadius: 2,
             backgroundColor: hovered === line ? 'rgba(16, 185, 129, 0.45)' : 'transparent',
             transition: 'background-color 0.15s',
           }}
         />
       ))}
+      {dragAxis && (
+        <div
+          data-testid="split-drag-overlay"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            cursor: dragAxis === 'col' ? 'col-resize' : 'row-resize',
+            userSelect: 'none',
+            backgroundColor: 'transparent',
+          }}
+        />
+      )}
     </div>
   );
 }

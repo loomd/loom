@@ -349,6 +349,7 @@ export function UiPluginHost({
       style={{
         position: 'relative',
         flex: 1,
+        minWidth: 0,
         minHeight: 0,
         width: '100%',
         height: '100%',
@@ -535,7 +536,10 @@ export function UiPluginHost({
             sandbox="allow-scripts"
             src={iframeSrc}
             style={{
+              display: 'block',
               flex: 1,
+              minWidth: 0,
+              minHeight: 0,
               width: '100%',
               height: '100%',
               border: 'none',

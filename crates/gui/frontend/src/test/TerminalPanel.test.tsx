@@ -765,4 +765,66 @@ describe("TerminalPanel", () => {
     rerender(renderPanel());
     expect(grid.getAttribute("style")).toContain("grid-template-columns: 1fr 1fr");
   });
+
+  it("shields iframes with a drag overlay and body class while resizing, and cleans up on blur/unmount", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const invokeMock = invoke as ReturnType<typeof vi.fn>;
+    invokeMock.mockClear();
+    invokeMock.mockResolvedValue([]);
+
+    const { TerminalPanel } = await import("../components/TerminalPanel");
+    const t1 = makeTerminal("t1");
+    const t2 = makeTerminal("t2");
+
+    const { container, unmount } = render(
+      <TerminalPanel terminals={[t1, t2]} activeTabId="t1" layoutMode="2x1" showGrid={true} isVisible={true} />
+    );
+    await vi.waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("pty_spawn", expect.objectContaining({ sessionId: "t2" }));
+    });
+
+    const grid = container.querySelector(".grid-pane-container")!;
+    mockContainerRect(grid);
+    const splitter = container.querySelector('[data-testid="split-col-0"]') as HTMLElement;
+    expect(Number(splitter.style.zIndex)).toBeGreaterThan(10);
+
+    // Non-primary mouse button should not start dragging
+    fireEvent.mouseDown(splitter, { clientX: 500, button: 2 });
+    expect(document.body.classList.contains("loom-resizing")).toBe(false);
+    expect(container.querySelector('[data-testid="split-drag-overlay"]')).toBeNull();
+
+    // Primary button drag enables overlay and loom-resizing guard
+    fireEvent.mouseDown(splitter, { clientX: 500, button: 0 });
+    expect(document.body.classList.contains("loom-resizing")).toBe(true);
+    expect(document.body.style.cursor).toBe("col-resize");
+    expect(document.body.style.userSelect).toBe("none");
+    const overlay = container.querySelector('[data-testid="split-drag-overlay"]') as HTMLElement;
+    expect(overlay).toBeTruthy();
+    expect(overlay.style.position).toBe("fixed");
+    expect(overlay.style.zIndex).toBe("9999");
+
+    // Drag moves smoothly and mouseup cleans everything up
+    fireEvent.mouseMove(window, { clientX: 700 });
+    expect(grid.getAttribute("style")).toContain("grid-template-columns: 1.4fr 0.6");
+    fireEvent.mouseUp(window);
+    expect(document.body.classList.contains("loom-resizing")).toBe(false);
+    expect(document.body.style.cursor).toBe("");
+    expect(document.body.style.userSelect).toBe("");
+    expect(container.querySelector('[data-testid="split-drag-overlay"]')).toBeNull();
+
+    // Window blur ends drag and cleans up
+    fireEvent.mouseDown(splitter, { clientX: 700, button: 0 });
+    expect(document.body.classList.contains("loom-resizing")).toBe(true);
+    fireEvent.blur(window);
+    expect(document.body.classList.contains("loom-resizing")).toBe(false);
+    expect(container.querySelector('[data-testid="split-drag-overlay"]')).toBeNull();
+
+    // Unmount during active drag also cleans up body guard
+    fireEvent.mouseDown(splitter, { clientX: 700, button: 0 });
+    expect(document.body.classList.contains("loom-resizing")).toBe(true);
+    unmount();
+    expect(document.body.classList.contains("loom-resizing")).toBe(false);
+    expect(document.body.style.cursor).toBe("");
+    expect(document.body.style.userSelect).toBe("");
+  });
 });

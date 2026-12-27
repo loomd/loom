@@ -9394,6 +9394,11 @@ body.theme-day .auto-dow-chip.active {
   color: var(--text-secondary);
 }
 
+/* ─── Resizing Guard: prevent iframes from swallowing pointer/mouse events ─── */
+body.loom-resizing iframe {
+  pointer-events: none;
+}
+
 
 
 
