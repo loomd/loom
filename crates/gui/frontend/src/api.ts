@@ -190,6 +190,20 @@ export const getTheme = (): Promise<string> => invoke("get_theme");
 export const setTheme = (theme: string): Promise<void> =>
 	invoke("set_theme", { theme });
 
+export type WindowMaterial = "off" | "acrylic";
+
+export const getWindowMaterial = (): Promise<WindowMaterial> =>
+	invoke("get_window_material");
+
+export const setWindowMaterial = (material: WindowMaterial): Promise<WindowMaterial> =>
+	invoke("set_window_material", { material });
+
+export const getWindowOpacity = (): Promise<number> =>
+	invoke("get_window_opacity");
+
+export const setWindowOpacity = (opacity: number): Promise<number> =>
+	invoke("set_window_opacity", { opacity });
+
 export const getProjectColumnAlign = (): Promise<string> =>
 	invoke("get_project_column_align");
 

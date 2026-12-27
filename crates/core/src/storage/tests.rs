@@ -94,6 +94,8 @@ let original = AppConfig {
 		shell_border_color: "#8b5cf6".to_string(),
 		shell_border_width: "1px".to_string(),
 		agent_notification_enabled: true,
+		window_material: "off".to_string(),
+		window_opacity: 82,
 		agent_skill_map: HashMap::new(),
 		floating_sidebar_enabled: true,
 		floating_sidebar_position: "right".to_string(),
@@ -230,6 +232,39 @@ fn test_get_set_theme() {
         set_theme("day".to_string()).expect("Failed to set theme");
         let updated_theme = get_theme().expect("Failed to get updated theme");
         assert_eq!(updated_theme, "day");
+    });
+}
+
+#[test]
+fn test_get_set_window_material_and_opacity() {
+    run_test_with_temp_config(|_config_path| {
+        use super::manager::{
+            get_window_material, get_window_opacity, set_window_material, set_window_opacity,
+        };
+
+        assert_eq!(get_window_material().expect("default material"), "off");
+        assert_eq!(get_window_opacity().expect("default opacity"), 82);
+
+        set_window_material("acrylic".to_string()).expect("set acrylic");
+        assert_eq!(get_window_material().expect("get acrylic"), "acrylic");
+
+        set_window_material("none".to_string()).expect("set none -> off");
+        assert_eq!(get_window_material().expect("get off"), "off");
+
+        set_window_material("mica".to_string()).expect("set mica -> off");
+        assert_eq!(get_window_material().expect("get off fallback"), "off");
+
+        set_window_material("unknown".to_string()).expect("set unknown -> off");
+        assert_eq!(get_window_material().expect("get unknown fallback"), "off");
+
+        set_window_opacity(10).expect("clamp low");
+        assert_eq!(get_window_opacity().expect("get low clamped"), 30);
+
+        set_window_opacity(120).expect("clamp high");
+        assert_eq!(get_window_opacity().expect("get high clamped"), 100);
+
+        set_window_opacity(55).expect("set 55");
+        assert_eq!(get_window_opacity().expect("get 55"), 55);
     });
 }
 

@@ -296,6 +296,14 @@ pub fn default_agent_notification_enabled() -> bool {
     true
 }
 
+pub fn default_window_material() -> String {
+    "off".to_string()
+}
+
+pub fn default_window_opacity() -> u8 {
+    82
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Project {
     pub id: String,
@@ -408,6 +416,10 @@ pub struct LoomStorage {
     pub shell_border_width: String,
     #[serde(default = "default_agent_notification_enabled")]
     pub agent_notification_enabled: bool,
+    #[serde(default = "default_window_material")]
+    pub window_material: String,
+    #[serde(default = "default_window_opacity")]
+    pub window_opacity: u8,
     #[serde(default)]
     pub agent_skill_map: HashMap<String, String>,
 }
@@ -451,6 +463,8 @@ impl Default for LoomStorage {
             shell_border_color: default_shell_border_color(),
             shell_border_width: default_shell_border_width(),
             agent_notification_enabled: default_agent_notification_enabled(),
+            window_material: default_window_material(),
+            window_opacity: default_window_opacity(),
             agent_skill_map: HashMap::new(),
         }
     }

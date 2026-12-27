@@ -1,8 +1,14 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { useI18n } from "../I18nContext";
 import {
 	getTheme,
 	setTheme,
+	getWindowMaterial,
+	setWindowMaterial as apiSetWindowMaterial,
+	getWindowOpacity,
+	setWindowOpacity as apiSetWindowOpacity,
+	type WindowMaterial,
 	getProjectColumnAlign,
 	setProjectColumnAlign,
 	getFontFamily,
@@ -32,6 +38,18 @@ function applyFontToDocument(family: string, size: string) {
 	}
 }
 
+function applyAppearanceToBody(theme: "day" | "gray", material: WindowMaterial, opacity: number) {
+	const body = document.body;
+	body.classList.remove("theme-day", "theme-gray");
+	body.classList.add(`theme-${theme}`);
+	const isFrosted = material !== "off";
+	body.classList.toggle("material-frosted", isFrosted);
+	body.dataset.material = material;
+	const clamped = Math.min(100, Math.max(30, opacity));
+	document.documentElement.style.setProperty("--glass-opacity", (clamped / 100).toFixed(2));
+	window.dispatchEvent(new CustomEvent("loom-material-changed", { detail: { material, opacity: clamped } }));
+}
+
 export function useTheme(toast: { error: (msg: string) => void }) {
 	const { t } = useI18n();
 	const tRef = useRef(t);
@@ -39,6 +57,12 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 		tRef.current = t;
 	}, [t]);
 	const [theme, setThemeState] = useState<"day" | "gray">("gray");
+	const [windowMaterial, setWindowMaterialState] = useState<WindowMaterial>("off");
+	const [windowOpacity, setWindowOpacityState] = useState<number>(82);
+	const themeRef = useRef<"day" | "gray">("gray");
+	const materialRef = useRef<WindowMaterial>("off");
+	const opacityRef = useRef<number>(82);
+	const opacityDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [fontFamily, setFontFamilyState] = useState("HarmonyOS Sans SC");
 	const [fontSize, setFontSizeState] = useState("16px");
 	const [terminalFontSize, setTerminalFontSizeState] = useState("15px");
@@ -53,24 +77,84 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 		return () => {
 			if (fontSizeDebounceRef.current) clearTimeout(fontSizeDebounceRef.current);
 			if (termFontSizeDebounceRef.current) clearTimeout(termFontSizeDebounceRef.current);
+			if (opacityDebounceRef.current) clearTimeout(opacityDebounceRef.current);
 		};
 	}, []);
 
 	useEffect(() => {
 		getTheme()
 			.then((t) => {
-				if (t === "day" || t === "gray") {
-					setThemeState(t);
-					document.body.className = `theme-${t}`;
-				} else {
-					setThemeState("gray");
-					document.body.className = "theme-gray";
-				}
+				const resolved: "day" | "gray" = t === "day" || t === "gray" ? t : "gray";
+				themeRef.current = resolved;
+				setThemeState(resolved);
+				applyAppearanceToBody(resolved, materialRef.current, opacityRef.current);
 			})
 			.catch((err) => {
 				console.error("Failed to load theme:", err);
 				toast.error(tRef.current("theme.toast.loadFailed"));
 			});
+
+		getWindowMaterial()
+			.then((m) => {
+				const resolved: WindowMaterial = m === "acrylic" ? "acrylic" : "off";
+				materialRef.current = resolved;
+				setWindowMaterialState(resolved);
+				applyAppearanceToBody(themeRef.current, resolved, opacityRef.current);
+			})
+			.catch(() => {
+				applyAppearanceToBody(themeRef.current, materialRef.current, opacityRef.current);
+			});
+
+		getWindowOpacity()
+			.then((o) => {
+				const clamped = typeof o === "number" && !isNaN(o) ? Math.min(100, Math.max(30, Math.round(o))) : 82;
+				opacityRef.current = clamped;
+				setWindowOpacityState(clamped);
+				applyAppearanceToBody(themeRef.current, materialRef.current, clamped);
+			})
+			.catch(() => {});
+
+		let disposed = false;
+		const unlisteners: Array<() => void> = [];
+		Promise.resolve(
+			listen<string>("window-material-changed", (event) => {
+				if (disposed) return;
+				const m = event.payload;
+				const resolved: WindowMaterial = m === "acrylic" ? "acrylic" : "off";
+				materialRef.current = resolved;
+				setWindowMaterialState(resolved);
+				applyAppearanceToBody(themeRef.current, resolved, opacityRef.current);
+			}),
+		)
+			.then((un) => {
+				if (disposed) un();
+				else unlisteners.push(un);
+			})
+			.catch(() => {});
+
+		Promise.resolve(
+			listen<number>("window-opacity-changed", (event) => {
+				if (disposed) return;
+				const o = event.payload;
+				const clamped = typeof o === "number" && !isNaN(o) ? Math.min(100, Math.max(30, Math.round(o))) : 82;
+				opacityRef.current = clamped;
+				setWindowOpacityState(clamped);
+				applyAppearanceToBody(themeRef.current, materialRef.current, clamped);
+			}),
+		)
+			.then((un) => {
+				if (disposed) un();
+				else unlisteners.push(un);
+			})
+			.catch(() => {});
+
+		return () => {
+			disposed = true;
+			for (const un of unlisteners) un();
+		};
+	}, [toast]);
+
+	useEffect(() => {
 
 		Promise.all([
 			getFontFamily(),
@@ -105,13 +189,41 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 	}, [toast]);
 
 	const handleThemeChange = useCallback(async (newTheme: "day" | "gray") => {
+		themeRef.current = newTheme;
 		setThemeState(newTheme);
-		document.body.className = `theme-${newTheme}`;
+		applyAppearanceToBody(newTheme, materialRef.current, opacityRef.current);
 		try {
 			await setTheme(newTheme);
 		} catch (err) {
 			console.error("Failed to persist theme preference", err);
 		}
+	}, []);
+
+	const handleWindowMaterialChange = useCallback(async (newMaterial: WindowMaterial) => {
+		materialRef.current = newMaterial;
+		setWindowMaterialState(newMaterial);
+		applyAppearanceToBody(themeRef.current, newMaterial, opacityRef.current);
+		try {
+			await apiSetWindowMaterial(newMaterial);
+		} catch (err) {
+			console.error("Failed to persist window material preference", err);
+			throw err;
+		}
+	}, []);
+
+	const handleWindowOpacityChange = useCallback((newOpacity: number) => {
+		const clamped = Math.min(100, Math.max(30, Math.round(newOpacity)));
+		opacityRef.current = clamped;
+		setWindowOpacityState(clamped);
+		applyAppearanceToBody(themeRef.current, materialRef.current, clamped);
+		if (opacityDebounceRef.current) clearTimeout(opacityDebounceRef.current);
+		opacityDebounceRef.current = setTimeout(async () => {
+			try {
+				await apiSetWindowOpacity(clamped);
+			} catch (err) {
+				console.error("Failed to persist window opacity preference", err);
+			}
+		}, 120);
 	}, []);
 
 	const handleFontFamilyChange = useCallback(async (family: string) => {
@@ -185,6 +297,8 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 
 	return {
 		theme,
+		windowMaterial,
+		windowOpacity,
 		fontFamily,
 		fontSize,
 		terminalFontSize,
@@ -193,6 +307,8 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 		effectiveTerminalFontFamily,
 		projectColumnAlign,
 		handleThemeChange,
+		handleWindowMaterialChange,
+		handleWindowOpacityChange,
 		handleFontFamilyChange,
 		handleFontSizeChange,
 		handleTerminalFontSizeChange,

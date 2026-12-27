@@ -2,10 +2,15 @@ import React from "react";
 import { useI18n } from "../I18nContext";
 import WindowControlButtons from "../components/WindowControlButtons";
 import GeneralSettingsTab from "./settings/GeneralSettingsTab";
+import type { WindowMaterial } from "../api";
 import type { DownloadProgress } from "../hooks/useUpdateChecker";
 interface Props {
 	theme: "day" | "gray";
 	onThemeChange: (newTheme: "day" | "gray") => Promise<void>;
+	windowMaterial?: WindowMaterial;
+	windowOpacity?: number;
+	onWindowMaterialChange?: (material: WindowMaterial) => Promise<void>;
+	onWindowOpacityChange?: (opacity: number) => void;
 	projectColumnAlign: string;
 	onProjectColumnAlignChange: (align: string) => Promise<void>;
 	fontFamily: string;
@@ -62,6 +67,10 @@ interface Props {
 export default function SettingsPage({
 	theme,
 	onThemeChange,
+	windowMaterial = "off",
+	windowOpacity = 82,
+	onWindowMaterialChange,
+	onWindowOpacityChange,
 	projectColumnAlign,
 	onProjectColumnAlignChange,
 	fontFamily,
@@ -146,6 +155,10 @@ export default function SettingsPage({
 				<GeneralSettingsTab
 					theme={theme}
 					onThemeChange={onThemeChange}
+					windowMaterial={windowMaterial}
+					windowOpacity={windowOpacity}
+					onWindowMaterialChange={onWindowMaterialChange}
+					onWindowOpacityChange={onWindowOpacityChange}
 					projectColumnAlign={projectColumnAlign}
 					onProjectColumnAlignChange={onProjectColumnAlignChange}
 					fontFamily={fontFamily}

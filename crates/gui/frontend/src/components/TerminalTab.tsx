@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -45,11 +45,15 @@ const hexToXtermRgb = (hex: string): string => {
   return `rgb:${r}${r}/${g}${g}/${b}${b}`;
 };
 
-const getTerminalTheme = (theme?: 'day' | 'gray') => {
+const isMaterialFrosted = () =>
+  typeof document !== 'undefined' && document.body.classList.contains('material-frosted');
+
+const getTerminalTheme = (theme?: 'day' | 'gray', frosted?: boolean) => {
+  const isFrosted = frosted ?? isMaterialFrosted();
   switch (theme) {
     case 'day':
       return {
-        background: '#ffffff',
+        background: isFrosted ? 'rgba(0, 0, 0, 0)' : '#ffffff',
         foreground: '#111827',
         cursor: '#111827',
         cursorAccent: '#ffffff',
@@ -74,7 +78,7 @@ const getTerminalTheme = (theme?: 'day' | 'gray') => {
     case 'gray':
     default:
       return {
-        background: '#1E1F22',
+        background: isFrosted ? 'rgba(0, 0, 0, 0)' : '#1E1F22',
         foreground: '#e0e0e0',
         cursor: '#a0a0a0',
         cursorAccent: '#1E1F22',
@@ -232,6 +236,7 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
       // Create Terminal
       const term = new Terminal({
         cursorBlink: true,
+        allowTransparency: true,
         fontFamily: resolvedFontFamily,
         fontSize: parseFontSize(fontSizeRef.current),
         scrollback: 10000,
@@ -749,17 +754,25 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
     }
   }, [fontFamily, sessionId]);
 
-  // Dynamically update terminal color theme when theme prop changes
+  // Dynamically update terminal color theme when theme or window material changes
+  const [frostedTick, setFrostedTick] = useState(0);
+  useEffect(() => {
+    const onMaterialChanged = () => setFrostedTick((v) => v + 1);
+    window.addEventListener('loom-material-changed', onMaterialChanged);
+    return () => window.removeEventListener('loom-material-changed', onMaterialChanged);
+  }, []);
+
   useEffect(() => {
     themeRef.current = theme;
-    const nextBg = theme === 'day' ? '#ffffff' : '#1E1F22';
+    const frosted = isMaterialFrosted();
+    const nextBg = frosted ? 'transparent' : (theme === 'day' ? '#ffffff' : '#1E1F22');
     if (outerRef.current) {
       outerRef.current.style.backgroundColor = nextBg;
       outerRef.current.style.setProperty('--loom-term-bg', nextBg);
     }
     if (!termRef.current) return;
     if (termRef.current.options) {
-      termRef.current.options.theme = getTerminalTheme(theme);
+      termRef.current.options.theme = getTerminalTheme(theme, frosted);
       termRef.current.options.minimumContrastRatio = theme === 'day' ? 6 : 1;
     }
     if (typeof termRef.current.refresh === 'function') {
@@ -772,9 +785,10 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
         console.warn('PTY color scheme notification failed:', err);
       });
     }
-  }, [theme, sessionId]);
+  }, [theme, sessionId, frostedTick]);
 
   const getOuterBg = (theme?: 'day' | 'gray') => {
+    if (isMaterialFrosted()) return 'transparent';
     return theme === 'day' ? '#ffffff' : '#1E1F22';
   };
 

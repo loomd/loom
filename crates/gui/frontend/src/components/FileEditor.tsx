@@ -21,7 +21,39 @@ interface FileEditorProps {
   onSaved?: () => void;
 }
 
-const getMonacoTheme = (theme?: 'day' | 'gray') => {
+let monacoGlassThemesRegistered = false;
+
+const ensureMonacoGlassThemes = () => {
+  if (monacoGlassThemesRegistered) return;
+  if (typeof monaco?.editor?.defineTheme !== 'function') return;
+  monaco.editor.defineTheme('loom-glass-dark', {
+    base: 'vs-dark',
+    inherit: true,
+    rules: [],
+    colors: {
+      'editor.background': '#00000000',
+      'editorGutter.background': '#00000000',
+      'minimap.background': '#00000000',
+    },
+  });
+  monaco.editor.defineTheme('loom-glass-light', {
+    base: 'vs',
+    inherit: true,
+    rules: [],
+    colors: {
+      'editor.background': '#00000000',
+      'editorGutter.background': '#00000000',
+      'minimap.background': '#00000000',
+    },
+  });
+  monacoGlassThemesRegistered = true;
+};
+
+const getMonacoTheme = (theme?: 'day' | 'gray', frosted?: boolean) => {
+  if (frosted && typeof monaco?.editor?.defineTheme === 'function') {
+    ensureMonacoGlassThemes();
+    return theme === 'day' ? 'loom-glass-light' : 'loom-glass-dark';
+  }
   switch (theme) {
     case 'day':
       return 'vs';
@@ -57,6 +89,17 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, 
   useEffect(() => { dirtyChangeRef.current = onContentDirtyChange; }, [onContentDirtyChange]);
 
   const [retryCount, setRetryCount] = useState<number>(0);
+  const [isFrosted, setIsFrosted] = useState<boolean>(
+    () => typeof document !== 'undefined' && document.body.classList.contains('material-frosted'),
+  );
+
+  useEffect(() => {
+    const onMaterialChanged = () => {
+      setIsFrosted(document.body.classList.contains('material-frosted'));
+    };
+    window.addEventListener('loom-material-changed', onMaterialChanged);
+    return () => window.removeEventListener('loom-material-changed', onMaterialChanged);
+  }, []);
 
   // Load file content (re-runs when filePath changes or refreshKey is bumped)
   useEffect(() => {
@@ -292,7 +335,7 @@ export function FileEditor({ filePath, onContentDirtyChange, theme, refreshKey, 
           height="100%"
           width="100%"
           language={getLanguage(filePath)}
-          theme={getMonacoTheme(theme)}
+          theme={getMonacoTheme(theme, isFrosted)}
           value={content}
           onChange={handleEditorChange}
           options={{

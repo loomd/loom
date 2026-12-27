@@ -12,6 +12,7 @@ import {
 	getAgentNotificationEnabled,
 	setAgentNotificationEnabled as apiSetAgentNotificationEnabled,
 	getWhatsNewAll,
+	type WindowMaterial,
 } from "../../api";
 import { parseArgbColor, createArgbColor, normalizeBorderColorToCss, composeTerminalFontFamily } from "../../utils";
 import type { DownloadProgress } from "../../hooks/useUpdateChecker";
@@ -19,6 +20,10 @@ import type { DownloadProgress } from "../../hooks/useUpdateChecker";
 interface Props {
 	theme: "day" | "gray";
 	onThemeChange: (newTheme: "day" | "gray") => Promise<void>;
+	windowMaterial?: WindowMaterial;
+	windowOpacity?: number;
+	onWindowMaterialChange?: (material: WindowMaterial) => Promise<void>;
+	onWindowOpacityChange?: (opacity: number) => void;
 	projectColumnAlign: string;
 	onProjectColumnAlignChange: (align: string) => Promise<void>;
 	fontFamily: string;
@@ -182,6 +187,10 @@ function SettingsSegmented<T extends string>({
 export default function GeneralSettingsTab({
 	theme,
 	onThemeChange,
+	windowMaterial = "off",
+	windowOpacity = 82,
+	onWindowMaterialChange,
+	onWindowOpacityChange,
 	projectColumnAlign,
 	onProjectColumnAlignChange,
 	fontFamily,
@@ -360,6 +369,16 @@ export default function GeneralSettingsTab({
 		}
 	};
 
+	const handleWindowMaterialSelect = async (material: WindowMaterial) => {
+		if (!onWindowMaterialChange) return;
+		try {
+			await onWindowMaterialChange(material);
+			toast.success(t("settings.toast.materialSaved"));
+		} catch {
+			toast.error(t("settings.toast.materialSaveFailed"));
+		}
+	};
+
 	const handleFontFamilySelect = async (family: string) => {
 		try {
 			await onFontFamilyChange(family);
@@ -479,6 +498,42 @@ export default function GeneralSettingsTab({
 					</div>
 				</section>
 			</div>
+
+			{/* 1.5 Window Material (Native Windows 11 Frosted Glass) */}
+			<section className="settings-surface-box">
+				<div className="settings-section-heading">
+					<h2 className="settings-section-title">{t("settings.material.title")}</h2>
+				</div>
+				<div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+					<SettingsSegmented<WindowMaterial>
+						value={windowMaterial}
+						onChange={handleWindowMaterialSelect}
+						options={[
+							{ value: "off", label: t("settings.material.off") },
+							{ value: "acrylic", label: t("settings.material.acrylic") },
+						]}
+					/>
+					{windowMaterial !== "off" && (
+						<div>
+							<span className="settings-field-label">{t("settings.material.opacity")}</span>
+							<div className="settings-size-row">
+								<input
+									type="range"
+									min={30}
+									max={95}
+									step={1}
+									value={windowOpacity}
+									onChange={(e) => onWindowOpacityChange?.(Number(e.target.value))}
+									style={{ flex: 1, accentColor: "var(--accent-purple)", cursor: "pointer" }}
+								/>
+								<span className="settings-size-val" style={{ minWidth: "38px", textAlign: "right" }}>
+									{windowOpacity}%
+								</span>
+							</div>
+						</div>
+					)}
+				</div>
+			</section>
 
 			{/* 2. Font Management */}
 			<section className="settings-section">

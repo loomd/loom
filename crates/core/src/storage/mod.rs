@@ -30,6 +30,9 @@ pub use manager::{
     get_shell_border_color, set_shell_border_color,
     get_shell_border_width, set_shell_border_width,
     get_agent_notification_enabled, set_agent_notification_enabled,
+    get_window_material, set_window_material,
+    get_window_opacity, set_window_opacity,
+    normalize_window_material, clamp_window_opacity,
     get_current_state_path, get_current_state, save_current_state,
     get_selected_project_id, save_selected_project_id,
     get_project_terminals, save_project_terminals, clear_project_terminals,
@@ -47,7 +50,7 @@ pub use manager::{
     update_cli_alias, update_template, set_template_color, StorageManager, ScanResult,
 };
 pub use models::{
-    default_language, AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, AppConfig,
+    default_language, default_window_material, default_window_opacity, AgentDoc, AgentHistoryEntry, AgentHistoryPage, AgentInstance, AppConfig,
     Category, CliTool, CurrentState, GlobalEnvVar, GlobalSkillTemplate,
     LoomStorage, PersistedTerminal, Project, ProjectSkill, SplitWeights, Template,
 };

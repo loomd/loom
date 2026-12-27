@@ -2298,6 +2298,41 @@ pub fn set_theme(theme: String) -> Result<()> {
     Ok(())
 }
 
+pub fn normalize_window_material(material: &str) -> String {
+    match material.trim().to_ascii_lowercase().as_str() {
+        "acrylic" => "acrylic".to_string(),
+        _ => "off".to_string(),
+    }
+}
+
+pub fn clamp_window_opacity(opacity: u8) -> u8 {
+    opacity.clamp(30, 100)
+}
+
+pub fn get_window_material() -> Result<String> {
+    let config = load_config()?;
+    Ok(normalize_window_material(&config.window_material))
+}
+
+pub fn set_window_material(material: String) -> Result<()> {
+    let mut config = load_config()?;
+    config.window_material = normalize_window_material(&material);
+    save_config(&config)?;
+    Ok(())
+}
+
+pub fn get_window_opacity() -> Result<u8> {
+    let config = load_config()?;
+    Ok(clamp_window_opacity(config.window_opacity))
+}
+
+pub fn set_window_opacity(opacity: u8) -> Result<()> {
+    let mut config = load_config()?;
+    config.window_opacity = clamp_window_opacity(opacity);
+    save_config(&config)?;
+    Ok(())
+}
+
 pub fn get_autostart_enabled() -> Result<bool> {
     let config = load_config()?;
     Ok(config.autostart)

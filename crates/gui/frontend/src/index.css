@@ -252,6 +252,36 @@ body.theme-day {
   --terminal-error: #dc2626;
 }
 
+/* ─── Native Frosted Glass (Windows 11 DWM Acrylic) ──────── */
+/* Keep html/body transparent and apply ONE tint layer on #root to avoid double-stacking opacity. */
+/* Modals/drawers (--bg-modal) intentionally remain solid opaque per repo UI guidelines. */
+html:has(body.material-frosted) {
+  background: transparent;
+}
+body.material-frosted {
+  background: transparent;
+  --terminal-bg: transparent;
+}
+body.material-frosted #root {
+  background: rgba(14, 16, 20, var(--glass-opacity, 0.82));
+  transition: background-color 200ms var(--ease-spring);
+}
+body.material-frosted.theme-day #root {
+  background: rgba(244, 245, 248, var(--glass-opacity, 0.82));
+}
+body.material-frosted.theme-day {
+  --bg-sidebar: rgba(15, 23, 42, 0.04);
+  --bg-card-inner: rgba(255, 255, 255, 0.52);
+}
+body.material-frosted .remote-page,
+body.material-frosted .hermes-page,
+body.material-frosted .ext-console-page,
+body.material-frosted .ext-console-shell,
+body.material-frosted .ext-pane-right,
+body.material-frosted .agent-cfg-page {
+  background: transparent;
+}
+
 /* ─── Scrollbar ──────────────────────────────────────────── */
 ::-webkit-scrollbar { width: 4px; height: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }

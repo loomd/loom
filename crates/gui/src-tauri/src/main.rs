@@ -316,8 +316,90 @@ fn get_theme() -> Result<String, String> {
 }
 
 #[tauri::command]
-fn set_theme(theme: String) -> Result<(), String> {
-    cstore::set_theme(theme).map_err(|e| e.to_string())
+fn set_theme(app: tauri::AppHandle, theme: String) -> Result<(), String> {
+    cstore::set_theme(theme.clone()).map_err(|e| e.to_string())?;
+    let material = cstore::get_window_material().unwrap_or_else(|_| cstore::default_window_material());
+    apply_window_material_to_all(&app, &material, &theme);
+    Ok(())
+}
+
+/// 将原生毛玻璃材质（Windows 11 DWM Acrylic）及深浅主题同步应用到指定窗口。
+fn apply_window_material(window: &tauri::WebviewWindow, material: &str, theme: &str) {
+    let normalized = cstore::normalize_window_material(material);
+    let is_day = theme == "day";
+
+    let tauri_theme = if is_day {
+        tauri::Theme::Light
+    } else {
+        tauri::Theme::Dark
+    };
+    let _ = window.set_theme(Some(tauri_theme));
+
+    #[cfg(target_os = "windows")]
+    {
+        use tauri::utils::config::WindowEffectsConfig;
+        use tauri::window::Effect;
+
+        let effects = match normalized.as_str() {
+            "acrylic" => Some(WindowEffectsConfig {
+                effects: vec![Effect::Acrylic],
+                state: None,
+                radius: None,
+                color: None,
+            }),
+            _ => None,
+        };
+        // 切换材质前先清除旧 DWM backdrop，避免关闭时残留
+        let _ = window.set_effects(None);
+        if let Some(cfg) = effects {
+            if let Err(e) = window.set_effects(cfg) {
+                eprintln!("[WindowMaterial] failed to apply {} on {}: {}", normalized, window.label(), e);
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    let _ = normalized;
+}
+
+fn apply_window_material_to_all(app: &tauri::AppHandle, material: &str, theme: &str) {
+    for window in app.webview_windows().values() {
+        apply_window_material(window, material, theme);
+    }
+}
+
+#[tauri::command]
+fn get_window_material() -> Result<String, String> {
+    cstore::get_window_material().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_window_material(app: tauri::AppHandle, material: String) -> Result<String, String> {
+    let normalized = cstore::normalize_window_material(&material);
+    cstore::set_window_material(normalized.clone()).map_err(|e| e.to_string())?;
+    let theme = cstore::get_theme().unwrap_or_else(|_| "gray".to_string());
+    apply_window_material_to_all(&app, &normalized, &theme);
+    {
+        use tauri::Emitter;
+        let _ = app.emit("window-material-changed", &normalized);
+    }
+    Ok(normalized)
+}
+
+#[tauri::command]
+fn get_window_opacity() -> Result<u8, String> {
+    cstore::get_window_opacity().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_window_opacity(app: tauri::AppHandle, opacity: u8) -> Result<u8, String> {
+    let clamped = cstore::clamp_window_opacity(opacity);
+    cstore::set_window_opacity(clamped).map_err(|e| e.to_string())?;
+    {
+        use tauri::Emitter;
+        let _ = app.emit("window-opacity-changed", clamped);
+    }
+    Ok(clamped)
 }
 
 #[tauri::command]
@@ -1161,14 +1243,18 @@ async fn open_project_window(app: tauri::AppHandle, project_id: String, title: S
     .inner_size(1200.0, 780.0)
     .min_inner_size(MIN_WINDOW_WIDTH as f64, MIN_WINDOW_HEIGHT as f64)
     .decorations(false)
+    .transparent(true)
     .drag_and_drop(false)
     .initialization_script(&init_script);
 
     println!("[open_project_window] building window for project {}", project_id);
-    builder.build().map_err(|e| {
+    let win = builder.build().map_err(|e| {
         eprintln!("[open_project_window] failed to build window: {}", e);
         e.to_string()
     })?;
+    let material = cstore::get_window_material().unwrap_or_else(|_| cstore::default_window_material());
+    let theme = cstore::get_theme().unwrap_or_else(|_| "gray".to_string());
+    apply_window_material(&win, &material, &theme);
     println!("[open_project_window] successfully built project window: {}", label);
 
     {
@@ -1662,7 +1748,7 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
             let theme = args["theme"]
                 .as_str()
                 .ok_or_else(|| "Missing argument 'theme'".to_string())?;
-            set_theme(theme.to_string())?;
+            cstore::set_theme(theme.to_string()).map_err(|e| e.to_string())?;
             Ok("null".to_string())
         }
         "update_category" => {
@@ -3863,6 +3949,12 @@ fn main() {
                         window.is_maximized().unwrap_or(false),
                         window.is_fullscreen().unwrap_or(false));
                 }
+
+                let initial_material = cstore::get_window_material()
+                    .unwrap_or_else(|_| cstore::default_window_material());
+                let initial_theme = cstore::get_theme()
+                    .unwrap_or_else(|_| "gray".to_string());
+                apply_window_material(&window, &initial_material, &initial_theme);
             }
 
             #[cfg(target_os = "windows")]
@@ -4084,6 +4176,10 @@ fn main() {
             set_language,
             get_theme,
             set_theme,
+            get_window_material,
+            set_window_material,
+            get_window_opacity,
+            set_window_opacity,
             open_url,
             get_autostart,
             set_autostart,
