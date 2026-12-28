@@ -657,6 +657,14 @@ export interface AutomationArtifactView {
   log_truncated: boolean;
 }
 
+export type UiPluginPermission =
+  | 'net'
+  | 'openUrl'
+  | 'exec'
+  | 'spawn'
+  | 'fs:all'
+  | 'kv';
+
 export interface UiPluginView {
   id: string;
   name: string;
@@ -669,7 +677,128 @@ export interface UiPluginView {
   entryExists: boolean;
   dataRoots: string[];
   projectIds: string[];
+  permissions: UiPluginPermission[];
   manifestError: string | null;
+}
+
+export interface UiPluginHttpOptions {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  bodyBase64?: string;
+  responseType?: 'auto' | 'text' | 'base64';
+  timeoutMs?: number;
+  followRedirects?: boolean;
+  useCookieJar?: boolean;
+  requestId?: string;
+}
+
+export interface UiPluginHttpResponse {
+  requestId: string;
+  status: number;
+  statusText: string;
+  url: string;
+  headers: Record<string, string>;
+  setCookies: string[];
+  body: string;
+  isBase64: boolean;
+}
+
+export interface UiPluginHttpStreamStart {
+  requestId: string;
+}
+
+export interface UiPluginHttpChunkEvent {
+  pluginId: string;
+  requestId: string;
+  event: 'meta' | 'chunk' | 'done' | 'error';
+  status?: number;
+  statusText?: string;
+  url?: string;
+  headers?: Record<string, string>;
+  data?: string;
+  isBase64?: boolean;
+  cancelled?: boolean;
+  error?: string;
+}
+
+export interface UiPluginDownloadOptions {
+  url: string;
+  savePath: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  bodyBase64?: string;
+  timeoutMs?: number;
+  followRedirects?: boolean;
+  useCookieJar?: boolean;
+  requestId?: string;
+}
+
+export interface UiPluginDownloadResult {
+  requestId: string;
+  path: string;
+  bytes: number;
+  status: number;
+  url: string;
+  contentType: string | null;
+}
+
+export interface UiPluginDownloadProgressEvent {
+  pluginId: string;
+  requestId: string;
+  received: number;
+  total: number | null;
+  done: boolean;
+  cancelled: boolean;
+}
+
+export interface UiPluginExecOptions {
+  cmd: string;
+  args?: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  timeoutMs?: number;
+  requestId?: string;
+}
+
+export interface UiPluginExecResult {
+  requestId: string;
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  timedOut: boolean;
+  cancelled: boolean;
+}
+
+export interface UiPluginSpawnOptions {
+  cmd: string;
+  args?: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  procId?: string;
+}
+
+export interface UiPluginProcessInfo {
+  procId: string;
+  pid: number;
+  cmd: string;
+  args: string[];
+  startedAtMs: number;
+}
+
+export interface UiPluginProcOutputEvent {
+  pluginId: string;
+  procId: string;
+  stream: 'stdout' | 'stderr';
+  data: string;
+}
+
+export interface UiPluginProcExitEvent {
+  pluginId: string;
+  procId: string;
+  exitCode: number | null;
 }
 
 export interface UiPluginDataRead {

@@ -21,9 +21,19 @@ import type {
 	AgentHistoryEntry,
 	AgentHistoryPage,
 	UiPluginView,
+	UiPluginPermission,
 	UiPluginDataRead,
 	UiPluginDataWrite,
 	UiPluginDirEntry,
+	UiPluginHttpOptions,
+	UiPluginHttpResponse,
+	UiPluginHttpStreamStart,
+	UiPluginDownloadOptions,
+	UiPluginDownloadResult,
+	UiPluginExecOptions,
+	UiPluginExecResult,
+	UiPluginSpawnOptions,
+	UiPluginProcessInfo,
 } from "./types";
 
 // ─── CLI Tools ────────────────────────────────────────────
@@ -953,7 +963,7 @@ export const automationOpenRunDir = (
 ): Promise<void> =>
 	invoke("automation_open_run_dir", { id, runId });
 
-// ─── Global UI Tab Plugins ────────────────────────────────
+// ─── Loom Plugins ─────────────────────────────────────────
 export const listUiPlugins = (): Promise<UiPluginView[]> =>
 	invoke("ui_plugin_list");
 
@@ -963,6 +973,7 @@ export const createUiPlugin = (
 	description?: string | null,
 	dataRoots?: string[],
 	projectIds?: string[],
+	permissions?: UiPluginPermission[],
 ): Promise<UiPluginView> =>
 	invoke("ui_plugin_create", {
 		id,
@@ -970,6 +981,7 @@ export const createUiPlugin = (
 		description: description ?? null,
 		dataRoots: dataRoots ?? [],
 		projectIds: projectIds ?? [],
+		permissions: permissions ?? [],
 	});
 
 export const updateUiPlugin = (
@@ -979,6 +991,7 @@ export const updateUiPlugin = (
 	entry?: string | null,
 	dataRoots?: string[],
 	projectIds?: string[],
+	permissions?: UiPluginPermission[],
 ): Promise<UiPluginView> =>
 	invoke("ui_plugin_update", {
 		id,
@@ -987,6 +1000,7 @@ export const updateUiPlugin = (
 		entry: entry ?? null,
 		dataRoots: dataRoots ?? [],
 		projectIds: projectIds ?? [],
+		permissions: permissions ?? [],
 	});
 
 export const deleteUiPlugin = (id: string): Promise<void> =>
@@ -1022,3 +1036,63 @@ export const syncUiPluginWatches = (): Promise<void> =>
 
 export const openUiPluginDir = (id: string): Promise<void> =>
 	invoke("ui_plugin_open_dir", { id });
+
+export const openUiPluginUrl = (id: string, url: string): Promise<void> =>
+	invoke("ui_plugin_open_url", { id, url });
+
+export const kvGetUiPlugin = (id: string, key: string): Promise<unknown> =>
+	invoke("ui_plugin_kv_get", { id, key });
+
+export const kvSetUiPlugin = (id: string, key: string, value: unknown): Promise<void> =>
+	invoke("ui_plugin_kv_set", { id, key, value });
+
+export const kvDeleteUiPlugin = (id: string, key: string): Promise<boolean> =>
+	invoke("ui_plugin_kv_delete", { id, key });
+
+export const kvKeysUiPlugin = (id: string): Promise<string[]> =>
+	invoke("ui_plugin_kv_keys", { id });
+
+export const httpRequestUiPlugin = (
+	id: string,
+	options: UiPluginHttpOptions,
+): Promise<UiPluginHttpResponse> =>
+	invoke("ui_plugin_http_request", { id, options });
+
+export const httpStreamUiPlugin = (
+	id: string,
+	options: UiPluginHttpOptions,
+): Promise<UiPluginHttpStreamStart> =>
+	invoke("ui_plugin_http_stream", { id, options });
+
+export const downloadToFileUiPlugin = (
+	id: string,
+	options: UiPluginDownloadOptions,
+): Promise<UiPluginDownloadResult> =>
+	invoke("ui_plugin_download_to_file", { id, options });
+
+export const abortRequestUiPlugin = (id: string, requestId: string): Promise<boolean> =>
+	invoke("ui_plugin_abort_request", { id, requestId });
+
+export const clearCookiesUiPlugin = (id: string, domain?: string | null): Promise<number> =>
+	invoke("ui_plugin_clear_cookies", { id, domain: domain ?? null });
+
+export const execUiPlugin = (
+	id: string,
+	options: UiPluginExecOptions,
+): Promise<UiPluginExecResult> =>
+	invoke("ui_plugin_exec", { id, options });
+
+export const spawnUiPlugin = (
+	id: string,
+	options: UiPluginSpawnOptions,
+): Promise<UiPluginProcessInfo> =>
+	invoke("ui_plugin_spawn", { id, options });
+
+export const killProcessUiPlugin = (id: string, procId: string): Promise<boolean> =>
+	invoke("ui_plugin_kill_process", { id, procId });
+
+export const listProcessesUiPlugin = (id: string): Promise<UiPluginProcessInfo[]> =>
+	invoke("ui_plugin_list_processes", { id });
+
+export const cleanupUiPlugin = (id: string): Promise<void> =>
+	invoke("ui_plugin_cleanup", { id });

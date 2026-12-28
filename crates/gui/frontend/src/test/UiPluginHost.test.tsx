@@ -31,6 +31,7 @@ const basePlugin: UiPluginView = {
   entryExists: false,
   dataRoots: ['/mock/data'],
   projectIds: [],
+  permissions: [],
   manifestError: null,
 };
 
@@ -80,7 +81,7 @@ describe('UiPluginHost', () => {
 
     const iframe = (await screen.findByTitle('示例面板')) as HTMLIFrameElement;
     expect(iframe).toBeInTheDocument();
-    expect(iframe.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(iframe.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-popups');
     const firstSrc = iframe.getAttribute('src');
     expect(firstSrc).toContain('/demo-panel/index.html?t=');
 
@@ -150,16 +151,17 @@ describe('UiPluginHost', () => {
     expect(iframe.getAttribute('src')).toBe(firstSrc);
   });
 
-  it('keeps the same iframe DOM node mounted when active toggles', async () => {
+  it('keeps the same iframe DOM node mounted when active toggles and cleans up on unmount', async () => {
     mockInvoke.mockImplementation((cmd: string) => {
       if (cmd === 'ui_plugin_list') {
         return Promise.resolve([{ ...basePlugin, entryExists: true }]);
       }
       if (cmd === 'ui_plugin_watch_sync') return Promise.resolve(undefined);
+      if (cmd === 'ui_plugin_cleanup') return Promise.resolve(undefined);
       return Promise.resolve(undefined);
     });
 
-    const { rerender } = render(
+    const { rerender, unmount } = render(
       <UiPluginHost
         pluginId="demo-panel"
         projectRoot="/mock/project"
@@ -186,6 +188,10 @@ describe('UiPluginHost', () => {
       />,
     );
     expect(screen.getByTitle('示例面板')).toBe(firstIframe);
+    expect(mockInvoke).not.toHaveBeenCalledWith('ui_plugin_cleanup', { id: 'demo-panel' });
+
+    unmount();
+    expect(mockInvoke).toHaveBeenCalledWith('ui_plugin_cleanup', { id: 'demo-panel' });
   });
 
   it('shows icon-only bottom-right actions only when hovering the corner zone', async () => {

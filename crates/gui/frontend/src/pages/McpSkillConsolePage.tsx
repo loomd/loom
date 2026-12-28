@@ -2457,6 +2457,13 @@ export default function McpSkillConsolePage({ active, projects, theme, fontSize,
             </button>
             <button
               type="button"
+              className={`ext-seg-btn ${tab === 'ui-plugins' ? 'active' : ''}`}
+              onClick={() => setTab('ui-plugins')}
+            >
+              {t('console.tab.uiPlugins')}
+            </button>
+            <button
+              type="button"
               className={`ext-seg-btn ${tab === 'plugin' ? 'active' : ''}`}
               onClick={() => setTab('plugin')}
             >
@@ -2468,13 +2475,6 @@ export default function McpSkillConsolePage({ active, projects, theme, fontSize,
               onClick={() => setTab('secrets')}
             >
               {t('console.tab.secrets')}
-            </button>
-            <button
-              type="button"
-              className={`ext-seg-btn ${tab === 'ui-plugins' ? 'active' : ''}`}
-              onClick={() => setTab('ui-plugins')}
-            >
-              {t('console.tab.uiPlugins')}
             </button>
           </div>
           <div data-tauri-drag-region className="ext-topbar-spacer" />

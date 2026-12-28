@@ -28,6 +28,7 @@ const samplePlugin: UiPluginView = {
   entryExists: false,
   dataRoots: ['/mock/data'],
   projectIds: [],
+  permissions: ['net'],
   manifestError: null,
 };
 
@@ -79,6 +80,7 @@ describe('UiPluginsPane', () => {
     expect(screen.getByText('就绪看板')).toBeInTheDocument();
     expect(screen.getByText('未绑定项目')).toBeInTheDocument();
     expect(screen.getByText('项目 A')).toBeInTheDocument();
+    expect(screen.getAllByText('net').length).toBeGreaterThanOrEqual(1);
 
     const editButtons = screen.getAllByRole('button', { name: /编辑|Edit/ });
     fireEvent.click(editButtons[0]);
@@ -113,6 +115,7 @@ describe('UiPluginsPane', () => {
     fireEvent.change(screen.getByLabelText(/授权数据目录|Allowed Data Roots/), {
       target: { value: '/mock/data\n' },
     });
+    fireEvent.click(screen.getByLabelText(/KV 持久存储|KV Storage/));
     fireEvent.click(screen.getByLabelText('项目 A'));
 
     fireEvent.click(screen.getByRole('button', { name: /创建插件|Create Plugin/ }));
@@ -123,6 +126,7 @@ describe('UiPluginsPane', () => {
         description: null,
         dataRoots: ['/mock/data'],
         projectIds: ['proj-a'],
+        permissions: ['kv'],
       });
     });
     expect(onSaved).toHaveBeenCalledWith(samplePlugin);
@@ -153,6 +157,7 @@ describe('UiPluginsPane', () => {
       target: { value: 'app.html' },
     });
     fireEvent.click(screen.getByLabelText('项目 B'));
+    fireEvent.click(screen.getByLabelText(/打开外部链接|Open External URL/));
     fireEvent.click(screen.getByRole('button', { name: /保存|Save/ }));
     await waitFor(() => {
       expect(mockInvoke).toHaveBeenCalledWith('ui_plugin_update', {
@@ -162,6 +167,7 @@ describe('UiPluginsPane', () => {
         entry: 'app.html',
         dataRoots: ['/mock/data'],
         projectIds: ['proj-b'],
+        permissions: ['net', 'openUrl'],
       });
     });
     expect(onSaved).toHaveBeenCalledWith(updatedPlugin);

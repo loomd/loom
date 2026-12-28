@@ -8,9 +8,17 @@ import {
 } from '../api';
 import { useI18n } from '../I18nContext';
 import { useToast } from '../ToastContext';
-import type { Project, UiPluginView } from '../types';
+import type { Project, UiPluginPermission, UiPluginView } from '../types';
 
 const VALID_PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const ALL_PLUGIN_PERMISSIONS: UiPluginPermission[] = [
+  'net',
+  'openUrl',
+  'kv',
+  'fs:all',
+  'exec',
+  'spawn',
+];
 
 async function copyText(text: string): Promise<boolean> {
   if (!navigator.clipboard?.writeText) return false;
@@ -26,15 +34,21 @@ function buildAiPrompt(plugin: UiPluginView): string {
   const rootsLine =
     plugin.dataRoots.length > 0
       ? `\n已授权数据目录（dataRoots）：\n${plugin.dataRoots.map((r) => `- ${r}`).join('\n')}`
-      : '\n数据目录：如需读写外部数据目录，请同步更新 manifest.json 中的 dataRoots。';
+      : '\n数据目录：未声明 fs:all 时，如需读写外部数据目录，请同步更新 manifest.json 中的 dataRoots。';
+  const perms = plugin.permissions ?? [];
+  const permsLine =
+    perms.length > 0
+      ? `\n已声明宿主权限（permissions）：${perms.join(', ')}`
+      : '\n已声明宿主权限（permissions）：无（仅基础文件读写与主题；如需网络/SSE/下载/KV/外链/命令/后台进程，请更新 manifest.json 中的 permissions）';
   return [
-    `请先阅读当前 Loom 工作区的 ./.agents/skills/loom-ui-plugin/SKILL.md，然后帮我绘制并实时更新 UI Tab 插件：`,
+    `请先阅读当前 Loom 工作区的 ./.agents/skills/loom-ui-plugin/SKILL.md，然后帮我绘制并实时更新 Loom 插件：`,
     `- 插件名称：${plugin.name}（id: ${plugin.id}）`,
     `- 插件目录：${plugin.dirPath}`,
     `- 入口文件：${plugin.entryPath}`,
     plugin.description ? `- 插件说明：${plugin.description}` : null,
+    permsLine,
     rootsLine,
-    `\n要求：使用单文件 HTML/CSS/JS（零构建），通过 window.loom SDK 同步 Loom 主题并读写/监听数据文件；保存后 Tab 会自动热更新。`,
+    `\n要求：使用单文件 HTML/CSS/JS（零构建），通过 window.loom SDK 同步主题并按权限调用宿主能力（如 httpRequest/httpStream/downloadToFile/kv*/openUrl/exec/spawn）；跨域或鉴权请求勿用受限的原生 fetch；保存后 Tab 会自动热更新。`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -197,6 +211,11 @@ export function UiPluginsPane({
                       </span>
                     ))
                   )}
+                  {(plugin.permissions ?? []).map((perm) => (
+                    <span key={`perm-${perm}`} className="ext-badge sky">
+                      {perm}
+                    </span>
+                  ))}
                 </div>
                 {plugin.manifestError ? (
                   <div className="ext-desc-text">{plugin.manifestError}</div>
@@ -280,6 +299,9 @@ export function UiPluginEntryModal({
   const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>(
     draft.item?.projectIds ?? [],
   );
+  const [selectedPermissions, setSelectedPermissions] = useState<UiPluginPermission[]>(
+    draft.item?.permissions ?? [],
+  );
   const [saving, setSaving] = useState(false);
 
   const toggleProjectId = (projectId: string) => {
@@ -287,6 +309,14 @@ export function UiPluginEntryModal({
       prev.includes(projectId)
         ? prev.filter((item) => item !== projectId)
         : [...prev, projectId],
+    );
+  };
+
+  const togglePermission = (perm: UiPluginPermission) => {
+    setSelectedPermissions((prev) =>
+      prev.includes(perm)
+        ? prev.filter((item) => item !== perm)
+        : [...prev, perm],
     );
   };
 
@@ -317,6 +347,7 @@ export function UiPluginEntryModal({
             entry.trim() || 'index.html',
             dataRoots,
             selectedProjectIds,
+            selectedPermissions,
           )
         : await createUiPlugin(
             trimmedId,
@@ -324,6 +355,7 @@ export function UiPluginEntryModal({
             description.trim() || null,
             dataRoots,
             selectedProjectIds,
+            selectedPermissions,
           );
       await syncUiPluginWatches().catch(() => {});
       onSaved(saved);
@@ -447,6 +479,40 @@ export function UiPluginEntryModal({
               spellCheck={false}
             />
             <div className="ext-modal-hint">{t('console.uiPlugins.hint.dataRoots')}</div>
+          </div>
+
+          <div className="form-group">
+            <span className="form-label">{t('console.uiPlugins.field.permissions')}</span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {ALL_PLUGIN_PERMISSIONS.map((perm) => {
+                const checked = selectedPermissions.includes(perm);
+                return (
+                  <label
+                    key={perm}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '5px 10px',
+                      borderRadius: '6px',
+                      cursor: 'pointer',
+                      fontSize: '0.82rem',
+                      color: 'var(--text-primary)',
+                      backgroundColor: checked ? 'var(--bg-hover)' : 'var(--bg-surface)',
+                      border: `1px solid ${checked ? 'var(--border-bright)' : 'var(--border-subtle)'}`,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => togglePermission(perm)}
+                    />
+                    <span>{t(`console.uiPlugins.perm.${perm}`)}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="ext-modal-hint">{t('console.uiPlugins.hint.permissions')}</div>
           </div>
 
           <div className="form-group">

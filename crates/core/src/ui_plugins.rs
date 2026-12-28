@@ -14,14 +14,21 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const UI_PLUGINS_DIR_NAME: &str = "ui-plugins";
+pub const UI_PLUGIN_STATE_DIR_NAME: &str = "ui-plugin-state";
 pub const UI_PLUGIN_MANIFEST_FILE: &str = "manifest.json";
+pub const UI_PLUGIN_KV_FILE: &str = "kv.json";
+pub const UI_PLUGIN_COOKIES_FILE: &str = "cookies.json";
 pub const DEFAULT_ENTRY_FILE: &str = "index.html";
 pub const PROJECT_POINTER_SKILL_NAME: &str = "loom-ui-plugins";
+pub const VALID_PLUGIN_PERMISSIONS: &[&str] = &["net", "openUrl", "exec", "spawn", "fs:all", "kv"];
+pub const MAX_HTTP_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 const PROJECT_POINTER_MARKER: &str = "generated-by: loom-ui-plugin-pointer";
 const PROJECT_POINTER_EXCLUDE_ENTRY: &str = ".agents/skills/loom-ui-plugins/";
 const MAX_PLUGIN_ID_LEN: usize = 64;
 const MAX_DATA_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_KV_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_ASSET_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_COOKIES_PER_PLUGIN: usize = 512;
 
 fn default_entry() -> String {
     DEFAULT_ENTRY_FILE.to_string()
@@ -46,6 +53,9 @@ pub struct UiPluginManifest {
     /// 绑定的项目 ID 列表；为空表示未绑定任何项目（所有项目均不可见）。
     #[serde(default, alias = "project_ids")]
     pub project_ids: Vec<String>,
+    /// 声明的宿主能力权限列表（声明即生效、未声明拒绝）。
+    #[serde(default)]
+    pub permissions: Vec<String>,
 }
 
 /// 返回给前端的插件视图对象。
@@ -63,6 +73,7 @@ pub struct UiPluginView {
     pub entry_exists: bool,
     pub data_roots: Vec<String>,
     pub project_ids: Vec<String>,
+    pub permissions: Vec<String>,
     pub manifest_error: Option<String>,
 }
 
@@ -94,11 +105,103 @@ pub struct UiPluginDirEntry {
     pub mtime_ms: u64,
 }
 
-/// 解析全局 UI 插件根目录：`<loom_home>/ui-plugins`。
+/// 解析全局 Loom 插件根目录：`<loom_home>/ui-plugins`。
 pub fn ui_plugins_root_dir() -> Result<PathBuf, String> {
     let home = cli_install::loom_home_dir()
         .ok_or_else(|| "无法解析 Loom 全局目录（LOOM_HOME_DIR / HOME）".to_string())?;
     Ok(home.join(UI_PLUGINS_DIR_NAME))
+}
+
+/// 解析全局 Loom 插件运行期状态根目录：`<loom_home>/ui-plugin-state`。
+pub fn ui_plugin_state_root_dir() -> Result<PathBuf, String> {
+    let home = cli_install::loom_home_dir()
+        .ok_or_else(|| "无法解析 Loom 全局目录（LOOM_HOME_DIR / HOME）".to_string())?;
+    Ok(home.join(UI_PLUGIN_STATE_DIR_NAME))
+}
+
+/// 解析单个插件的运行期状态目录：`<state_root>/<id>`。
+pub fn ui_plugin_state_dir_at(state_root: &Path, id: &str) -> Result<PathBuf, String> {
+    validate_plugin_id(id)?;
+    Ok(state_root.join(id))
+}
+
+/// 解析单个插件的运行期状态目录：`<loom_home>/ui-plugin-state/<id>`。
+pub fn ui_plugin_state_dir(id: &str) -> Result<PathBuf, String> {
+    let state_root = ui_plugin_state_root_dir()?;
+    ui_plugin_state_dir_at(&state_root, id)
+}
+
+/// 校验并去重权限列表（保持传入顺序）。
+pub fn validate_permissions(items: Vec<String>) -> Result<Vec<String>, String> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for raw in items {
+        let perm = raw.trim();
+        if perm.is_empty() {
+            continue;
+        }
+        if !VALID_PLUGIN_PERMISSIONS.contains(&perm) {
+            return Err(format!(
+                "不支持的插件权限 '{}'，允许值: {}",
+                perm,
+                VALID_PLUGIN_PERMISSIONS.join(", ")
+            ));
+        }
+        if seen.insert(perm.to_string()) {
+            out.push(perm.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// 判断清单是否声明了指定权限。
+pub fn has_permission(manifest: &UiPluginManifest, perm: &str) -> bool {
+    manifest.permissions.iter().any(|p| p.trim() == perm)
+}
+
+/// 强制校验插件是否具备指定权限。
+pub fn require_ui_plugin_permission_at(
+    root: &Path,
+    id: &str,
+    perm: &str,
+) -> Result<(PathBuf, UiPluginManifest), String> {
+    let (plugin_dir, manifest) = load_valid_manifest(root, id)?;
+    if !has_permission(&manifest, perm) {
+        return Err(format!(
+            "权限拒绝：Loom 插件 '{}' 未在 manifest.json 的 permissions 中声明 '{}'",
+            id, perm
+        ));
+    }
+    Ok((plugin_dir, manifest))
+}
+
+pub fn require_ui_plugin_permission(
+    id: &str,
+    perm: &str,
+) -> Result<(PathBuf, UiPluginManifest), String> {
+    let root = ui_plugins_root_dir()?;
+    require_ui_plugin_permission_at(&root, id, perm)
+}
+
+/// 校验 `openUrl` 目标地址（仅放行 `http://` 与 `https://`）。
+pub fn validate_open_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("URL 不能为空".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("URL 包含非法控制字符".to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return Err(format!("openUrl 仅允许 http:// 或 https:// 协议: {}", trimmed));
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|e| format!("无效的 URL '{}': {}", trimmed, e))?;
+    match parsed.scheme() {
+        "http" | "https" => Ok(parsed.to_string()),
+        other => Err(format!("openUrl 不支持协议 '{}'", other)),
+    }
 }
 
 /// 校验插件 ID：仅允许小写字母、数字、`-`、`_`，首字符为字母或数字，防止路径穿越。
@@ -344,6 +447,7 @@ fn load_manifest_view(plugin_dir: &Path, folder_id: &str) -> UiPluginView {
         entry_exists: false,
         data_roots: Vec::new(),
         project_ids: Vec::new(),
+        permissions: Vec::new(),
         manifest_error: Some(err),
     };
 
@@ -379,6 +483,11 @@ fn load_manifest_view(plugin_dir: &Path, folder_id: &str) -> UiPluginView {
         Err(e) => return make_err(format!("entry 字段无效: {}", e)),
     };
 
+    let permissions = match validate_permissions(manifest.permissions) {
+        Ok(p) => p,
+        Err(e) => return make_err(format!("permissions 字段无效: {}", e)),
+    };
+
     let entry_full = plugin_dir.join(&rel_entry);
     let entry_exists = entry_full.is_file();
     let data_roots = normalize_string_list(manifest.data_roots);
@@ -409,6 +518,7 @@ fn load_manifest_view(plugin_dir: &Path, folder_id: &str) -> UiPluginView {
         entry_exists,
         data_roots,
         project_ids,
+        permissions,
         manifest_error: None,
     }
 }
@@ -465,12 +575,12 @@ fn load_valid_manifest(root: &Path, id: &str) -> Result<(PathBuf, UiPluginManife
     validate_plugin_id(id)?;
     let plugin_dir = root.join(id);
     if !plugin_dir.is_dir() {
-        return Err(format!("UI 插件 '{}' 不存在", id));
+        return Err(format!("Loom 插件 '{}' 不存在", id));
     }
     let manifest_path = plugin_dir.join(UI_PLUGIN_MANIFEST_FILE);
     let raw = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("读取 manifest.json 失败: {}", e))?;
-    let manifest: UiPluginManifest = serde_json::from_str(&raw)
+    let mut manifest: UiPluginManifest = serde_json::from_str(&raw)
         .map_err(|e| format!("解析 manifest.json 失败: {}", e))?;
     if manifest.id != id {
         return Err(format!(
@@ -478,10 +588,11 @@ fn load_valid_manifest(root: &Path, id: &str) -> Result<(PathBuf, UiPluginManife
             manifest.id, id
         ));
     }
+    manifest.permissions = validate_permissions(manifest.permissions)?;
     Ok((plugin_dir, manifest))
 }
 
-/// 创建一个新的空白 UI 插件（仅写入 `manifest.json`，不强制生成界面，等待 AI 绘制）。
+/// 创建一个新的空白 Loom 插件（仅写入 `manifest.json`，不强制生成界面，等待 AI 绘制）。
 pub fn create_ui_plugin_at(
     root: &Path,
     id: &str,
@@ -489,16 +600,18 @@ pub fn create_ui_plugin_at(
     description: Option<String>,
     data_roots: Vec<String>,
     project_ids: Vec<String>,
+    permissions: Vec<String>,
 ) -> Result<UiPluginView, String> {
     validate_plugin_id(id)?;
     let display_name = name.trim();
     if display_name.is_empty() {
         return Err("插件名称不能为空".to_string());
     }
+    let valid_perms = validate_permissions(permissions)?;
     fs::create_dir_all(root).map_err(|e| format!("无法创建插件根目录: {}", e))?;
     let plugin_dir = root.join(id);
     if plugin_dir.exists() {
-        return Err(format!("UI 插件 '{}' 已存在", id));
+        return Err(format!("Loom 插件 '{}' 已存在", id));
     }
     fs::create_dir_all(&plugin_dir).map_err(|e| format!("无法创建插件目录: {}", e))?;
 
@@ -511,6 +624,7 @@ pub fn create_ui_plugin_at(
         version: Some("0.1.0".to_string()),
         data_roots: normalize_string_list(data_roots),
         project_ids: normalize_string_list(project_ids),
+        permissions: valid_perms,
     };
     let json = serde_json::to_string_pretty(&manifest)
         .map_err(|e| format!("序列化 manifest.json 失败: {}", e))?;
@@ -524,12 +638,14 @@ pub fn create_ui_plugin(
     description: Option<String>,
     data_roots: Vec<String>,
     project_ids: Vec<String>,
+    permissions: Vec<String>,
 ) -> Result<UiPluginView, String> {
     let root = ui_plugins_root_dir()?;
-    create_ui_plugin_at(&root, id, name, description, data_roots, project_ids)
+    create_ui_plugin_at(&root, id, name, description, data_roots, project_ids, permissions)
 }
 
-/// 更新指定 UI 插件的 `manifest.json` 元数据（保留原有 `icon` / `version` 字段；若原文件损坏也允许重写修复）。
+/// 更新指定 Loom 插件的 `manifest.json` 元数据（保留原有 `icon` / `version` 字段；若原文件损坏也允许重写修复）。
+#[allow(clippy::too_many_arguments)]
 pub fn update_ui_plugin_at(
     root: &Path,
     id: &str,
@@ -538,6 +654,7 @@ pub fn update_ui_plugin_at(
     entry: Option<String>,
     data_roots: Vec<String>,
     project_ids: Vec<String>,
+    permissions: Option<Vec<String>>,
 ) -> Result<UiPluginView, String> {
     validate_plugin_id(id)?;
     let display_name = name.trim();
@@ -546,7 +663,7 @@ pub fn update_ui_plugin_at(
     }
     let plugin_dir = root.join(id);
     if !plugin_dir.is_dir() {
-        return Err(format!("UI 插件 '{}' 不存在", id));
+        return Err(format!("Loom 插件 '{}' 不存在", id));
     }
 
     let existing = fs::read_to_string(plugin_dir.join(UI_PLUGIN_MANIFEST_FILE))
@@ -566,6 +683,16 @@ pub fn update_ui_plugin_at(
     let entry_rel = validate_rel_path(&entry_raw)?;
     let entry_normalized = entry_rel.to_string_lossy().replace('\\', "/");
 
+    let resolved_permissions = match permissions {
+        Some(list) => validate_permissions(list)?,
+        None => validate_permissions(
+            existing
+                .as_ref()
+                .map(|m| m.permissions.clone())
+                .unwrap_or_default(),
+        )?,
+    };
+
     let manifest = UiPluginManifest {
         id: id.to_string(),
         name: display_name.to_string(),
@@ -580,6 +707,7 @@ pub fn update_ui_plugin_at(
             .or_else(|| Some("0.1.0".to_string())),
         data_roots: normalize_string_list(data_roots),
         project_ids: normalize_string_list(project_ids),
+        permissions: resolved_permissions,
     };
     let json = serde_json::to_string_pretty(&manifest)
         .map_err(|e| format!("序列化 manifest.json 失败: {}", e))?;
@@ -587,6 +715,7 @@ pub fn update_ui_plugin_at(
     Ok(load_manifest_view(&plugin_dir, id))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn update_ui_plugin(
     id: &str,
     name: &str,
@@ -594,17 +723,27 @@ pub fn update_ui_plugin(
     entry: Option<String>,
     data_roots: Vec<String>,
     project_ids: Vec<String>,
+    permissions: Option<Vec<String>>,
 ) -> Result<UiPluginView, String> {
     let root = ui_plugins_root_dir()?;
-    update_ui_plugin_at(&root, id, name, description, entry, data_roots, project_ids)
+    update_ui_plugin_at(
+        &root,
+        id,
+        name,
+        description,
+        entry,
+        data_roots,
+        project_ids,
+        permissions,
+    )
 }
 
-/// 删除指定 UI 插件目录。
+/// 删除指定 Loom 插件目录及其独立运行期状态目录。
 pub fn delete_ui_plugin_at(root: &Path, id: &str) -> Result<(), String> {
     validate_plugin_id(id)?;
     let plugin_dir = root.join(id);
     if !plugin_dir.is_dir() {
-        return Err(format!("UI 插件 '{}' 不存在", id));
+        return Err(format!("Loom 插件 '{}' 不存在", id));
     }
     let root_canon = canonicalize_preserving_tail(root)?;
     let dir_canon = canonicalize_preserving_tail(&plugin_dir)?;
@@ -614,9 +753,30 @@ pub fn delete_ui_plugin_at(root: &Path, id: &str) -> Result<(), String> {
     fs::remove_dir_all(&dir_canon).map_err(|e| format!("删除插件目录失败: {}", e))
 }
 
+pub fn delete_ui_plugin_with_state_at(
+    plugins_root: &Path,
+    state_root: &Path,
+    id: &str,
+) -> Result<(), String> {
+    delete_ui_plugin_at(plugins_root, id)?;
+    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
+    if state_dir.is_dir() {
+        let state_root_canon = canonicalize_preserving_tail(state_root)?;
+        let state_dir_canon = canonicalize_preserving_tail(&state_dir)?;
+        if is_path_within(&state_dir_canon, &state_root_canon)
+            && path_key(&state_dir_canon) != path_key(&state_root_canon)
+        {
+            fs::remove_dir_all(&state_dir_canon)
+                .map_err(|e| format!("删除插件状态目录失败: {}", e))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn delete_ui_plugin(id: &str) -> Result<(), String> {
     let root = ui_plugins_root_dir()?;
-    delete_ui_plugin_at(&root, id)
+    let state_root = ui_plugin_state_root_dir()?;
+    delete_ui_plugin_with_state_at(&root, &state_root, id)
 }
 
 fn resolve_scoped_target(
@@ -636,14 +796,32 @@ fn resolve_scoped_target(
         plugin_dir.join(rel)
     };
     let resolved = canonicalize_preserving_tail(&candidate)?;
+    if has_permission(manifest, "fs:all") {
+        return Ok(resolved);
+    }
     let allowed_roots = resolve_allowed_roots_for(plugin_dir, manifest);
     if !allowed_roots.iter().any(|r| is_path_within(&resolved, r)) {
         return Err(format!(
-            "权限拒绝：路径 '{}' 不在插件 '{}' 的白名单目录（插件自身目录或 manifest.dataRoots）内",
+            "权限拒绝：路径 '{}' 不在插件 '{}' 的白名单目录（插件自身目录或 manifest.dataRoots）内；如需访问任意路径，请在 permissions 中声明 'fs:all'",
             requested_path, manifest.id
         ));
     }
     Ok(resolved)
+}
+
+/// 供 `downloadToFile` 等宿主能力校验并解析目标写入路径（遵循 `fs:all` 或 `plugin_dir + dataRoots`）。
+pub fn resolve_ui_plugin_write_target_at(
+    root: &Path,
+    id: &str,
+    requested_path: &str,
+) -> Result<PathBuf, String> {
+    let (plugin_dir, manifest) = load_valid_manifest(root, id)?;
+    resolve_scoped_target(&plugin_dir, &manifest, requested_path)
+}
+
+pub fn resolve_ui_plugin_write_target(id: &str, requested_path: &str) -> Result<PathBuf, String> {
+    let root = ui_plugins_root_dir()?;
+    resolve_ui_plugin_write_target_at(&root, id, requested_path)
 }
 
 /// 读取插件作用域内的文本数据文件。
@@ -787,6 +965,514 @@ pub fn guess_mime_type(path: &Path) -> &'static str {
     }
 }
 
+/// RFC 4648 标准 Base64 编码（无换行，用于 HTTP 二进制响应/请求体）。
+pub fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(b2 & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// RFC 4648 标准 Base64 解码（忽略空白字符）。
+pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !clean.len().is_multiple_of(4) {
+        return Err("Base64 长度无效".to_string());
+    }
+    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
+    for chunk in clean.chunks(4) {
+        let a = val(chunk[0]).ok_or_else(|| "Base64 包含非法字符".to_string())?;
+        let b = val(chunk[1]).ok_or_else(|| "Base64 包含非法字符".to_string())?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2]).ok_or_else(|| "Base64 包含非法字符".to_string())?;
+            out.push(((b & 0x0f) << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3]).ok_or_else(|| "Base64 包含非法字符".to_string())?;
+                out.push(((c & 0x03) << 6) | d);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn read_kv_map(state_dir: &Path) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let file = state_dir.join(UI_PLUGIN_KV_FILE);
+    if !file.is_file() {
+        return Ok(serde_json::Map::new());
+    }
+    let meta = fs::metadata(&file).map_err(|e| format!("读取 KV 文件元数据失败: {}", e))?;
+    if meta.len() > MAX_KV_FILE_BYTES {
+        return Err("KV 存储超过大小限制".to_string());
+    }
+    let raw = fs::read_to_string(&file).map_err(|e| format!("读取 KV 文件失败: {}", e))?;
+    let val: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("解析 KV 文件失败: {}", e))?;
+    Ok(val.as_object().cloned().unwrap_or_default())
+}
+
+fn write_kv_map(
+    state_dir: &Path,
+    map: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(&serde_json::Value::Object(map.clone()))
+        .map_err(|e| format!("序列化 KV 数据失败: {}", e))?;
+    if json.len() as u64 > MAX_KV_FILE_BYTES {
+        return Err(format!(
+            "KV 存储超过大小限制 ({} MB)",
+            MAX_KV_FILE_BYTES / 1024 / 1024
+        ));
+    }
+    atomic_write_text(&state_dir.join(UI_PLUGIN_KV_FILE), &json)
+}
+
+pub fn kv_get_at(
+    plugins_root: &Path,
+    state_root: &Path,
+    id: &str,
+    key: &str,
+) -> Result<Option<serde_json::Value>, String> {
+    require_ui_plugin_permission_at(plugins_root, id, "kv")?;
+    let k = key.trim();
+    if k.is_empty() {
+        return Err("KV key 不能为空".to_string());
+    }
+    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
+    let map = read_kv_map(&state_dir)?;
+    Ok(map.get(k).cloned())
+}
+
+pub fn kv_set_at(
+    plugins_root: &Path,
+    state_root: &Path,
+    id: &str,
+    key: &str,
+    value: serde_json::Value,
+) -> Result<(), String> {
+    require_ui_plugin_permission_at(plugins_root, id, "kv")?;
+    let k = key.trim();
+    if k.is_empty() {
+        return Err("KV key 不能为空".to_string());
+    }
+    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
+    let mut map = read_kv_map(&state_dir)?;
+    map.insert(k.to_string(), value);
+    write_kv_map(&state_dir, &map)
+}
+
+pub fn kv_delete_at(
+    plugins_root: &Path,
+    state_root: &Path,
+    id: &str,
+    key: &str,
+) -> Result<bool, String> {
+    require_ui_plugin_permission_at(plugins_root, id, "kv")?;
+    let k = key.trim();
+    if k.is_empty() {
+        return Err("KV key 不能为空".to_string());
+    }
+    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
+    let mut map = read_kv_map(&state_dir)?;
+    let removed = map.remove(k).is_some();
+    if removed {
+        write_kv_map(&state_dir, &map)?;
+    }
+    Ok(removed)
+}
+
+pub fn kv_keys_at(
+    plugins_root: &Path,
+    state_root: &Path,
+    id: &str,
+) -> Result<Vec<String>, String> {
+    require_ui_plugin_permission_at(plugins_root, id, "kv")?;
+    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
+    let map = read_kv_map(&state_dir)?;
+    let mut keys: Vec<String> = map.keys().cloned().collect();
+    keys.sort();
+    Ok(keys)
+}
+
+pub fn kv_get(id: &str, key: &str) -> Result<Option<serde_json::Value>, String> {
+    kv_get_at(&ui_plugins_root_dir()?, &ui_plugin_state_root_dir()?, id, key)
+}
+
+pub fn kv_set(id: &str, key: &str, value: serde_json::Value) -> Result<(), String> {
+    kv_set_at(&ui_plugins_root_dir()?, &ui_plugin_state_root_dir()?, id, key, value)
+}
+
+pub fn kv_delete(id: &str, key: &str) -> Result<bool, String> {
+    kv_delete_at(&ui_plugins_root_dir()?, &ui_plugin_state_root_dir()?, id, key)
+}
+
+pub fn kv_keys(id: &str) -> Result<Vec<String>, String> {
+    kv_keys_at(&ui_plugins_root_dir()?, &ui_plugin_state_root_dir()?, id)
+}
+
+/// 按插件隔离并持久化在 `ui-plugin-state/<id>/cookies.json` 的 Cookie 条目。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredCookie {
+    pub domain: String,
+    pub path: String,
+    pub name: String,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<u64>,
+    #[serde(default)]
+    pub secure: bool,
+    #[serde(default)]
+    pub http_only: bool,
+    #[serde(default)]
+    pub host_only: bool,
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn default_cookie_path(url_path: &str) -> String {
+    if !url_path.starts_with('/') {
+        return "/".to_string();
+    }
+    match url_path.rfind('/') {
+        Some(0) | None => "/".to_string(),
+        Some(idx) => url_path[..idx].to_string(),
+    }
+}
+
+fn cookie_domain_matches(host: &str, cookie: &StoredCookie) -> bool {
+    let h = host.to_ascii_lowercase();
+    let d = cookie.domain.trim_start_matches('.').to_ascii_lowercase();
+    if cookie.host_only {
+        h == d
+    } else {
+        h == d || h.ends_with(&format!(".{}", d))
+    }
+}
+
+fn cookie_path_matches(req_path: &str, cookie_path: &str) -> bool {
+    if cookie_path == "/" {
+        return true;
+    }
+    if req_path == cookie_path {
+        return true;
+    }
+    if let Some(rest) = req_path.strip_prefix(cookie_path) {
+        return cookie_path.ends_with('/') || rest.starts_with('/');
+    }
+    false
+}
+
+/// 解析 HTTP 日期（简化支持 RFC 7231 IMF-fixdate / 常见 GMT 日期）为 Unix ms。
+fn parse_http_date_ms(raw: &str) -> Option<u64> {
+    let s = raw.trim();
+    // 跳过可选星期前缀（如 "Wed, "）
+    let body = s.split_once(',').map(|(_, r)| r.trim()).unwrap_or(s);
+    let tokens: Vec<&str> = body
+        .split(|c: char| c.is_ascii_whitespace() || c == '-')
+        .filter(|t| !t.is_empty())
+        .collect();
+    if tokens.len() < 4 {
+        return None;
+    }
+    let day: i64 = tokens[0].parse().ok()?;
+    let month: i64 = match tokens[1].to_ascii_lowercase().as_str() {
+        "jan" => 1,
+        "feb" => 2,
+        "mar" => 3,
+        "apr" => 4,
+        "may" => 5,
+        "jun" => 6,
+        "jul" => 7,
+        "aug" => 8,
+        "sep" => 9,
+        "oct" => 10,
+        "nov" => 11,
+        "dec" => 12,
+        _ => return None,
+    };
+    let mut year: i64 = tokens[2].parse().ok()?;
+    if year < 100 {
+        year += if year >= 70 { 1900 } else { 2000 };
+    }
+    let hms: Vec<&str> = tokens[3].split(':').collect();
+    if hms.len() != 3 {
+        return None;
+    }
+    let hour: i64 = hms[0].parse().ok()?;
+    let min: i64 = hms[1].parse().ok()?;
+    let sec: i64 = hms[2].parse().ok()?;
+    // Howard Hinnant civil-from-days inverse
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = month;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    let total_secs = days * 86_400 + hour * 3_600 + min * 60 + sec;
+    if total_secs < 0 {
+        Some(0)
+    } else {
+        Some((total_secs as u64).saturating_mul(1000))
+    }
+}
+
+pub fn load_cookie_jar_at(state_root: &Path, id: &str) -> Result<Vec<StoredCookie>, String> {
+    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
+    let file = state_dir.join(UI_PLUGIN_COOKIES_FILE);
+    if !file.is_file() {
+        return Ok(Vec::new());
+    }
+    let raw = fs::read_to_string(&file).map_err(|e| format!("读取 cookies.json 失败: {}", e))?;
+    let mut cookies: Vec<StoredCookie> =
+        serde_json::from_str(&raw).unwrap_or_default();
+    let now = now_unix_ms();
+    cookies.retain(|c| c.expires_ms.map(|e| e > now).unwrap_or(true));
+    Ok(cookies)
+}
+
+pub fn save_cookie_jar_at(
+    state_root: &Path,
+    id: &str,
+    cookies: &[StoredCookie],
+) -> Result<(), String> {
+    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
+    let now = now_unix_ms();
+    let mut kept: Vec<&StoredCookie> = cookies
+        .iter()
+        .filter(|c| c.expires_ms.map(|e| e > now).unwrap_or(true))
+        .collect();
+    if kept.len() > MAX_COOKIES_PER_PLUGIN {
+        let drop_n = kept.len() - MAX_COOKIES_PER_PLUGIN;
+        kept.drain(0..drop_n);
+    }
+    let json = serde_json::to_string_pretty(&kept)
+        .map_err(|e| format!("序列化 cookies.json 失败: {}", e))?;
+    atomic_write_text(&state_dir.join(UI_PLUGIN_COOKIES_FILE), &json)
+}
+
+/// 根据目标 URL 生成 Cookie 请求头值（仅匹配域名、路径、安全标志及未过期项）。
+pub fn build_cookie_header_at(
+    state_root: &Path,
+    id: &str,
+    target_url: &str,
+) -> Result<Option<String>, String> {
+    let parsed = reqwest::Url::parse(target_url).map_err(|e| format!("无效 URL: {}", e))?;
+    let Some(host) = parsed.host_str() else {
+        return Ok(None);
+    };
+    let is_https = parsed.scheme().eq_ignore_ascii_case("https");
+    let req_path = parsed.path();
+    let cookies = load_cookie_jar_at(state_root, id)?;
+    let mut pairs: Vec<String> = Vec::new();
+    for c in cookies {
+        if c.secure && !is_https {
+            continue;
+        }
+        if !cookie_domain_matches(host, &c) {
+            continue;
+        }
+        if !cookie_path_matches(req_path, &c.path) {
+            continue;
+        }
+        pairs.push(format!("{}={}", c.name, c.value));
+    }
+    if pairs.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(pairs.join("; ")))
+    }
+}
+
+/// 解析响应中的多条 `Set-Cookie` 头并更新持久化 Cookie Jar。
+pub fn ingest_set_cookie_headers_at(
+    state_root: &Path,
+    id: &str,
+    target_url: &str,
+    set_cookie_values: &[String],
+) -> Result<(), String> {
+    if set_cookie_values.is_empty() {
+        return Ok(());
+    }
+    let parsed = reqwest::Url::parse(target_url).map_err(|e| format!("无效 URL: {}", e))?;
+    let Some(host) = parsed.host_str() else {
+        return Ok(());
+    };
+    let host_lower = host.to_ascii_lowercase();
+    let mut cookies = load_cookie_jar_at(state_root, id)?;
+    let now = now_unix_ms();
+
+    for raw in set_cookie_values {
+        let mut parts = raw.split(';');
+        let Some(first) = parts.next() else { continue };
+        let Some((name_raw, value_raw)) = first.split_once('=') else { continue };
+        let name = name_raw.trim().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let value = value_raw.trim().to_string();
+        let mut domain = host_lower.clone();
+        let mut host_only = true;
+        let mut path = default_cookie_path(parsed.path());
+        let mut expires_ms: Option<u64> = None;
+        let mut max_age_override: Option<i64> = None;
+        let mut secure = false;
+        let mut http_only = false;
+
+        for attr in parts {
+            let trimmed = attr.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some((k, v)) = trimmed.split_once('=') {
+                let kl = k.trim().to_ascii_lowercase();
+                let vv = v.trim();
+                match kl.as_str() {
+                    "domain" => {
+                        let d = vv.trim_start_matches('.').to_ascii_lowercase();
+                        if !d.is_empty()
+                            && (host_lower == d || host_lower.ends_with(&format!(".{}", d)))
+                        {
+                            domain = d;
+                            host_only = false;
+                        }
+                    }
+                    "path" => {
+                        if vv.starts_with('/') {
+                            path = vv.to_string();
+                        }
+                    }
+                    "max-age" => {
+                        if let Ok(secs) = vv.parse::<i64>() {
+                            max_age_override = Some(secs);
+                        }
+                    }
+                    "expires" => {
+                        expires_ms = parse_http_date_ms(vv);
+                    }
+                    _ => {}
+                }
+            } else {
+                match trimmed.to_ascii_lowercase().as_str() {
+                    "secure" => secure = true,
+                    "httponly" => http_only = true,
+                    _ => {}
+                }
+            }
+        }
+
+        if let Some(secs) = max_age_override {
+            expires_ms = if secs <= 0 {
+                Some(0)
+            } else {
+                Some(now.saturating_add((secs as u64).saturating_mul(1000)))
+            };
+        }
+
+        // 先移除同 (name, domain, path) 旧条目
+        cookies.retain(|c| !(c.name == name && c.domain == domain && c.path == path));
+
+        if expires_ms.map(|e| e <= now).unwrap_or(false) {
+            continue;
+        }
+        cookies.push(StoredCookie {
+            domain,
+            path,
+            name,
+            value,
+            expires_ms,
+            secure,
+            http_only,
+            host_only,
+        });
+    }
+
+    save_cookie_jar_at(state_root, id, &cookies)
+}
+
+/// 清理指定插件（或指定域名）的持久化 Cookie。
+pub fn clear_cookies_at(
+    plugins_root: &Path,
+    state_root: &Path,
+    id: &str,
+    domain: Option<&str>,
+) -> Result<usize, String> {
+    require_ui_plugin_permission_at(plugins_root, id, "net")?;
+    let mut cookies = load_cookie_jar_at(state_root, id)?;
+    let before = cookies.len();
+    match domain.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(filter) => {
+            let f = filter.trim_start_matches('.').to_ascii_lowercase();
+            cookies.retain(|c| {
+                let d = c.domain.trim_start_matches('.').to_ascii_lowercase();
+                !(d == f || d.ends_with(&format!(".{}", f)))
+            });
+        }
+        None => cookies.clear(),
+    }
+    let removed = before - cookies.len();
+    save_cookie_jar_at(state_root, id, &cookies)?;
+    Ok(removed)
+}
+
+pub fn clear_cookies(id: &str, domain: Option<&str>) -> Result<usize, String> {
+    clear_cookies_at(
+        &ui_plugins_root_dir()?,
+        &ui_plugin_state_root_dir()?,
+        id,
+        domain,
+    )
+}
+
+pub fn build_cookie_header(id: &str, target_url: &str) -> Result<Option<String>, String> {
+    build_cookie_header_at(&ui_plugin_state_root_dir()?, id, target_url)
+}
+
+pub fn ingest_set_cookie_headers(
+    id: &str,
+    target_url: &str,
+    set_cookie_values: &[String],
+) -> Result<(), String> {
+    ingest_set_cookie_headers_at(&ui_plugin_state_root_dir()?, id, target_url, set_cookie_values)
+}
+
 /// 生成注入插件入口 HTML 的轻量 `window.loom` 通信 SDK 脚本。
 pub fn build_plugin_sdk_script(plugin_id: &str) -> String {
     let id_json = serde_json::to_string(plugin_id).unwrap_or_else(|_| "\"\"".to_string());
@@ -798,18 +1484,31 @@ pub fn build_plugin_sdk_script(plugin_id: &str) -> String {
   var pending = new Map();
   var dataListeners = new Set();
   var themeListeners = new Set();
-  function call(method, params) {{
+  var chunkListeners = new Set();
+  var downloadListeners = new Set();
+  var procOutputListeners = new Set();
+  var procExitListeners = new Set();
+  function call(method, params, timeoutMs) {{
     return new Promise(function(resolve, reject) {{
       var id = "loom_" + (++seq);
+      var wait = typeof timeoutMs === "number" && timeoutMs > 0 ? timeoutMs : 30000;
       var timer = setTimeout(function() {{
         if (pending.has(id)) {{
           pending.delete(id);
           reject(new Error("Loom bridge timeout: " + method));
         }}
-      }}, 30000);
+      }}, wait);
       pending.set(id, {{ resolve: resolve, reject: reject, timer: timer }});
       window.parent.postMessage({{ __loomPlugin: 1, type: "request", id: id, pluginId: pluginId, method: method, params: params || {{}} }}, "*");
     }});
+  }}
+  function subscribe(set, fn) {{
+    if (typeof fn !== "function") return function() {{}};
+    set.add(fn);
+    return function() {{ set.delete(fn); }};
+  }}
+  function emit(set, payload) {{
+    set.forEach(function(fn) {{ try {{ fn(payload); }} catch (e) {{ console.error(e); }} }});
   }}
   window.addEventListener("message", function(ev) {{
     var msg = ev.data;
@@ -822,13 +1521,12 @@ pub fn build_plugin_sdk_script(plugin_id: &str) -> String {
       else entry.reject(new Error(msg.error || "Unknown error"));
       return;
     }}
-    if (msg.type === "data-changed") {{
-      dataListeners.forEach(function(fn) {{ try {{ fn(msg.payload); }} catch (e) {{ console.error(e); }} }});
-      return;
-    }}
-    if (msg.type === "theme-changed") {{
-      themeListeners.forEach(function(fn) {{ try {{ fn(msg.payload); }} catch (e) {{ console.error(e); }} }});
-    }}
+    if (msg.type === "data-changed") {{ emit(dataListeners, msg.payload); return; }}
+    if (msg.type === "theme-changed") {{ emit(themeListeners, msg.payload); return; }}
+    if (msg.type === "http-chunk") {{ emit(chunkListeners, msg.payload); return; }}
+    if (msg.type === "download-progress") {{ emit(downloadListeners, msg.payload); return; }}
+    if (msg.type === "proc-output") {{ emit(procOutputListeners, msg.payload); return; }}
+    if (msg.type === "proc-exit") {{ emit(procExitListeners, msg.payload); return; }}
   }});
   window.loom = {{
     __loomSdk: 1,
@@ -841,16 +1539,35 @@ pub fn build_plugin_sdk_script(plugin_id: &str) -> String {
     }},
     listDir: function(path) {{ return call("listDir", {{ path: path || null }}); }},
     openInEditor: function(path) {{ return call("openInEditor", {{ path: path }}); }},
-    onDataChange: function(fn) {{
-      if (typeof fn !== "function") return function() {{}};
-      dataListeners.add(fn);
-      return function() {{ dataListeners.delete(fn); }};
+    openUrl: function(url) {{ return call("openUrl", {{ url: String(url) }}); }},
+    kvGet: function(key) {{ return call("kvGet", {{ key: String(key) }}); }},
+    kvSet: function(key, value) {{ return call("kvSet", {{ key: String(key), value: value }}); }},
+    kvDelete: function(key) {{ return call("kvDelete", {{ key: String(key) }}); }},
+    kvKeys: function() {{ return call("kvKeys"); }},
+    httpRequest: function(opts) {{
+      var t = opts && typeof opts.timeoutMs === "number" ? opts.timeoutMs + 5000 : 65000;
+      return call("httpRequest", opts || {{}}, t);
     }},
-    onThemeChange: function(fn) {{
-      if (typeof fn !== "function") return function() {{}};
-      themeListeners.add(fn);
-      return function() {{ themeListeners.delete(fn); }};
+    httpStream: function(opts) {{ return call("httpStream", opts || {{}}, 30000); }},
+    downloadToFile: function(opts) {{
+      var t = opts && typeof opts.timeoutMs === "number" ? opts.timeoutMs + 5000 : 300000;
+      return call("downloadToFile", opts || {{}}, t);
     }},
+    abortRequest: function(requestId) {{ return call("abortRequest", {{ requestId: String(requestId) }}); }},
+    clearCookies: function(domain) {{ return call("clearCookies", {{ domain: domain || null }}); }},
+    exec: function(opts) {{
+      var t = opts && typeof opts.timeoutMs === "number" ? opts.timeoutMs + 5000 : 65000;
+      return call("exec", opts || {{}}, t);
+    }},
+    spawn: function(opts) {{ return call("spawn", opts || {{}}, 30000); }},
+    killProcess: function(procId) {{ return call("killProcess", {{ procId: String(procId) }}); }},
+    listProcesses: function() {{ return call("listProcesses"); }},
+    onDataChange: function(fn) {{ return subscribe(dataListeners, fn); }},
+    onThemeChange: function(fn) {{ return subscribe(themeListeners, fn); }},
+    onResponseChunk: function(fn) {{ return subscribe(chunkListeners, fn); }},
+    onDownloadProgress: function(fn) {{ return subscribe(downloadListeners, fn); }},
+    onProcessOutput: function(fn) {{ return subscribe(procOutputListeners, fn); }},
+    onProcessExit: function(fn) {{ return subscribe(procExitListeners, fn); }},
     applyThemeVars: function(vars) {{
       if (!vars || typeof vars !== "object") return;
       var root = document.documentElement;
@@ -1001,7 +1718,7 @@ fn render_project_pointer_skill(
     .replace('\\', "/");
 
     let mut body = format!(
-        "---\nname: {skill_name}\n{marker}\ndescription: 当前项目已绑定的 Loom 全局 UI Tab 插件索引（自动生成，只读指针）\n---\n\n# 当前项目已绑定的 Loom UI Tab 插件（{project_name}）\n\n本文件由 Loom 自动维护，用于让当前项目内的 Agent 感知已绑定的全局 UI Tab 插件（插件真身存放在 Loom 全局目录，不会向本仓库复制代码）。\n\n- 完整开发与 SDK 规范请阅读：`{guide_path}`\n- **请勿直接修改本文件**（若需完全手工接管，可在 frontmatter 中添加 `user-override: true`）。\n- 调整插件界面时，直接编辑下方对应真身目录中的入口文件（如 `index.html`），保存后 Loom 会自动热重载对应 Tab；共享数据文件写入请使用 `window.loom.writeFile(path, content, mtimeMs)` 开启乐观并发锁。\n\n## 已绑定插件列表\n",
+        "---\nname: {skill_name}\n{marker}\ndescription: 当前项目已绑定的 Loom 插件索引（自动生成，只读指针）\n---\n\n# 当前项目已绑定的 Loom 插件（{project_name}）\n\n本文件由 Loom 自动维护，用于让当前项目内的 Agent 感知已绑定的 Loom 插件（插件真身存放在 Loom 全局目录，不会向本仓库复制代码）。\n\n- 完整开发与 SDK 规范请阅读：`{guide_path}`\n- **请勿直接修改本文件**（若需完全手工接管，可在 frontmatter 中添加 `user-override: true`）。\n- 调整插件界面时，直接编辑下方对应真身目录中的入口文件（如 `index.html`），保存后 Loom 会自动热重载对应 Tab；共享数据文件写入请使用 `window.loom.writeFile(path, content, mtimeMs)` 开启乐观并发锁。\n\n## 已绑定插件列表\n",
         skill_name = PROJECT_POINTER_SKILL_NAME,
         marker = PROJECT_POINTER_MARKER,
         project_name = project_name,
@@ -1025,6 +1742,16 @@ fn render_project_pointer_skill(
         }
         body.push_str(&format!("- 插件目录：`{}`\n", dir_clean));
         body.push_str(&format!("- 入口文件：`{}`\n", entry_clean));
+        if !p.permissions.is_empty() {
+            body.push_str(&format!(
+                "- 已声明权限（permissions）：{}\n",
+                p.permissions
+                    .iter()
+                    .map(|perm| format!("`{}`", perm))
+                    .collect::<Vec<_>>()
+                    .join("、")
+            ));
+        }
         if !p.data_roots.is_empty() {
             body.push_str(&format!(
                 "- 授权数据目录（dataRoots）：{}\n",
@@ -1100,7 +1827,7 @@ fn has_user_override(content: &str) -> bool {
     false
 }
 
-/// 同步所有已注册项目的本地 UI 插件指引指针（`<project>/.agents/skills/loom-ui-plugins/SKILL.md`）。
+/// 同步所有已注册项目的本地 Loom 插件指引指针（`<project>/.agents/skills/loom-ui-plugins/SKILL.md`）。
 ///
 /// - 某项目有绑定插件：幂等写入或更新指针文件，并在 `.git/info/exclude` 中添加本机忽略（不改 `.gitignore` 和 `AGENTS.md`）。
 /// - 某项目无绑定插件：若存在由 Loom 生成且未标记 `user-override: true` 的指针文件，则精准回收文件、空目录与对应 exclude 行。
@@ -1193,6 +1920,7 @@ mod tests {
     #[test]
     fn test_create_list_empty_and_delete() {
         let root = temp_root("lifecycle");
+        let state_root = temp_root("lifecycle_state");
         let created = create_ui_plugin_at(
             &root,
             "demo-panel",
@@ -1200,26 +1928,40 @@ mod tests {
             Some("AI 绘制".to_string()),
             vec![],
             vec![],
+            vec!["net".to_string(), "kv".to_string(), "net".to_string()],
         )
         .unwrap();
         assert_eq!(created.id, "demo-panel");
         assert!(!created.entry_exists);
         assert!(created.project_ids.is_empty());
+        assert_eq!(created.permissions, vec!["net".to_string(), "kv".to_string()]);
         assert!(created.manifest_error.is_none());
+
+        // 非法权限被拒绝
+        assert!(create_ui_plugin_at(
+            &root,
+            "bad-perm",
+            "坏权限",
+            None,
+            vec![],
+            vec![],
+            vec!["root".to_string()],
+        )
+        .is_err());
 
         let list = list_ui_plugins_at(&root).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "示例面板");
 
         // 重复创建被拒绝
-        assert!(create_ui_plugin_at(&root, "demo-panel", "重复", None, vec![], vec![]).is_err());
+        assert!(create_ui_plugin_at(&root, "demo-panel", "重复", None, vec![], vec![], vec![]).is_err());
 
         // 写入入口文件后 entry_exists 变为 true，且协议读取注入 SDK
         fs::write(root.join("demo-panel").join("index.html"), "<!doctype html><html><head><title>T</title></head><body>OK</body></html>").unwrap();
         let fetched = get_ui_plugin_at(&root, "demo-panel").unwrap();
         assert!(fetched.entry_exists);
 
-        // 更新元数据（保留 version，修改名称、描述、entry、dataRoots 与 projectIds 去重）
+        // 更新元数据（保留 version，修改名称、描述、entry、dataRoots、projectIds 与 permissions）
         let updated = update_ui_plugin_at(
             &root,
             "demo-panel",
@@ -1228,6 +1970,7 @@ mod tests {
             Some("index.html".to_string()),
             vec!["/mock/data".to_string()],
             vec!["proj-a".to_string(), "proj-a".to_string(), "proj-b".to_string()],
+            Some(vec!["openUrl".to_string(), "kv".to_string()]),
         )
         .unwrap();
         assert_eq!(updated.name, "已更新面板");
@@ -1235,18 +1978,28 @@ mod tests {
         assert_eq!(updated.version.as_deref(), Some("0.1.0"));
         assert_eq!(updated.data_roots, vec!["/mock/data".to_string()]);
         assert_eq!(updated.project_ids, vec!["proj-a".to_string(), "proj-b".to_string()]);
-        assert!(update_ui_plugin_at(&root, "demo-panel", "坏路径", None, Some("../bad.html".to_string()), vec![], vec![]).is_err());
+        assert_eq!(updated.permissions, vec!["openUrl".to_string(), "kv".to_string()]);
+        assert!(update_ui_plugin_at(&root, "demo-panel", "坏路径", None, Some("../bad.html".to_string()), vec![], vec![], None).is_err());
 
         let (bytes, mime) = read_ui_plugin_asset_at(&root, "demo-panel", "index.html").unwrap();
         let html = String::from_utf8(bytes).unwrap();
         assert!(mime.starts_with("text/html"));
         assert!(html.contains("data-loom-sdk=\"1\""));
-        assert!(html.contains("window.loom"));
+        assert!(html.contains("httpStream"));
+        assert!(html.contains("downloadToFile"));
+        assert!(html.contains("kvSet"));
+        assert!(html.contains("spawn"));
         assert!(html.contains("OK"));
 
-        delete_ui_plugin_at(&root, "demo-panel").unwrap();
+        // 模拟写入状态目录，验证删除插件时自动连带清理
+        let p_state = ui_plugin_state_dir_at(&state_root, "demo-panel").unwrap();
+        fs::create_dir_all(&p_state).unwrap();
+        fs::write(p_state.join("kv.json"), "{}").unwrap();
+        delete_ui_plugin_with_state_at(&root, &state_root, "demo-panel").unwrap();
         assert!(list_ui_plugins_at(&root).unwrap().is_empty());
+        assert!(!p_state.exists());
         let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&state_root);
     }
 
     #[test]
@@ -1263,6 +2016,7 @@ mod tests {
             "Tasks",
             None,
             vec![allowed_data.to_string_lossy().to_string()],
+            vec![],
             vec![],
         )
         .unwrap();
@@ -1297,12 +2051,27 @@ mod tests {
         assert!(conflict.is_err());
         assert!(conflict.unwrap_err().contains("CONFLICT:"));
 
-        // 4. 越界读写严格拒绝
+        // 4. 未声明 fs:all 时越界读写严格拒绝
         assert!(read_ui_plugin_data_at(&root, "tasks", &secret_file.to_string_lossy()).is_err());
         assert!(write_ui_plugin_data_at(&root, "tasks", "../escape.txt", "boom", None).is_err());
         assert!(read_ui_plugin_asset_at(&root, "tasks", "../escape.txt").is_err());
 
-        // 5. 列目录正常工作
+        // 5. 声明 fs:all 后允许读写任意路径
+        update_ui_plugin_at(
+            &root,
+            "tasks",
+            "Tasks",
+            None,
+            None,
+            vec![allowed_data.to_string_lossy().to_string()],
+            vec![],
+            Some(vec!["fs:all".to_string()]),
+        )
+        .unwrap();
+        let sr = read_ui_plugin_data_at(&root, "tasks", &secret_file.to_string_lossy()).unwrap();
+        assert_eq!(sr.content, "top-secret");
+
+        // 6. 列目录正常工作
         let entries = list_ui_plugin_dir_at(&root, "tasks", Some(&allowed_data.to_string_lossy())).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "items.jsonl");
@@ -1310,6 +2079,84 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&allowed_data);
         let _ = fs::remove_dir_all(&secret_dir);
+    }
+
+    #[test]
+    fn test_kv_cookie_base64_and_open_url() {
+        let root = temp_root("caps");
+        let state_root = temp_root("caps_state");
+        create_ui_plugin_at(&root, "reader", "Reader", None, vec![], vec![], vec![]).unwrap();
+
+        // 未声明权限拒绝调用
+        assert!(kv_get_at(&root, &state_root, "reader", "token").is_err());
+        assert!(clear_cookies_at(&root, &state_root, "reader", None).is_err());
+
+        // 声明 kv + net 后正常运作
+        update_ui_plugin_at(
+            &root,
+            "reader",
+            "Reader",
+            None,
+            None,
+            vec![],
+            vec![],
+            Some(vec!["kv".to_string(), "net".to_string()]),
+        )
+        .unwrap();
+
+        assert!(kv_get_at(&root, &state_root, "reader", "a").unwrap().is_none());
+        kv_set_at(&root, &state_root, "reader", "a", serde_json::json!({"n": 42})).unwrap();
+        assert_eq!(kv_keys_at(&root, &state_root, "reader").unwrap(), vec!["a".to_string()]);
+        assert_eq!(
+            kv_get_at(&root, &state_root, "reader", "a").unwrap(),
+            Some(serde_json::json!({"n": 42}))
+        );
+        assert!(kv_delete_at(&root, &state_root, "reader", "a").unwrap());
+        assert!(kv_keys_at(&root, &state_root, "reader").unwrap().is_empty());
+
+        // Cookie Jar 解析、匹配与域名清理
+        ingest_set_cookie_headers_at(
+            &state_root,
+            "reader",
+            "https://example.org/login/submit",
+            &[
+                "sid=abc123; Domain=example.org; Path=/; HttpOnly; Secure; Max-Age=3600".to_string(),
+                "local=v1; Path=/login".to_string(),
+                "expired=gone; Max-Age=0".to_string(),
+            ],
+        )
+        .unwrap();
+        let h_match = build_cookie_header_at(&state_root, "reader", "https://sub.example.org/api")
+            .unwrap()
+            .unwrap();
+        assert!(h_match.contains("sid=abc123"));
+        assert!(!h_match.contains("local=v1"));
+        assert!(!h_match.contains("expired=gone"));
+        let h_http = build_cookie_header_at(&state_root, "reader", "http://sub.example.org/api").unwrap();
+        assert!(h_http.is_none()); // Secure cookie 不发往 HTTP
+
+        let removed = clear_cookies_at(&root, &state_root, "reader", Some("example.org")).unwrap();
+        assert_eq!(removed, 2);
+        assert!(build_cookie_header_at(&state_root, "reader", "https://example.org/login")
+            .unwrap()
+            .is_none());
+
+        // Base64 往返
+        for sample in [b"".as_slice(), b"f", b"fo", b"foo", b"hello\x00world\xff"] {
+            let enc = base64_encode(sample);
+            let dec = base64_decode(&enc).unwrap();
+            assert_eq!(dec, sample);
+        }
+
+        // openUrl 校验
+        assert!(validate_open_url("https://example.com/a?b=1").is_ok());
+        assert!(validate_open_url("http://127.0.0.1:8080").is_ok());
+        assert!(validate_open_url("javascript:alert(1)").is_err());
+        assert!(validate_open_url("file:///etc/passwd").is_err());
+        assert!(validate_open_url("").is_err());
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&state_root);
     }
 
     #[test]
@@ -1357,6 +2204,7 @@ mod tests {
             Some("测试描述".to_string()),
             vec!["/mock/data".to_string()],
             vec!["proj-a".to_string()],
+            vec![],
         )
         .unwrap();
 
@@ -1387,6 +2235,7 @@ mod tests {
             None,
             vec!["/mock/data".to_string()],
             vec!["proj-b".to_string()],
+            None,
         )
         .unwrap();
         assert_eq!(upd.project_ids, vec!["proj-b".to_string()]);

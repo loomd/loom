@@ -1,16 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import {
+  abortRequestUiPlugin,
+  cleanupUiPlugin,
+  clearCookiesUiPlugin,
+  downloadToFileUiPlugin,
+  execUiPlugin,
+  httpRequestUiPlugin,
+  httpStreamUiPlugin,
+  killProcessUiPlugin,
+  kvDeleteUiPlugin,
+  kvGetUiPlugin,
+  kvKeysUiPlugin,
+  kvSetUiPlugin,
+  listProcessesUiPlugin,
   listUiPluginDir,
   listUiPlugins,
   openUiPluginDir,
+  openUiPluginUrl,
   readUiPluginData,
+  spawnUiPlugin,
   syncUiPluginWatches,
   writeUiPluginData,
 } from '../api';
 import { useOptionalI18n } from '../I18nContext';
 import type {
   UiPluginDataChangedEvent,
+  UiPluginDownloadOptions,
+  UiPluginDownloadProgressEvent,
+  UiPluginExecOptions,
+  UiPluginHttpChunkEvent,
+  UiPluginHttpOptions,
+  UiPluginProcExitEvent,
+  UiPluginProcOutputEvent,
+  UiPluginSpawnOptions,
   UiPluginView,
   UiPluginsChangedEvent,
 } from '../types';
@@ -221,11 +244,62 @@ export function UiPluginHost({
       })
       .catch(() => {});
 
+    listen<UiPluginHttpChunkEvent>('ui-plugin-http-chunk', (ev) => {
+      if (disposed) return;
+      if (!ev.payload || ev.payload.pluginId !== pluginId) return;
+      postToIframe({ type: 'http-chunk', payload: ev.payload });
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisteners.push(fn);
+      })
+      .catch(() => {});
+
+    listen<UiPluginDownloadProgressEvent>('ui-plugin-download-progress', (ev) => {
+      if (disposed) return;
+      if (!ev.payload || ev.payload.pluginId !== pluginId) return;
+      postToIframe({ type: 'download-progress', payload: ev.payload });
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisteners.push(fn);
+      })
+      .catch(() => {});
+
+    listen<UiPluginProcOutputEvent>('ui-plugin-proc-output', (ev) => {
+      if (disposed) return;
+      if (!ev.payload || ev.payload.pluginId !== pluginId) return;
+      postToIframe({ type: 'proc-output', payload: ev.payload });
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisteners.push(fn);
+      })
+      .catch(() => {});
+
+    listen<UiPluginProcExitEvent>('ui-plugin-proc-exit', (ev) => {
+      if (disposed) return;
+      if (!ev.payload || ev.payload.pluginId !== pluginId) return;
+      postToIframe({ type: 'proc-exit', payload: ev.payload });
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisteners.push(fn);
+      })
+      .catch(() => {});
+
     return () => {
       disposed = true;
       for (const fn of unlisteners) fn();
     };
   }, [pluginId, fetchPlugin, postToIframe]);
+
+  // 真正关闭 Tab（组件卸载）时自动清理该插件的活跃流、下载和后台进程（切 Tab 保活隐藏不触发）
+  useEffect(() => {
+    return () => {
+      cleanupUiPlugin(pluginId).catch(() => {});
+    };
+  }, [pluginId]);
 
   // 监听沙箱 iframe 发来的 Bridge 请求（严格校验 event.source）
   useEffect(() => {
@@ -258,6 +332,8 @@ export function UiPluginHost({
               dirPath: p?.dirPath ?? '',
               entryPath: p?.entryPath ?? '',
               dataRoots: p?.dataRoots ?? [],
+              projectIds: p?.projectIds ?? [],
+              permissions: p?.permissions ?? [],
               projectRoot,
             });
             return;
@@ -308,6 +384,101 @@ export function UiPluginHost({
               onOpenEditorFile(checked.path);
             }
             replyOk({ path: checked.path });
+            return;
+          }
+          case 'openUrl': {
+            const url = String(params.url ?? '');
+            await openUiPluginUrl(pluginId, url);
+            replyOk({ ok: true });
+            return;
+          }
+          case 'kvGet': {
+            const key = String(params.key ?? '');
+            const value = await kvGetUiPlugin(pluginId, key);
+            replyOk(value);
+            return;
+          }
+          case 'kvSet': {
+            const key = String(params.key ?? '');
+            await kvSetUiPlugin(pluginId, key, params.value ?? null);
+            replyOk({ ok: true });
+            return;
+          }
+          case 'kvDelete': {
+            const key = String(params.key ?? '');
+            const removed = await kvDeleteUiPlugin(pluginId, key);
+            replyOk(removed);
+            return;
+          }
+          case 'kvKeys': {
+            const keys = await kvKeysUiPlugin(pluginId);
+            replyOk(keys);
+            return;
+          }
+          case 'httpRequest': {
+            const res = await httpRequestUiPlugin(
+              pluginId,
+              params as unknown as UiPluginHttpOptions,
+            );
+            replyOk(res);
+            return;
+          }
+          case 'httpStream': {
+            const res = await httpStreamUiPlugin(
+              pluginId,
+              params as unknown as UiPluginHttpOptions,
+            );
+            replyOk(res);
+            return;
+          }
+          case 'downloadToFile': {
+            const res = await downloadToFileUiPlugin(
+              pluginId,
+              params as unknown as UiPluginDownloadOptions,
+            );
+            replyOk(res);
+            return;
+          }
+          case 'abortRequest': {
+            const requestId = String(params.requestId ?? '');
+            const aborted = await abortRequestUiPlugin(pluginId, requestId);
+            replyOk(aborted);
+            return;
+          }
+          case 'clearCookies': {
+            const domain =
+              typeof params.domain === 'string' && params.domain.trim()
+                ? params.domain
+                : null;
+            const removed = await clearCookiesUiPlugin(pluginId, domain);
+            replyOk(removed);
+            return;
+          }
+          case 'exec': {
+            const res = await execUiPlugin(
+              pluginId,
+              params as unknown as UiPluginExecOptions,
+            );
+            replyOk(res);
+            return;
+          }
+          case 'spawn': {
+            const res = await spawnUiPlugin(
+              pluginId,
+              params as unknown as UiPluginSpawnOptions,
+            );
+            replyOk(res);
+            return;
+          }
+          case 'killProcess': {
+            const procId = String(params.procId ?? '');
+            const killed = await killProcessUiPlugin(pluginId, procId);
+            replyOk(killed);
+            return;
+          }
+          case 'listProcesses': {
+            const list = await listProcessesUiPlugin(pluginId);
+            replyOk(list);
             return;
           }
           default:
@@ -532,7 +703,7 @@ export function UiPluginHost({
           <iframe
             ref={iframeRef}
             title={plugin.name}
-            sandbox="allow-scripts"
+            sandbox="allow-scripts allow-forms allow-popups"
             src={iframeSrc}
             style={{
               display: 'block',

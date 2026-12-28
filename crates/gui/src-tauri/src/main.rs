@@ -402,13 +402,34 @@ fn set_window_opacity(app: tauri::AppHandle, opacity: u8) -> Result<u8, String> 
     Ok(clamped)
 }
 
+fn spawn_system_open_url(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    std::process::Command::new("cmd")
-        .args(["/C", "start", "", &url])
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    spawn_system_open_url(&url)
 }
 
 #[tauri::command]
@@ -2412,6 +2433,7 @@ mod whats_new;
 mod hermes;
 mod automation_scheduler;
 mod ui_plugins_watch;
+mod ui_plugins_runtime;
 
 fn get_window_state_path() -> std::path::PathBuf {
     let mut path = cstore::get_config_path();
@@ -3327,6 +3349,7 @@ fn ui_plugin_create(
     description: Option<String>,
     dataRoots: Option<Vec<String>>,
     projectIds: Option<Vec<String>>,
+    permissions: Option<Vec<String>>,
 ) -> Result<loom_core::ui_plugins::UiPluginView, String> {
     let view = loom_core::ui_plugins::create_ui_plugin(
         &id,
@@ -3334,6 +3357,7 @@ fn ui_plugin_create(
         description,
         dataRoots.unwrap_or_default(),
         projectIds.unwrap_or_default(),
+        permissions.unwrap_or_default(),
     )?;
     let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
     Ok(view)
@@ -3348,6 +3372,7 @@ fn ui_plugin_update(
     entry: Option<String>,
     dataRoots: Option<Vec<String>>,
     projectIds: Option<Vec<String>>,
+    permissions: Option<Vec<String>>,
 ) -> Result<loom_core::ui_plugins::UiPluginView, String> {
     let view = loom_core::ui_plugins::update_ui_plugin(
         &id,
@@ -3356,6 +3381,7 @@ fn ui_plugin_update(
         entry,
         dataRoots.unwrap_or_default(),
         projectIds.unwrap_or_default(),
+        permissions,
     )?;
     let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
     Ok(view)
@@ -3363,8 +3389,117 @@ fn ui_plugin_update(
 
 #[tauri::command]
 fn ui_plugin_delete(id: String) -> Result<(), String> {
+    ui_plugins_runtime::cleanup_plugin(&id);
     loom_core::ui_plugins::delete_ui_plugin(&id)?;
     let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
+    Ok(())
+}
+
+#[tauri::command]
+fn ui_plugin_open_url(id: String, url: String) -> Result<(), String> {
+    loom_core::ui_plugins::require_ui_plugin_permission(&id, "openUrl")?;
+    let safe_url = loom_core::ui_plugins::validate_open_url(&url)?;
+    spawn_system_open_url(&safe_url)
+}
+
+#[tauri::command]
+fn ui_plugin_kv_get(id: String, key: String) -> Result<Option<serde_json::Value>, String> {
+    loom_core::ui_plugins::kv_get(&id, &key)
+}
+
+#[tauri::command]
+fn ui_plugin_kv_set(id: String, key: String, value: serde_json::Value) -> Result<(), String> {
+    loom_core::ui_plugins::kv_set(&id, &key, value)
+}
+
+#[tauri::command]
+fn ui_plugin_kv_delete(id: String, key: String) -> Result<bool, String> {
+    loom_core::ui_plugins::kv_delete(&id, &key)
+}
+
+#[tauri::command]
+fn ui_plugin_kv_keys(id: String) -> Result<Vec<String>, String> {
+    loom_core::ui_plugins::kv_keys(&id)
+}
+
+#[tauri::command]
+async fn ui_plugin_http_request(
+    id: String,
+    options: ui_plugins_runtime::UiPluginHttpOptions,
+) -> Result<ui_plugins_runtime::UiPluginHttpResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || ui_plugins_runtime::http_request(&id, options))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn ui_plugin_http_stream(
+    app_handle: tauri::AppHandle,
+    id: String,
+    options: ui_plugins_runtime::UiPluginHttpOptions,
+) -> Result<ui_plugins_runtime::UiPluginHttpStreamStart, String> {
+    ui_plugins_runtime::http_stream(app_handle, &id, options)
+}
+
+#[tauri::command]
+async fn ui_plugin_download_to_file(
+    app_handle: tauri::AppHandle,
+    id: String,
+    options: ui_plugins_runtime::UiPluginDownloadOptions,
+) -> Result<ui_plugins_runtime::UiPluginDownloadResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ui_plugins_runtime::download_to_file(app_handle, &id, options)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+fn ui_plugin_abort_request(id: String, requestId: String) -> Result<bool, String> {
+    ui_plugins_runtime::abort_request(&id, &requestId)
+}
+
+#[tauri::command]
+fn ui_plugin_clear_cookies(id: String, domain: Option<String>) -> Result<usize, String> {
+    loom_core::ui_plugins::clear_cookies(&id, domain.as_deref())
+}
+
+#[tauri::command]
+async fn ui_plugin_exec(
+    id: String,
+    options: ui_plugins_runtime::UiPluginExecOptions,
+) -> Result<ui_plugins_runtime::UiPluginExecResult, String> {
+    tauri::async_runtime::spawn_blocking(move || ui_plugins_runtime::exec_command(&id, options))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn ui_plugin_spawn(
+    app_handle: tauri::AppHandle,
+    id: String,
+    options: ui_plugins_runtime::UiPluginSpawnOptions,
+) -> Result<ui_plugins_runtime::UiPluginProcessInfo, String> {
+    ui_plugins_runtime::spawn_process(app_handle, &id, options)
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+fn ui_plugin_kill_process(id: String, procId: String) -> Result<bool, String> {
+    ui_plugins_runtime::kill_process(&id, &procId)
+}
+
+#[tauri::command]
+fn ui_plugin_list_processes(
+    id: String,
+) -> Result<Vec<ui_plugins_runtime::UiPluginProcessInfo>, String> {
+    Ok(ui_plugins_runtime::list_processes(&id))
+}
+
+#[tauri::command]
+fn ui_plugin_cleanup(id: String) -> Result<(), String> {
+    ui_plugins_runtime::cleanup_plugin(&id);
     Ok(())
 }
 
@@ -4333,6 +4468,21 @@ fn main() {
             ui_plugin_list_dir,
             ui_plugin_watch_sync,
             ui_plugin_open_dir,
+            ui_plugin_open_url,
+            ui_plugin_kv_get,
+            ui_plugin_kv_set,
+            ui_plugin_kv_delete,
+            ui_plugin_kv_keys,
+            ui_plugin_http_request,
+            ui_plugin_http_stream,
+            ui_plugin_download_to_file,
+            ui_plugin_abort_request,
+            ui_plugin_clear_cookies,
+            ui_plugin_exec,
+            ui_plugin_spawn,
+            ui_plugin_kill_process,
+            ui_plugin_list_processes,
+            ui_plugin_cleanup,
             check_agent_latest_version,
             check_agent_updates,
             get_skipped_agent_versions,
@@ -4383,6 +4533,7 @@ fn main() {
         .expect("error while building tauri application")
         .run(|_app_handle, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                ui_plugins_runtime::cleanup_all();
                 automation_scheduler::shutdown_all_runs();
             }
         });
