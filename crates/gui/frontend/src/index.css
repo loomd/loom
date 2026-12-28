@@ -263,14 +263,14 @@ body.material-frosted {
   --terminal-bg: transparent;
 }
 body.material-frosted #root {
-  background: rgba(14, 16, 20, var(--glass-opacity, 0.55));
+  background: rgba(14, 16, 20, var(--glass-opacity, 0.60));
   transition: background-color 200ms var(--ease-spring);
 }
 body.material-frosted.theme-gray #root {
-  background: rgba(35, 37, 40, var(--glass-opacity, 0.55));
+  background: rgba(35, 37, 40, var(--glass-opacity, 0.60));
 }
 body.material-frosted.theme-day #root {
-  background: rgba(244, 245, 248, var(--glass-opacity, 0.55));
+  background: rgba(244, 245, 248, var(--glass-opacity, 0.60));
 }
 body.material-frosted.theme-day {
   --bg-sidebar: rgba(15, 23, 42, 0.04);
@@ -283,6 +283,24 @@ body.material-frosted .ext-console-shell,
 body.material-frosted .ext-pane-right,
 body.material-frosted .agent-cfg-page {
   background: transparent;
+}
+/* xterm.js blends selectionBackground with theme.background (rgba(0,0,0,0) in acrylic mode),
+ * turning translucent sky blue into an opaque dark indigo (#043246) / light blue (#caebfa),
+ * and renders selection in two layers: .xterm-selection div (full selected span) AND inline
+ * background-color on selected text span.xterm-decoration-top (which browsers re-serialize
+ * from hex to rgb(...) when letterSpacing or other inline styles are mutated). This repo does
+ * not call registerDecoration({ layer: 'top' }), so clearing .xterm-decoration-top inside
+ * .xterm-rows leaves a single uniform translucent sky-blue overlay via .xterm-selection. */
+body.material-frosted .xterm .xterm-selection div,
+body.material-frosted .xterm.focus .xterm-selection div {
+  background-color: rgba(56, 189, 248, 0.36);
+}
+body.material-frosted.theme-day .xterm .xterm-selection div,
+body.material-frosted.theme-day .xterm.focus .xterm-selection div {
+  background-color: rgba(56, 189, 248, 0.26);
+}
+body.material-frosted .xterm .xterm-rows .xterm-decoration-top {
+  background-color: transparent !important;
 }
 
 /* ─── Scrollbar ──────────────────────────────────────────── */
@@ -316,14 +334,26 @@ body.material-frosted .agent-cfg-page {
   margin-right: -2px;
   cursor: col-resize;
   background: transparent;
-  transition: background-color 200ms;
   position: relative;
   z-index: 100;
   height: 100%;
 }
 
-.sidebar-resizer:hover,
-.sidebar-resizer:active {
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: transparent;
+  transition: background-color 200ms;
+  pointer-events: none;
+}
+
+.sidebar-resizer:hover::after,
+.sidebar-resizer:active::after {
   background: var(--accent-purple);
 }
 

@@ -640,4 +640,90 @@ describe('TerminalPanel SplitTree rendering', () => {
     expect(queryByTestId('shell-border-overlay')).not.toBeInTheDocument();
     expect(getByTestId('tree-split-col-s-h1').children).toHaveLength(1);
   });
+
+  it('does not replay split push animation after hiding/showing project or animationend', async () => {
+    const { TerminalPanel } = await import('../components/TerminalPanel');
+    const grp = createGroup('t1', 'grp-anim');
+    const firstLeaf = grp.activeLeafId;
+    const split = splitLeaf(grp.root, firstLeaf, 'horizontal', 'leaf-2', 'split-h1')!;
+    const activeGroup = {
+      ...grp,
+      root: split.root,
+      activeLeafId: 'leaf-2',
+      lastSplit: { leafId: 'leaf-2', direction: 'horizontal' as const, seq: 1 },
+    };
+    const terminals = [{ id: 't1', title: 'T1', type: 'terminal' as const, cwd: '/demo' }];
+
+    const { getByTestId, rerender } = render(
+      <I18nProvider>
+        <TerminalPanel
+          terminals={terminals}
+          activeTabId=""
+          layoutMode={null}
+          showGrid={false}
+          splitGroup={activeGroup}
+          isVisible={true}
+        />
+      </I18nProvider>,
+    );
+
+    const emptyPane = getByTestId('empty-leaf-leaf-2');
+    expect(emptyPane.className).toContain('split-pane-push-horizontal');
+
+    // Hiding the project before animationend still consumes the animation so switching back won't replay it
+    rerender(
+      <I18nProvider>
+        <TerminalPanel
+          terminals={terminals}
+          activeTabId=""
+          layoutMode={null}
+          showGrid={false}
+          splitGroup={activeGroup}
+          isVisible={false}
+        />
+      </I18nProvider>,
+    );
+    expect(getByTestId('empty-leaf-leaf-2').className).not.toContain('split-pane-push-horizontal');
+
+    rerender(
+      <I18nProvider>
+        <TerminalPanel
+          terminals={terminals}
+          activeTabId=""
+          layoutMode={null}
+          showGrid={false}
+          splitGroup={activeGroup}
+          isVisible={true}
+        />
+      </I18nProvider>,
+    );
+    expect(getByTestId('empty-leaf-leaf-2').className).not.toContain('split-pane-push-horizontal');
+
+    // A subsequent split (new seq) triggers the animation once and clears on animationend
+    const nextGroup = {
+      ...activeGroup,
+      lastSplit: { leafId: 'leaf-2', direction: 'vertical' as const, seq: 2 },
+    };
+    rerender(
+      <I18nProvider>
+        <TerminalPanel
+          terminals={terminals}
+          activeTabId=""
+          layoutMode={null}
+          showGrid={false}
+          splitGroup={nextGroup}
+          isVisible={true}
+        />
+      </I18nProvider>,
+    );
+    const animatedPane = getByTestId('empty-leaf-leaf-2');
+    expect(animatedPane.className).toContain('split-pane-push-vertical');
+
+    // In jsdom (no AnimationEvent), React listens for webkitAnimationEnd instead of animationend
+    const animEndEventName = 'AnimationEvent' in window ? 'animationend' : 'webkitAnimationEnd';
+    const animEndEvent = new Event(animEndEventName, { bubbles: true });
+    Object.defineProperty(animEndEvent, 'animationName', { value: 'split-push-vertical' });
+    fireEvent(animatedPane, animEndEvent);
+    expect(getByTestId('empty-leaf-leaf-2').className).not.toContain('split-pane-push-vertical');
+  });
 });

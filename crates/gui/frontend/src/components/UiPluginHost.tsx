@@ -355,7 +355,6 @@ export function UiPluginHost({
         height: '100%',
         display: active ? 'flex' : 'none',
         flexDirection: 'column',
-        backgroundColor: 'var(--bg-base)',
       }}
     >
       {loading ? (
@@ -543,7 +542,6 @@ export function UiPluginHost({
               width: '100%',
               height: '100%',
               border: 'none',
-              backgroundColor: 'var(--bg-base)',
             }}
           />
           <div

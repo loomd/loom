@@ -58,10 +58,10 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 	}, [t]);
 	const [theme, setThemeState] = useState<"day" | "gray">("gray");
 	const [windowMaterial, setWindowMaterialState] = useState<WindowMaterial>("acrylic");
-	const [windowOpacity, setWindowOpacityState] = useState<number>(55);
+	const [windowOpacity, setWindowOpacityState] = useState<number>(60);
 	const themeRef = useRef<"day" | "gray">("gray");
 	const materialRef = useRef<WindowMaterial>("off");
-	const opacityRef = useRef<number>(82);
+	const opacityRef = useRef<number>(60);
 	const opacityDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [fontFamily, setFontFamilyState] = useState("HarmonyOS Sans SC");
 	const [fontSize, setFontSizeState] = useState("16px");
@@ -107,7 +107,7 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 
 		getWindowOpacity()
 			.then((o) => {
-				const clamped = typeof o === "number" && !isNaN(o) ? Math.min(100, Math.max(30, Math.round(o))) : 82;
+				const clamped = typeof o === "number" && !isNaN(o) ? Math.min(100, Math.max(30, Math.round(o))) : 60;
 				opacityRef.current = clamped;
 				setWindowOpacityState(clamped);
 				applyAppearanceToBody(themeRef.current, materialRef.current, clamped);
@@ -136,7 +136,7 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 			listen<number>("window-opacity-changed", (event) => {
 				if (disposed) return;
 				const o = event.payload;
-				const clamped = typeof o === "number" && !isNaN(o) ? Math.min(100, Math.max(30, Math.round(o))) : 82;
+				const clamped = typeof o === "number" && !isNaN(o) ? Math.min(100, Math.max(30, Math.round(o))) : 60;
 				opacityRef.current = clamped;
 				setWindowOpacityState(clamped);
 				applyAppearanceToBody(themeRef.current, materialRef.current, clamped);

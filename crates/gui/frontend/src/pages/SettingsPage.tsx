@@ -68,7 +68,7 @@ export default function SettingsPage({
 	theme,
 	onThemeChange,
 	windowMaterial = "acrylic",
-	windowOpacity = 55,
+	windowOpacity = 60,
 	onWindowMaterialChange,
 	onWindowOpacityChange,
 	projectColumnAlign,

@@ -50,6 +50,41 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
   const [hoveredSplitId, setHoveredSplitId] = useState<string | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const latestRatioRef = useRef<[number, number] | null>(null);
+  const currentSplitAnimKey = splitGroup?.lastSplit
+    ? `${splitGroup.id}:${splitGroup.lastSplit.seq}:${splitGroup.lastSplit.leafId}`
+    : null;
+  const [consumedSplitAnimKeys, setConsumedSplitAnimKeys] = useState<string[]>([]);
+
+  const consumeSplitAnimKey = useCallback((key: string) => {
+    setConsumedSplitAnimKeys(prev => (prev.includes(key) ? prev : [...prev, key]));
+  }, []);
+
+  const isCurrentSplitConsumed = Boolean(
+    currentSplitAnimKey && consumedSplitAnimKeys.includes(currentSplitAnimKey),
+  );
+  if (!isVisible && currentSplitAnimKey && !isCurrentSplitConsumed) {
+    setConsumedSplitAnimKeys(prev =>
+      prev.includes(currentSplitAnimKey) ? prev : [...prev, currentSplitAnimKey],
+    );
+  }
+
+  const isSplitAnimActive = Boolean(
+    isVisible && currentSplitAnimKey && !isCurrentSplitConsumed,
+  );
+
+  const handleSplitPaneAnimationEnd = useCallback(
+    (e: React.AnimationEvent<HTMLDivElement>) => {
+      if (e.target !== e.currentTarget || !currentSplitAnimKey) return;
+      if (
+        e.animationName !== 'split-push-horizontal' &&
+        e.animationName !== 'split-push-vertical'
+      ) {
+        return;
+      }
+      consumeSplitAnimKey(currentSplitAnimKey);
+    },
+    [currentSplitAnimKey, consumeSplitAnimKey],
+  );
 
   useEffect(() => {
     return () => {
@@ -269,7 +304,7 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
           }
         : undefined;
       const animClass =
-        isSlotted && leaf && splitGroup?.lastSplit?.leafId === leaf.leafId
+        isSplitAnimActive && isSlotted && leaf && splitGroup?.lastSplit?.leafId === leaf.leafId
           ? (splitGroup.lastSplit.direction === 'horizontal'
               ? 'split-pane-push-horizontal'
               : 'split-pane-push-vertical')
@@ -287,6 +322,7 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
           data-testid={`pane-${tab.id}`}
           data-leaf-id={leaf?.leafId}
           className={animClass ? `${paneStateClass} ${animClass}` : paneStateClass}
+          onAnimationEnd={animClass ? handleSplitPaneAnimationEnd : undefined}
           onMouseDown={() => {
             if (isSlotted && splitGroup && leaf) {
               if (onPaneFocusLeaf) {
@@ -325,7 +361,7 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
           .filter(leaf => !leaf.tabId || !terminals.some(t => t.id === leaf.tabId))
           .map(leaf => {
             const isLeafFocused = leaf.leafId === splitGroup.activeLeafId;
-            const isNew = splitGroup.lastSplit?.leafId === leaf.leafId;
+            const isNew = isSplitAnimActive && splitGroup.lastSplit?.leafId === leaf.leafId;
             const animClass = isNew
               ? (splitGroup.lastSplit!.direction === 'horizontal'
                   ? 'split-pane-push-horizontal'
@@ -334,9 +370,10 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
             const pad = getLeafPadding(leaf);
             return (
               <div
-                key={`empty-${leaf.leafId}-${isNew ? splitGroup.lastSplit!.seq : 0}`}
+                key={`empty-${leaf.leafId}`}
                 data-testid={`empty-leaf-${leaf.leafId}`}
                 className={`split-empty-pane${isMultiPane ? ' multi' : ''}${isLeafFocused ? ' focused' : ' unfocused'}${animClass ? ` ${animClass}` : ''}`}
+                onAnimationEnd={animClass ? handleSplitPaneAnimationEnd : undefined}
                 onMouseDown={() => onPaneFocusLeaf?.(splitGroup.id, leaf.leafId, null)}
                 style={{
                   position: 'absolute',
