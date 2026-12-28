@@ -31,7 +31,7 @@ export function SplitButtons({
     : t('proj.layout.splitLimitReached', { label: vLabel, max: String(MAX_SPLIT_ROWS) });
 
   return (
-    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', marginRight: '2px' }}>
+    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
       <button
         type="button"
         className="split-action-btn"

@@ -804,7 +804,7 @@ const closeActiveByShortcut = useCallback(() => {
         display: 'flex', alignItems: 'stretch', justifyContent: 'space-between',
         padding: '0px', gap: '0px', height: '30px', minHeight: '30px'
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0px', alignSelf: 'stretch', marginRight: '2px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', alignSelf: 'stretch', marginRight: '4px' }}>
           {onToggleSidebar && (
             <button onClick={onToggleSidebar} className="sidebar-toggle-mini-btn"
               title={isSidebarCollapsed ? t("proj.sidebar.expand") : t("proj.sidebar.collapse")}
@@ -820,8 +820,7 @@ const closeActiveByShortcut = useCallback(() => {
                 alignItems: 'center',
                 padding: '3px 8px',
                 marginLeft: '4px',
-                marginRight: '2px',
-                borderRadius: 'var(--radius-sm, 6px)',
+                borderRadius: '5px',
                 backgroundColor: 'var(--bg-elevated, rgba(255, 255, 255, 0.05))',
                 border: '1px solid var(--border-subtle, rgba(255, 255, 255, 0.08))',
                 fontSize: '0.82rem',
@@ -851,7 +850,7 @@ const closeActiveByShortcut = useCallback(() => {
               onClick={() => { setLayoutMode(null); setActiveGroupId(null); setActiveTabId(tab.id); }}
               className={`workspace-tab-item ${tab.id === activeTabId && !activeGroup && !showGrid ? 'active' : ''}`}
               style={{
-                gap: '6px', padding: '4px 4px', cursor: 'pointer', marginRight: '2px',
+                gap: '6px', padding: '4px 4px', cursor: 'pointer',
               }}>
               <span style={{ display: 'inline-grid', gridTemplateAreas: '"content"', placeItems: 'center' }}>
                 <span
@@ -983,7 +982,7 @@ const closeActiveByShortcut = useCallback(() => {
                         className={`workspace-tab-group-item empty${isLeafActive ? ' active' : ''}`}
                         title={t('term.newTerminal')}
                       >
-                        <span>{t('proj.layout.emptyPane')}</span>
+                        <span style={{ lineHeight: 1.3, display: 'inline-block', transform: 'translateY(-0.06em)' }}>{t('proj.layout.emptyPane')}</span>
                         <span
                           data-testid={`close-tab-empty-${leaf.id}`}
                           onClick={(e) => {
@@ -991,7 +990,7 @@ const closeActiveByShortcut = useCallback(() => {
                             closeSplitPane(group.id, leaf.id);
                           }}
                           title={t('proj.layout.closeSplitTip')}
-                          style={{ marginLeft: '1px', cursor: 'pointer', display: 'inline-block', width: '11px', height: '11px', textAlign: 'center', lineHeight: '11px', fontSize: '0.68rem', fontStyle: 'normal' }}
+                          style={{ cursor: 'pointer' }}
                           className="tab-close-icon"
                         />
                       </div>
@@ -1004,7 +1003,7 @@ const closeActiveByShortcut = useCallback(() => {
                       className={`workspace-tab-group-item${isLeafActive ? ' active' : ''}`}
                     >
                       {tab.type === 'plugin' && (
-                        <UiPluginIcon size={11} style={{ opacity: 0.85, flexShrink: 0 }} />
+                        <UiPluginIcon size={12} style={{ opacity: 0.85, flexShrink: 0 }} />
                       )}
                       {tab.type === 'terminal' && isAgentTerminal(tab) && (
                         <span
@@ -1012,7 +1011,7 @@ const closeActiveByShortcut = useCallback(() => {
                           title={t(`agent.status.${agentStateMap[tab.id]?.state || 'waiting'}`)}
                         />
                       )}
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100px' }}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', lineHeight: 1.3, transform: 'translateY(-0.06em)', minWidth: tab.type === 'terminal' ? '24px' : 0 }}>
                         {tab.title}
                       </span>
                       <span
@@ -1022,7 +1021,7 @@ const closeActiveByShortcut = useCallback(() => {
                           closeTerminalTab(tab.id, e);
                         }}
                         title={t('proj.layout.closeWindowTip')}
-                        style={{ marginLeft: '1px', cursor: 'pointer', display: 'inline-block', width: '11px', height: '11px', textAlign: 'center', lineHeight: '11px', fontSize: '0.68rem' }}
+                        style={{ cursor: 'pointer' }}
                         className="tab-close-icon"
                       />
                     </div>
