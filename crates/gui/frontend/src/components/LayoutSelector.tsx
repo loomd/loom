@@ -6,7 +6,7 @@ import { MAX_SPLIT_COLS, MAX_SPLIT_ROWS } from '../splitTree';
 import { useI18n } from '../I18nContext';
 
 interface SplitButtonsProps {
-  onSplit: (direction: SplitDirection) => void;
+  onSplit: (direction: SplitDirection, placeBefore?: boolean) => void;
   canSplitHorizontal: boolean;
   canSplitVertical: boolean;
   horizontalCount: number;
@@ -24,10 +24,10 @@ export function SplitButtons({
   const hLabel = t('proj.layout.splitHorizontal');
   const vLabel = t('proj.layout.splitVertical');
   const hTitle = canSplitHorizontal
-    ? t('proj.layout.splitCount', { label: hLabel, count: String(horizontalCount), max: String(MAX_SPLIT_COLS) })
+    ? `${t('proj.layout.splitCount', { label: hLabel, count: String(horizontalCount), max: String(MAX_SPLIT_COLS) })} · ${t('proj.layout.splitReverseHintH')}`
     : t('proj.layout.splitLimitReached', { label: hLabel, max: String(MAX_SPLIT_COLS) });
   const vTitle = canSplitVertical
-    ? t('proj.layout.splitCount', { label: vLabel, count: String(verticalCount), max: String(MAX_SPLIT_ROWS) })
+    ? `${t('proj.layout.splitCount', { label: vLabel, count: String(verticalCount), max: String(MAX_SPLIT_ROWS) })} · ${t('proj.layout.splitReverseHintV')}`
     : t('proj.layout.splitLimitReached', { label: vLabel, max: String(MAX_SPLIT_ROWS) });
 
   return (
@@ -39,7 +39,7 @@ export function SplitButtons({
         disabled={!canSplitHorizontal}
         title={hTitle}
         aria-label={hLabel}
-        onClick={() => onSplit('horizontal')}
+        onClick={(e) => (e.ctrlKey || e.metaKey ? onSplit('horizontal', true) : onSplit('horizontal'))}
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect x="2" y="2.5" width="12" height="11" rx="2" />
@@ -53,7 +53,7 @@ export function SplitButtons({
         disabled={!canSplitVertical}
         title={vTitle}
         aria-label={vLabel}
-        onClick={() => onSplit('vertical')}
+        onClick={(e) => (e.ctrlKey || e.metaKey ? onSplit('vertical', true) : onSplit('vertical'))}
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect x="2" y="2.5" width="12" height="11" rx="2" />

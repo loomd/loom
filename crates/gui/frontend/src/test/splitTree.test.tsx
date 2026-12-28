@@ -12,8 +12,11 @@ import {
   countHorizontalPanes,
   countVerticalPanes,
   createGroup,
+  moveGroupInList,
   parseSplitState,
+  popOutLeafFromGroups,
   removeLeafFromNode,
+  reorderLeafTabsInGroup,
   replaceLeafTab,
   serializeSplitState,
   splitLeaf,
@@ -133,6 +136,90 @@ describe('splitTree core logic', () => {
     expect(countHorizontalPanes(legacy2x2!.groups[0].root)).toBe(2);
     expect(countVerticalPanes(legacy2x2!.groups[0].root)).toBe(2);
     expect(collectLeaves(legacy2x2!.groups[0].root).map(l => l.tabId)).toEqual(['n1', null, null, 'n2']);
+  });
+
+  it('reorders leaf contents within a group while keeping topology and active content', () => {
+    const g1 = createGroup('t1', 'grp-1');
+    const l1 = g1.activeLeafId;
+    const s1 = splitLeaf(g1.root, l1, 'horizontal', 'l2', 'sp-1')!;
+    const s2 = splitLeaf(s1.root, 'l2', 'vertical', 'l3', 'sp-2')!;
+    const withTabs = replaceLeafTab(replaceLeafTab(s2.root, 'l2', 't2'), 'l3', 't3');
+    const group = {
+      id: 'grp-1',
+      root: withTabs,
+      activeLeafId: 'l2',
+      lastSplit: { leafId: 'l3', direction: 'vertical' as const, seq: 1 },
+    };
+
+    // Moving t1 after t3 -> [t2, t3, t1], activeLeafId follows t2 to l1
+    const reordered = reorderLeafTabsInGroup(group, l1, 'l3', true)!;
+    expect(reordered).not.toBeNull();
+    expect(collectLeaves(reordered.root).map(l => [l.id, l.tabId])).toEqual([
+      [l1, 't2'],
+      ['l2', 't3'],
+      ['l3', 't1'],
+    ]);
+    expect(reordered.activeLeafId).toBe(l1);
+    expect(reordered.lastSplit).toBeNull();
+
+    // No-op move returns null
+    expect(reorderLeafTabsInGroup(group, l1, 'l2', false)).toBeNull();
+  });
+
+  it('moves split groups before or after without nesting', () => {
+    const g1 = createGroup('t1', 'g1');
+    const g2 = createGroup('t2', 'g2');
+    const g3 = createGroup('t3', 'g3');
+    const list = [g1, g2, g3];
+
+    expect(moveGroupInList(list, 'g1', 'g3', true).map(g => g.id)).toEqual(['g2', 'g3', 'g1']);
+    expect(moveGroupInList(list, 'g3', 'g1', false).map(g => g.id)).toEqual(['g3', 'g1', 'g2']);
+    expect(moveGroupInList(list, 'g1', 'g2', false)).toBe(list);
+  });
+
+  it('places new split pane before target when placeBefore is true', () => {
+    const grp = createGroup('t1');
+    const firstLeafId = grp.activeLeafId;
+
+    const hRes = splitLeaf(grp.root, firstLeafId, 'horizontal', 'leaf-left', 'split-h', true)!;
+    const hLayout = computeTreeLayout(hRes.root);
+    expect(hLayout.leaves[0]).toMatchObject({ leafId: 'leaf-left', tabId: null, x: 0, y: 0, w: 50, h: 100 });
+    expect(hLayout.leaves[1]).toMatchObject({ leafId: firstLeafId, tabId: 't1', x: 50, y: 0, w: 50, h: 100 });
+
+    const vRes = splitLeaf(grp.root, firstLeafId, 'vertical', 'leaf-top', 'split-v', true)!;
+    const vLayout = computeTreeLayout(vRes.root);
+    expect(vLayout.leaves[0]).toMatchObject({ leafId: 'leaf-top', tabId: null, x: 0, y: 0, w: 100, h: 50 });
+    expect(vLayout.leaves[1]).toMatchObject({ leafId: firstLeafId, tabId: 't1', x: 0, y: 50, w: 100, h: 50 });
+  });
+
+  it('pops leaves out of a group before or after based on position', () => {
+    // 2-pane group [t1, t2]
+    const g2 = createGroup('t1', 'g2');
+    const l1 = g2.activeLeafId;
+    const s = splitLeaf(g2.root, l1, 'horizontal', 'l2', 'sp-1')!;
+    const twoPane = { ...g2, root: replaceLeafTab(s.root, 'l2', 't2'), activeLeafId: l1 };
+
+    // First half (idx 0) pops before
+    const popFirst = popOutLeafFromGroups([twoPane], 'g2', l1)!;
+    expect(popFirst.groups.map(g => collectLeaves(g.root).map(l => l.tabId))).toEqual([['t1'], ['t2']]);
+    expect(popFirst.poppedGroup.id).toBe(popFirst.groups[0].id);
+
+    // Second half (idx 1) pops after
+    const popSecond = popOutLeafFromGroups([twoPane], 'g2', 'l2')!;
+    expect(popSecond.groups.map(g => collectLeaves(g.root).map(l => l.tabId))).toEqual([['t1'], ['t2']]);
+    expect(popSecond.poppedGroup.id).toBe(popSecond.groups[1].id);
+
+    // 3-pane group [t1, t2, t3]
+    const s2 = splitLeaf(twoPane.root, 'l2', 'vertical', 'l3', 'sp-2')!;
+    const threePane = { ...twoPane, root: replaceLeafTab(s2.root, 'l3', 't3'), activeLeafId: 'l2' };
+    const popMid = popOutLeafFromGroups([threePane], 'g2', 'l2')!;
+    expect(popMid.groups.map(g => collectLeaves(g.root).map(l => l.tabId))).toEqual([['t2'], ['t1', 't3']]);
+    const popLast = popOutLeafFromGroups([threePane], 'g2', 'l3')!;
+    expect(popLast.groups.map(g => collectLeaves(g.root).map(l => l.tabId))).toEqual([['t1', 't2'], ['t3']]);
+
+    // Single-pane group cannot pop out
+    const single = createGroup('solo', 'g-solo');
+    expect(popOutLeafFromGroups([single], 'g-solo', single.activeLeafId)).toBeNull();
   });
 });
 
@@ -354,6 +441,110 @@ describe('useTabs split groups workflow', () => {
     expect(result.current.splitGroups).toHaveLength(0);
     expect(result.current.activeGroupId).toBeNull();
     expect(result.current.activeTabId).toBe('overview');
+  });
+
+  it('reorders leaves within a group and moves groups before/after via useTabs', () => {
+    const { result } = renderHook(() => useTabs('/demo'), { wrapper });
+
+    // Create group 1 with [t1, t2]
+    act(() => {
+      result.current.handleAddRawTerminal(false);
+    });
+    const g1Id = result.current.activeGroupId!;
+    const t1 = result.current.terminals[0].id;
+    act(() => {
+      result.current.splitPane('horizontal');
+    });
+    const [, emptyLeaf] = collectLeaves(result.current.activeGroup!.root);
+    act(() => {
+      result.current.handleAddRawTerminal(false, undefined, undefined, emptyLeaf.id);
+    });
+    const t2 = result.current.terminals.find(t => t.id !== t1)!.id;
+
+    // Create group 2 with [t3]
+    act(() => {
+      result.current.handleAddRawTerminal(false);
+    });
+    const g2Id = result.current.activeGroupId!;
+    expect(result.current.splitGroups.map(g => g.id)).toEqual([g1Id, g2Id]);
+
+    // Move t1 after t2 inside group 1; active leaf follows t2
+    act(() => {
+      result.current.focusGroup(g1Id, collectLeaves(result.current.splitGroups[0].root)[1].id);
+    });
+    const [l1, l2] = collectLeaves(result.current.splitGroups[0].root);
+    act(() => {
+      result.current.moveLeafInGroup(g1Id, l1.id, l2.id, true);
+    });
+    expect(collectLeaves(result.current.splitGroups[0].root).map(l => l.tabId)).toEqual([t2, t1]);
+    expect(result.current.activeLeaf?.tabId).toBe(t2);
+
+    // Move group 2 before group 1
+    act(() => {
+      result.current.moveSplitGroup(g2Id, g1Id, false);
+    });
+    expect(result.current.splitGroups.map(g => g.id)).toEqual([g2Id, g1Id]);
+  });
+
+  it('passes ctrl-click reverse split flag from SplitButtons and supports reverse splitPane', () => {
+    const { result } = renderHook(() => useTabs('/demo'), { wrapper });
+    act(() => {
+      result.current.handleAddRawTerminal(false);
+    });
+    const t1 = result.current.terminals[0].id;
+    act(() => {
+      result.current.splitPane('horizontal', true);
+    });
+    const leaves = collectLeaves(result.current.activeGroup!.root);
+    expect(leaves.map(l => l.tabId)).toEqual([null, t1]);
+    expect(result.current.activeGroup!.lastSplit?.placeBefore).toBe(true);
+
+    const onSplit = vi.fn();
+    const { getByTestId } = render(
+      <I18nProvider>
+        <SplitButtons
+          onSplit={onSplit}
+          canSplitHorizontal={true}
+          canSplitVertical={true}
+          horizontalCount={2}
+          verticalCount={1}
+        />
+      </I18nProvider>
+    );
+    fireEvent.click(getByTestId('split-horizontal-btn'));
+    expect(onSplit).toHaveBeenLastCalledWith('horizontal');
+    fireEvent.click(getByTestId('split-horizontal-btn'), { ctrlKey: true });
+    expect(onSplit).toHaveBeenLastCalledWith('horizontal', true);
+    fireEvent.click(getByTestId('split-vertical-btn'), { ctrlKey: true });
+    expect(onSplit).toHaveBeenLastCalledWith('vertical', true);
+  });
+
+  it('pops a leaf out via useTabs.popOutLeaf and focuses the new standalone group', () => {
+    const { result } = renderHook(() => useTabs('/demo'), { wrapper });
+    act(() => {
+      result.current.handleAddRawTerminal(false);
+    });
+    const g1Id = result.current.activeGroupId!;
+    const t1 = result.current.terminals[0].id;
+    act(() => {
+      result.current.splitPane('horizontal');
+    });
+    const [, emptyLeaf] = collectLeaves(result.current.activeGroup!.root);
+    act(() => {
+      result.current.handleAddRawTerminal(false, undefined, undefined, emptyLeaf.id);
+    });
+    const t2 = result.current.terminals.find(t => t.id !== t1)!.id;
+    const [l1] = collectLeaves(result.current.activeGroup!.root);
+
+    let ok = false;
+    act(() => {
+      ok = result.current.popOutLeaf(g1Id, l1.id);
+    });
+    expect(ok).toBe(true);
+    expect(result.current.splitGroups).toHaveLength(2);
+    expect(result.current.splitGroups.map(g => collectLeaves(g.root).map(l => l.tabId))).toEqual([[t1], [t2]]);
+    expect(result.current.activeGroupId).toBe(result.current.splitGroups[0].id);
+    expect(result.current.activeTabId).toBe(t1);
   });
 });
 

@@ -16,7 +16,10 @@ import {
   findGroupByTabId,
   findLeafById,
   findLeafByTabId,
+  moveGroupInList,
+  popOutLeafFromGroups,
   removeLeafFromNode,
+  reorderLeafTabsInGroup,
   replaceLeafTab,
   splitLeaf,
   updateSplitRatios,
@@ -298,7 +301,7 @@ export function useTabs(projectRoot: string) {
     setActiveTabId(tabId);
   }, [focusGroup, setActiveGroupIdSync]);
 
-  const splitPane = useCallback((direction: SplitDirection): boolean => {
+  const splitPane = useCallback((direction: SplitDirection, placeBefore = false): boolean => {
     const currentGroups = splitGroupsRef.current;
     const currentGroupId = activeGroupIdRef.current;
     const currentGroup = currentGroupId ? currentGroups.find(g => g.id === currentGroupId) ?? null : null;
@@ -306,14 +309,14 @@ export function useTabs(projectRoot: string) {
     if (!currentGroup) {
       // Create a fresh empty two-pane split group when splitting outside a terminal group
       const firstLeaf = createLeaf(null);
-      const result = splitLeaf(firstLeaf, firstLeaf.id, direction);
+      const result = splitLeaf(firstLeaf, firstLeaf.id, direction, undefined, undefined, placeBefore);
       if (!result) return false;
       splitSeqRef.current += 1;
       const newGroup: SplitGroup = {
         id: createGroup(null).id,
         root: result.root,
         activeLeafId: result.newLeafId,
-        lastSplit: { leafId: result.newLeafId, direction, seq: splitSeqRef.current },
+        lastSplit: { leafId: result.newLeafId, direction, seq: splitSeqRef.current, placeBefore },
       };
       setSplitGroupsSync(prev => [...prev, newGroup]);
       setActiveGroupIdSync(newGroup.id);
@@ -327,7 +330,7 @@ export function useTabs(projectRoot: string) {
     if (!canSplitLeaf(currentGroup.root, targetLeaf.id, direction)) {
       return false;
     }
-    const result = splitLeaf(currentGroup.root, targetLeaf.id, direction);
+    const result = splitLeaf(currentGroup.root, targetLeaf.id, direction, undefined, undefined, placeBefore);
     if (!result) return false;
     splitSeqRef.current += 1;
     const seq = splitSeqRef.current;
@@ -338,7 +341,7 @@ export function useTabs(projectRoot: string) {
               ...g,
               root: result.root,
               activeLeafId: result.newLeafId,
-              lastSplit: { leafId: result.newLeafId, direction, seq },
+              lastSplit: { leafId: result.newLeafId, direction, seq, placeBefore },
             }
           : g
       )
@@ -354,6 +357,35 @@ export function useTabs(projectRoot: string) {
       )
     );
   }, [setSplitGroupsSync]);
+
+  const moveSplitGroup = useCallback((fromGroupId: string, toGroupId: string, after: boolean) => {
+    setSplitGroupsSync(prev => moveGroupInList(prev, fromGroupId, toGroupId, after));
+  }, [setSplitGroupsSync]);
+
+  const moveLeafInGroup = useCallback((groupId: string, fromLeafId: string, toLeafId: string, after: boolean) => {
+    setSplitGroupsSync(prev => {
+      let changed = false;
+      const next = prev.map(g => {
+        if (g.id !== groupId) return g;
+        const updated = reorderLeafTabsInGroup(g, fromLeafId, toLeafId, after);
+        if (!updated) return g;
+        changed = true;
+        return updated;
+      });
+      return changed ? next : prev;
+    });
+  }, [setSplitGroupsSync]);
+
+  const popOutLeaf = useCallback((groupId: string, leafId: string): boolean => {
+    const res = popOutLeafFromGroups(splitGroupsRef.current, groupId, leafId);
+    if (!res) return false;
+    splitGroupsRef.current = res.groups;
+    setSplitGroups(res.groups);
+    const poppedLeaf = collectLeaves(res.poppedGroup.root)[0];
+    setActiveGroupIdSync(res.poppedGroup.id);
+    setActiveTabId(poppedLeaf?.tabId ?? '');
+    return true;
+  }, [setActiveGroupIdSync]);
 
   const closeSplitPane = useCallback((groupId: string, leafId: string): string | null => {
     const groups = splitGroupsRef.current;
@@ -719,6 +751,9 @@ export function useTabs(projectRoot: string) {
     focusTab,
     restoreSplitState,
     updateGroupRatios,
+    moveSplitGroup,
+    moveLeafInGroup,
+    popOutLeaf,
     closeSplitPane,
     placeTabInGroups,
     terminals,

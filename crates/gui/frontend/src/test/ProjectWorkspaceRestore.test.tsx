@@ -203,4 +203,112 @@ describe("ProjectWorkspace split layout, slots, and weights restore", () => {
     expect(collectLeaves(group.root).map((l) => l.tabId)).toEqual([termA.id, null, null, termB.id]);
     expect(capturedPanelProps.initialSplitWeightsMap).toEqual(savedWeights);
   });
+
+  it("restores and re-saves UI plugin tabs inside split groups and standalone groups", async () => {
+    const savedWithPlugins: PersistedTerminal[] = [
+      { id: "old-term", title: "Term A", cwd: "D:/demo", is_opencode: false },
+      {
+        id: "plugin:board",
+        title: "Board",
+        cwd: "D:/demo",
+        is_opencode: false,
+        tab_type: "plugin",
+        plugin_id: "board",
+      },
+      {
+        id: "plugin:metrics",
+        title: "Metrics",
+        cwd: "D:/demo",
+        is_opencode: false,
+        tab_type: "plugin",
+        plugin_id: "metrics",
+      },
+    ];
+    const v2Layout = JSON.stringify({
+      version: 2,
+      activeGroupId: "g-split",
+      groups: [
+        {
+          id: "g-split",
+          activeLeafId: "leaf-plugin",
+          root: {
+            type: "split",
+            id: "sp-1",
+            direction: "horizontal",
+            ratios: [1, 1],
+            children: [
+              { type: "leaf", id: "leaf-term", tabId: "old-term" },
+              { type: "leaf", id: "leaf-plugin", tabId: "plugin:board" },
+            ],
+          },
+        },
+        {
+          id: "g-single",
+          activeLeafId: "leaf-metrics",
+          root: { type: "leaf", id: "leaf-metrics", tabId: "plugin:metrics" },
+        },
+      ],
+    });
+
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "get_cli_tools") return Promise.resolve([]);
+      if (cmd === "get_templates") return Promise.resolve([]);
+      if (cmd === "get_global_env_vars") return Promise.resolve([]);
+      if (cmd === "list_project_files") return Promise.resolve([]);
+      if (cmd === "list_ui_plugins") return Promise.resolve([]);
+      if (cmd === "get_project_terminals") return Promise.resolve(savedWithPlugins);
+      if (cmd === "get_project_layout") return Promise.resolve(v2Layout);
+      if (cmd === "get_project_terminal_slots") return Promise.resolve([]);
+      if (cmd === "get_project_split_weights") return Promise.resolve({});
+      if (cmd === "get_restore_terminals") return Promise.resolve(true);
+      if (cmd === "get_project_agent_history") return Promise.resolve({ items: [], total: 0, has_more: false });
+      return Promise.resolve(null);
+    });
+
+    const { container } = renderWorkspace();
+
+    await waitFor(() => {
+      const restored = capturedPanelProps.terminals as Array<{ id: string; type: string; pluginId?: string }>;
+      expect(restored).toHaveLength(3);
+    });
+
+    const restored = capturedPanelProps.terminals as Array<{ id: string; title: string; type: string; pluginId?: string }>;
+    const board = restored.find((t) => t.id === "plugin:board");
+    const metrics = restored.find((t) => t.id === "plugin:metrics");
+    const term = restored.find((t) => t.type === "terminal")!;
+    expect(board).toMatchObject({ id: "plugin:board", title: "Board", type: "plugin", pluginId: "board" });
+    expect(metrics).toMatchObject({ id: "plugin:metrics", title: "Metrics", type: "plugin", pluginId: "metrics" });
+
+    const group = capturedPanelProps.splitGroup as SplitGroup;
+    expect(collectLeaves(group.root).map((l) => l.tabId)).toEqual([term.id, "plugin:board"]);
+    expect(capturedPanelProps.activeTabId).toBe("plugin:board");
+    expect(container.querySelector('[data-tab-group-id="g-single"]')?.textContent).toContain("Metrics");
+
+    vi.useFakeTimers();
+    const overviewTab = Array.from(container.querySelectorAll(".workspace-tab-item")).find((el) =>
+      el.textContent?.includes("概览")
+    )!;
+    fireEvent.click(overviewTab);
+    await act(async () => {
+      vi.advanceTimersByTime(1100);
+    });
+
+    const saveTermsCall = invokeMock.mock.calls.find((c) => c[0] === "save_project_terminals");
+    expect(saveTermsCall).toBeTruthy();
+    const persisted = (saveTermsCall![1] as { terminals: PersistedTerminal[] }).terminals;
+    expect(persisted.find((p) => p.plugin_id === "board")).toMatchObject({
+      id: "plugin:board",
+      title: "Board",
+      tab_type: "plugin",
+      plugin_id: "board",
+      is_opencode: false,
+    });
+    expect(persisted.find((p) => p.plugin_id === "metrics")).toMatchObject({
+      id: "plugin:metrics",
+      title: "Metrics",
+      tab_type: "plugin",
+      plugin_id: "metrics",
+      is_opencode: false,
+    });
+  });
 });

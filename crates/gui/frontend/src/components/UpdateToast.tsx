@@ -12,7 +12,7 @@ interface Props {
 export default function UpdateToast({ updateInfo, downloadProgress, t, onClose, onSkip, onInstall }: Props) {
 	return (
 		<div style={{
-			position: "fixed", top: "16px", right: "16px", zIndex: 2000,
+			position: "fixed", top: "46px", right: "16px", zIndex: 2000,
 			backgroundColor: "var(--bg-modal)", border: "1px solid var(--border-subtle)",
 			borderRadius: "var(--radius-md, 8px)", padding: "16px 20px",
 			boxShadow: "0 8px 32px rgba(0, 0, 0, 0.3)", width: "340px",

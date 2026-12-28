@@ -27,6 +27,7 @@ export interface SplitGroupLastSplit {
   leafId: string;
   direction: SplitDirection;
   seq: number;
+  placeBefore?: boolean;
 }
 
 export interface SplitGroup {
@@ -151,6 +152,7 @@ export function splitLeaf(
   direction: SplitDirection,
   newLeafId?: string,
   newSplitId?: string,
+  placeBefore = false,
 ): { root: SplitPaneNode; newLeafId: string } | null {
   if (node.type === 'leaf') {
     if (node.id !== targetLeafId) return null;
@@ -160,18 +162,18 @@ export function splitLeaf(
       id: newSplitId ?? makeId('split'),
       direction,
       ratios: [1, 1],
-      children: [node, nextLeaf],
+      children: placeBefore ? [nextLeaf, node] : [node, nextLeaf],
     };
     return { root: branch, newLeafId: nextLeaf.id };
   }
-  const leftRes = splitLeaf(node.children[0], targetLeafId, direction, newLeafId, newSplitId);
+  const leftRes = splitLeaf(node.children[0], targetLeafId, direction, newLeafId, newSplitId, placeBefore);
   if (leftRes) {
     return {
       root: { ...node, children: [leftRes.root, node.children[1]] },
       newLeafId: leftRes.newLeafId,
     };
   }
-  const rightRes = splitLeaf(node.children[1], targetLeafId, direction, newLeafId, newSplitId);
+  const rightRes = splitLeaf(node.children[1], targetLeafId, direction, newLeafId, newSplitId, placeBefore);
   if (rightRes) {
     return {
       root: { ...node, children: [node.children[0], rightRes.root] },
@@ -212,6 +214,124 @@ export function clearTabFromNode(node: SplitPaneNode, tabId: string): SplitPaneN
   const next1 = clearTabFromNode(node.children[1], tabId);
   if (next0 === node.children[0] && next1 === node.children[1]) return node;
   return { ...node, children: [next0, next1] };
+}
+
+function applyLeafTabMap(node: SplitPaneNode, tabMap: Map<string, string | null>): SplitPaneNode {
+  if (node.type === 'leaf') {
+    if (!tabMap.has(node.id)) return node;
+    const nextTabId = tabMap.get(node.id) ?? null;
+    return nextTabId === node.tabId ? node : { ...node, tabId: nextTabId };
+  }
+  const next0 = applyLeafTabMap(node.children[0], tabMap);
+  const next1 = applyLeafTabMap(node.children[1], tabMap);
+  if (next0 === node.children[0] && next1 === node.children[1]) return node;
+  return { ...node, children: [next0, next1] };
+}
+
+/**
+ * Reorder leaf contents within the same split group while preserving the split
+ * tree topology, leaf IDs, and split ratios. Returns null if no change occurs.
+ */
+export function reorderLeafTabsInGroup(
+  group: SplitGroup,
+  fromLeafId: string,
+  toLeafId: string,
+  after: boolean,
+): SplitGroup | null {
+  const leaves = collectLeaves(group.root);
+  const fromIdx = leaves.findIndex(l => l.id === fromLeafId);
+  let toIdx = leaves.findIndex(l => l.id === toLeafId);
+  if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return null;
+  if (toIdx > fromIdx) toIdx -= 1;
+  if (after) toIdx += 1;
+  if (toIdx === fromIdx) return null;
+
+  const entries = leaves.map(l => ({ id: l.id, tabId: l.tabId }));
+  const [moved] = entries.splice(fromIdx, 1);
+  entries.splice(toIdx, 0, moved);
+
+  const tabMap = new Map<string, string | null>();
+  for (let i = 0; i < leaves.length; i++) {
+    tabMap.set(leaves[i].id, entries[i].tabId);
+  }
+  const nextRoot = applyLeafTabMap(group.root, tabMap);
+  if (nextRoot === group.root) return null;
+
+  // Keep focus attached to the same content (tab or empty slot) after reordering.
+  const activeEntryIdx = entries.findIndex(e => e.id === group.activeLeafId);
+  const nextActiveLeafId = activeEntryIdx >= 0 ? leaves[activeEntryIdx].id : group.activeLeafId;
+
+  return {
+    ...group,
+    root: nextRoot,
+    activeLeafId: nextActiveLeafId,
+    lastSplit: null,
+  };
+}
+
+/**
+ * Move a split group before or after another split group without nesting/inserting.
+ */
+export function moveGroupInList(
+  groups: SplitGroup[],
+  fromGroupId: string,
+  toGroupId: string,
+  after: boolean,
+): SplitGroup[] {
+  const fromIdx = groups.findIndex(g => g.id === fromGroupId);
+  let toIdx = groups.findIndex(g => g.id === toGroupId);
+  if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return groups;
+  if (toIdx > fromIdx) toIdx -= 1;
+  if (after) toIdx += 1;
+  if (toIdx === fromIdx) return groups;
+
+  const next = [...groups];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+
+/**
+ * Pop a leaf out of a multi-pane split group into its own standalone single-pane group.
+ * Leaves in the first half (index < count / 2) pop before the group; the rest pop after it.
+ */
+export function popOutLeafFromGroups(
+  groups: SplitGroup[],
+  groupId: string,
+  leafId: string,
+): { groups: SplitGroup[]; poppedGroup: SplitGroup } | null {
+  const groupIdx = groups.findIndex(g => g.id === groupId);
+  if (groupIdx < 0) return null;
+  const group = groups[groupIdx];
+  const leaves = collectLeaves(group.root);
+  if (leaves.length < 2) return null;
+
+  const leafIdx = leaves.findIndex(l => l.id === leafId);
+  if (leafIdx < 0) return null;
+  const targetLeaf = leaves[leafIdx];
+
+  const nextRoot = removeLeafFromNode(group.root, leafId);
+  if (!nextRoot) return null;
+
+  const remainingLeaves = collectLeaves(nextRoot);
+  const fallbackLeaf = remainingLeaves[Math.min(leafIdx, remainingLeaves.length - 1)] ?? remainingLeaves[0];
+  const nextActiveLeafId =
+    group.activeLeafId !== leafId && findLeafById(nextRoot, group.activeLeafId)
+      ? group.activeLeafId
+      : fallbackLeaf.id;
+
+  const updatedGroup: SplitGroup = {
+    ...group,
+    root: nextRoot,
+    activeLeafId: nextActiveLeafId,
+    lastSplit: null,
+  };
+  const poppedGroup = createGroup(targetLeaf.tabId);
+  const popBefore = leafIdx < leaves.length / 2;
+
+  const nextGroups = groups.map((g, i) => (i === groupIdx ? updatedGroup : g));
+  nextGroups.splice(popBefore ? groupIdx : groupIdx + 1, 0, poppedGroup);
+  return { groups: nextGroups, poppedGroup };
 }
 
 export function updateSplitRatios(

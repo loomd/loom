@@ -421,7 +421,8 @@ body.material-frosted .xterm .xterm-rows .xterm-decoration-top {
   font-weight: 400;
   white-space: nowrap;
   user-select: none;
-  transition: background-color 200ms, color 200ms, border-color 200ms;
+  -webkit-app-region: no-drag;
+  transition: background-color 200ms, color 200ms, border-color 200ms, opacity 120ms ease;
 }
 
 .workspace-tab-item:hover,
@@ -471,7 +472,8 @@ body.material-frosted .xterm .xterm-rows .xterm-decoration-top {
   background: var(--bg-surface, rgba(255, 255, 255, 0.04));
   border: none;
   overflow: hidden;
-  transition: background-color 180ms ease;
+  -webkit-app-region: no-drag;
+  transition: background-color 180ms ease, opacity 120ms ease;
 }
 .workspace-tab-group.active {
   background: var(--bg-elevated, rgba(255, 255, 255, 0.06));
@@ -503,11 +505,41 @@ body.material-frosted .xterm .xterm-rows .xterm-decoration-top {
 .workspace-tab-group-item.empty {
   color: inherit;
 }
+.workspace-tab-item.tab-dragging,
+.workspace-tab-group.tab-dragging,
+.workspace-tab-group-item.tab-dragging {
+  opacity: 0.45;
+}
+.titlebar-tabs-scroll.is-tab-dragging,
+.titlebar-tabs-scroll.is-tab-dragging * {
+  cursor: grabbing !important;
+}
+.tab-drop-indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent-purple, #6366f1);
+  pointer-events: none;
+  z-index: 20;
+}
 
 @keyframes split-push-horizontal {
   from {
     opacity: 0;
     transform: translateX(28px) scaleX(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scaleX(1);
+  }
+}
+
+@keyframes split-push-horizontal-reverse {
+  from {
+    opacity: 0;
+    transform: translateX(-28px) scaleX(0.96);
   }
   to {
     opacity: 1;
@@ -526,14 +558,33 @@ body.material-frosted .xterm .xterm-rows .xterm-decoration-top {
   }
 }
 
+@keyframes split-push-vertical-reverse {
+  from {
+    opacity: 0;
+    transform: translateY(-24px) scaleY(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .split-pane-push-horizontal {
     transform-origin: right center;
     animation: split-push-horizontal 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
+  .split-pane-push-horizontal-reverse {
+    transform-origin: left center;
+    animation: split-push-horizontal-reverse 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
   .split-pane-push-vertical {
     transform-origin: center bottom;
     animation: split-push-vertical 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .split-pane-push-vertical-reverse {
+    transform-origin: center top;
+    animation: split-push-vertical-reverse 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 }
 

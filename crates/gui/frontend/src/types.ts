@@ -215,6 +215,8 @@ export interface PersistedTerminal {
   is_opencode?: boolean;
   opencode_session_id?: string;
   initial_command?: string;
+  tab_type?: 'terminal' | 'plugin';
+  plugin_id?: string;
 }
 
 export interface AgentHistoryEntry {

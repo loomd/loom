@@ -1,6 +1,7 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import WindowControlButtons from '../components/WindowControlButtons';
 import { useTabs } from '../hooks/useTabs';
+import { useTabDragReorder } from '../hooks/useTabDragReorder';
 import { useWorkspaceData } from '../hooks/useWorkspaceData';
 import { TerminalPanel } from '../components/TerminalPanel';
 import { SplitButtons } from '../components/LayoutSelector';
@@ -82,10 +83,17 @@ export default function ProjectWorkspace({ project, isVisible, onUnregisterProje
 		tabs, setTabs, activeTabId, setActiveTabId, layoutMode, setLayoutMode,
 		splitGroups, activeGroupId, setActiveGroupId, activeGroup,
 		horizontalCount, verticalCount, canSplitHorizontal, canSplitVertical,
-		splitPane, focusGroup, focusTab, restoreSplitState, updateGroupRatios, closeSplitPane,
+		splitPane, focusGroup, focusTab, restoreSplitState, updateGroupRatios, moveSplitGroup, moveLeafInGroup, popOutLeaf, closeSplitPane,
 		terminals, splittableTabs, showGrid, terminalSlots, handleAddRawTerminal, handleCloseTerminal,
-		handleOpenFile, updateTabDirty, removeTabById, addTab,
+		handleOpenFile, updateTabDirty, removeTabById, addTab, moveTab,
 	} = tabsState;
+	const tabScrollRef = useRef<HTMLDivElement>(null);
+	const tabDrag = useTabDragReorder({
+		containerRef: tabScrollRef,
+		onMoveGroup: moveSplitGroup,
+		onMoveLeafInGroup: moveLeafInGroup,
+		onMoveOtherTab: moveTab,
+	});
 	const isAgentTerminal = useCallback((t: { isOpencode?: boolean; agentType?: AgentType; title?: string; command?: string; initialCommand?: string; args?: string[]; opencodeSessionId?: string }) => {
 		if (t.isOpencode) return true;
 		if (t.agentType === 'traecli') return true;
@@ -207,7 +215,7 @@ const performRestore = useCallback((
   savedSlots: (string | null)[] | null = null,
 ) => {
   if (!list || list.length === 0) return;
-  if (tabsRef.current.some(t => t.type === 'terminal')) {
+  if (tabsRef.current.some(isSplittableTab)) {
     setPendingRestoreTerminals(null);
     setPendingRestoreLayout(null);
     setPendingRestoreSlots(null);
@@ -215,7 +223,23 @@ const performRestore = useCallback((
   }
   const newTabs: ConsoleTab[] = [];
   const idMap = new Map<string, string>();
+  const restoredPluginIds = new Set<string>();
   for (const p of list) {
+    if (p.tab_type === 'plugin' || p.plugin_id) {
+      if (!p.plugin_id) continue;
+      const pluginTabId = `plugin:${p.plugin_id}`;
+      idMap.set(p.id, pluginTabId);
+      if (restoredPluginIds.has(p.plugin_id)) continue;
+      restoredPluginIds.add(p.plugin_id);
+      newTabs.push({
+        id: pluginTabId,
+        title: p.title && p.title.trim() ? p.title : p.plugin_id,
+        type: 'plugin',
+        pluginId: p.plugin_id,
+        cwd: p.cwd || project.root_path,
+      });
+      continue;
+    }
     const newId = crypto.randomUUID();
     idMap.set(p.id, newId);
     let args = p.args ? [...p.args] : undefined;
@@ -322,8 +346,8 @@ const performRestore = useCallback((
   const parsedSplit = parseSplitState(layout, idMap, savedSlots ?? undefined, newTabIds);
 
   setTabs(prev => {
-    const hasExistingTerminals = prev.some(t => t.type === 'terminal');
-    if (hasExistingTerminals) {
+    const hasExistingSplittable = prev.some(isSplittableTab);
+    if (hasExistingSplittable) {
       return prev;
     }
     return [...prev, ...newTabs];
@@ -342,7 +366,7 @@ const performRestore = useCallback((
   setPendingRestoreTerminals(null);
   setPendingRestoreLayout(null);
   setPendingRestoreSlots(null);
-}, [setTabs, restoreSplitState, toast, t]);
+}, [setTabs, restoreSplitState, toast, t, project.root_path]);
 
 const performRestoreRef = React.useRef(performRestore);
 useEffect(() => {
@@ -410,7 +434,19 @@ useEffect(() => {
   if (!restoreReady || pendingRestoreTerminals !== null) return;
 
   const timer = setTimeout(() => {
-    const list: PersistedTerminal[] = terminals.map(t => {
+    const list: PersistedTerminal[] = splittableTabs.flatMap<PersistedTerminal>(t => {
+      if (t.type === 'plugin') {
+        if (!t.pluginId) return [];
+        return [{
+          id: t.id,
+          title: t.title,
+          cwd: t.cwd,
+          is_opencode: false,
+          tab_type: 'plugin' as const,
+          plugin_id: t.pluginId,
+        }];
+      }
+
       const isAgent = isAgentTerminal(t);
       const agentSessionId = isAgent
         ? (agentStateMap[t.id]?.session_id || t.opencodeSessionId || undefined)
@@ -459,7 +495,7 @@ useEffect(() => {
         }
       }
 
-      return {
+      return [{
         id: t.id,
         title: t.title,
         cwd: t.cwd,
@@ -469,7 +505,7 @@ useEffect(() => {
         is_opencode: isAgent,
         opencode_session_id: agentSessionId,
         initial_command: initCmd,
-      };
+      }];
     });
 
     const hasGroupsToSave = splitGroups.length > 0;
@@ -495,7 +531,7 @@ useEffect(() => {
     });
   }, 1000);
   return () => clearTimeout(timer);
-}, [restoreReady, terminals, agentStateMap, project.id, pendingRestoreTerminals, splitGroups, activeGroupId, isAgentTerminal]);
+}, [restoreReady, splittableTabs, agentStateMap, project.id, pendingRestoreTerminals, splitGroups, activeGroupId, isAgentTerminal]);
 
 const handleAddTerminal = useCallback((targetSlotIndex?: number, targetLeafId?: string) => {
   handleAddRawTerminal(false, undefined, targetSlotIndex, targetLeafId);
@@ -876,11 +912,18 @@ const closeActiveByShortcut = useCallback(() => {
             verticalCount={verticalCount}
           />
         </div>
-        <div data-tauri-drag-region onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY; }}
-          style={{ display: 'flex', alignItems: 'center', gap: '4px', overflowX: 'auto', flex: 1, scrollbarWidth: 'none', msOverflowStyle: 'none' }} className="titlebar-tabs-scroll"
+        <div ref={tabScrollRef} data-tauri-drag-region onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY; }}
+          style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '4px', overflowX: 'auto', flex: 1, scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+          className={`titlebar-tabs-scroll${tabDrag.isDragging ? ' is-tab-dragging' : ''}`}
         >
           <button
-            onClick={() => openSpawnPanel()}
+            onClick={(e) => {
+              if (e.ctrlKey || e.metaKey) {
+                handleAddTerminal();
+              } else {
+                openSpawnPanel();
+              }
+            }}
             title={t('proj.btn.spawn')}
             style={{
               flexShrink: 0,
@@ -913,8 +956,11 @@ const closeActiveByShortcut = useCallback(() => {
                 return (
                   <div
                     key={group.id}
-                    onClick={() => focusGroup(group.id, leaf.id)}
-                    className={`workspace-tab-item ${isGroupActive ? 'active' : ''}`}
+                    data-tab-group-id={group.id}
+                    onMouseDown={(e) => { if (e.button === 0) e.stopPropagation(); }}
+                    onPointerDown={(e) => tabDrag.startGroupDrag(e, group.id, leaf.id, false)}
+                    onClick={(e) => { if (tabDrag.consumeSuppressedClick() || e.ctrlKey || e.metaKey) return; focusGroup(group.id, leaf.id); }}
+                    className={`workspace-tab-item ${isGroupActive ? 'active' : ''}${tabDrag.isGroupDragging(group.id) ? ' tab-dragging' : ''}`}
                     style={{ gap: '2px', padding: '4px 6px', cursor: 'pointer' }}
                   >
                     <span>{t('proj.layout.emptyPane')}</span>
@@ -934,8 +980,11 @@ const closeActiveByShortcut = useCallback(() => {
               return (
                 <div
                   key={group.id}
-                  onClick={() => focusGroup(group.id, leaf.id)}
-                  className={`workspace-tab-item ${isGroupActive ? 'active' : ''}`}
+                  data-tab-group-id={group.id}
+                  onMouseDown={(e) => { if (e.button === 0) e.stopPropagation(); }}
+                  onPointerDown={(e) => tabDrag.startGroupDrag(e, group.id, leaf.id, false)}
+                  onClick={(e) => { if (tabDrag.consumeSuppressedClick() || e.ctrlKey || e.metaKey) return; focusGroup(group.id, leaf.id); }}
+                  className={`workspace-tab-item ${isGroupActive ? 'active' : ''}${tabDrag.isGroupDragging(group.id) ? ' tab-dragging' : ''}`}
                   style={{ gap: '0px', padding: '4px 4px', cursor: 'pointer' }}
                 >
                   {tab.type === 'plugin' && (
@@ -968,7 +1017,8 @@ const closeActiveByShortcut = useCallback(() => {
               <div
                 key={group.id}
                 data-testid={`tab-group-${group.id}`}
-                className={`workspace-tab-group${isGroupActive ? ' active' : ''}`}
+                data-tab-group-id={group.id}
+                className={`workspace-tab-group${isGroupActive ? ' active' : ''}${tabDrag.isGroupDragging(group.id) ? ' tab-dragging' : ''}`}
               >
                 {leaves.map(leaf => {
                   const tab = leaf.tabId ? tabs.find(tb => tb.id === leaf.tabId) : undefined;
@@ -978,8 +1028,18 @@ const closeActiveByShortcut = useCallback(() => {
                       <div
                         key={leaf.id}
                         data-testid={`tab-group-empty-${leaf.id}`}
-                        onClick={() => focusGroup(group.id, leaf.id)}
-                        className={`workspace-tab-group-item empty${isLeafActive ? ' active' : ''}`}
+                        data-tab-leaf-id={leaf.id}
+                        onMouseDown={(e) => { if (e.button === 0) e.stopPropagation(); }}
+                        onPointerDown={(e) => tabDrag.startGroupDrag(e, group.id, leaf.id, true)}
+                        onClick={(e) => {
+                          if (tabDrag.consumeSuppressedClick()) return;
+                          if (e.ctrlKey || e.metaKey) {
+                            popOutLeaf(group.id, leaf.id);
+                            return;
+                          }
+                          focusGroup(group.id, leaf.id);
+                        }}
+                        className={`workspace-tab-group-item empty${isLeafActive ? ' active' : ''}${tabDrag.isLeafDragging(group.id, leaf.id) ? ' tab-dragging' : ''}`}
                         title={t('term.newTerminal')}
                       >
                         <span style={{ lineHeight: 1.3, display: 'inline-block', transform: 'translateY(-0.06em)' }}>{t('proj.layout.emptyPane')}</span>
@@ -999,8 +1059,18 @@ const closeActiveByShortcut = useCallback(() => {
                   return (
                     <div
                       key={leaf.id}
-                      onClick={() => focusGroup(group.id, leaf.id)}
-                      className={`workspace-tab-group-item${isLeafActive ? ' active' : ''}`}
+                      data-tab-leaf-id={leaf.id}
+                      onMouseDown={(e) => { if (e.button === 0) e.stopPropagation(); }}
+                      onPointerDown={(e) => tabDrag.startGroupDrag(e, group.id, leaf.id, true)}
+                      onClick={(e) => {
+                        if (tabDrag.consumeSuppressedClick()) return;
+                        if (e.ctrlKey || e.metaKey) {
+                          popOutLeaf(group.id, leaf.id);
+                          return;
+                        }
+                        focusGroup(group.id, leaf.id);
+                      }}
+                      className={`workspace-tab-group-item${isLeafActive ? ' active' : ''}${tabDrag.isLeafDragging(group.id, leaf.id) ? ' tab-dragging' : ''}`}
                     >
                       {tab.type === 'plugin' && (
                         <UiPluginIcon size={12} style={{ opacity: 0.85, flexShrink: 0 }} />
@@ -1034,8 +1104,11 @@ const closeActiveByShortcut = useCallback(() => {
             const isActive = !activeGroup && !showGrid && tab.id === activeTabId;
             return (
               <div key={tab.id}
-                onClick={() => focusTab(tab.id)}
-                className={`workspace-tab-item ${isActive ? 'active' : ''}`}
+                data-tab-other-id={tab.id}
+                onMouseDown={(e) => { if (e.button === 0) e.stopPropagation(); }}
+                onPointerDown={(e) => tabDrag.startOtherDrag(e, tab.id)}
+                onClick={(e) => { if (tabDrag.consumeSuppressedClick() || e.ctrlKey || e.metaKey) return; focusTab(tab.id); }}
+                className={`workspace-tab-item ${isActive ? 'active' : ''}${tabDrag.isOtherDragging(tab.id) ? ' tab-dragging' : ''}`}
                 style={{ gap: '0px', padding: '4px 4px', cursor: 'pointer' }}>
                 {tab.type === 'editor' && <span style={{ fontSize: '0.8rem', opacity: 0.8 }}>📄</span>}
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', lineHeight: 1.3, transform: 'translateY(-0.06em)', maxWidth: tab.type === 'editor' ? '60px' : 'none' }}>
@@ -1049,6 +1122,13 @@ const closeActiveByShortcut = useCallback(() => {
               </div>
             );
           })}
+          {tabDrag.indicatorLeft !== null && (
+            <div
+              className="tab-drop-indicator"
+              data-testid="tab-drop-indicator"
+              style={{ left: `${tabDrag.indicatorLeft}px` }}
+            />
+          )}
         </div>
         <div data-tauri-drag-region onDoubleClick={() => { document.querySelector('.titlebar-tabs-scroll')?.scrollTo({ left: 0, behavior: 'smooth' }); }}
           style={{ width: '24px', flexShrink: 0, alignSelf: 'stretch', cursor: 'grab' }} title={t('proj.tab.dragResetTip')} />
@@ -1569,13 +1649,25 @@ const closeActiveByShortcut = useCallback(() => {
           splitGroup={activeGroup}
           onPaneFocusLeaf={(gid, lid) => focusGroup(gid, lid)}
           onSplitRatioChange={updateGroupRatios}
-          onAddTerminalToLeaf={(leafId) => openSpawnPanel(leafId)}
+          onAddTerminalToLeaf={(leafId, direct) => {
+            if (direct) {
+              handleAddTerminal(undefined, leafId);
+            } else {
+              openSpawnPanel(leafId);
+            }
+          }}
           onCloseSplitLeaf={(gid, lid) => closeSplitPane(gid, lid)}
           isVisible={isVisible}
           theme={theme}
           fontSize={fontSize}
           fontFamily={fontFamily}
-          onAddTerminal={() => openSpawnPanel()}
+          onAddTerminal={(slotIdx, direct) => {
+            if (direct) {
+              handleAddTerminal(slotIdx);
+            } else {
+              openSpawnPanel();
+            }
+          }}
           onPaneFocus={focusTab}
           projectId={project.id}
           initialSplitWeightsMap={splitWeightsMap}

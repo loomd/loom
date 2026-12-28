@@ -591,6 +591,8 @@ fn test_current_state_persistence() {
             is_opencode: false,
             opencode_session_id: None,
             initial_command: None,
+            tab_type: None,
+            plugin_id: None,
         };
 
         let t2 = PersistedTerminal {
@@ -603,10 +605,26 @@ fn test_current_state_persistence() {
             is_opencode: true,
             opencode_session_id: Some("ses_abc456".to_string()),
             initial_command: None,
+            tab_type: None,
+            plugin_id: None,
         };
 
-        // Save terminals, layout, terminal slots, and split weights
-        save_project_terminals(proj_id, vec![t1.clone(), t2.clone()]).unwrap();
+        let t3 = PersistedTerminal {
+            id: "plugin:my-panel".to_string(),
+            title: "My Panel".to_string(),
+            cwd: "/path/to/project".to_string(),
+            command: None,
+            args: None,
+            env: None,
+            is_opencode: false,
+            opencode_session_id: None,
+            initial_command: None,
+            tab_type: Some("plugin".to_string()),
+            plugin_id: Some("my-panel".to_string()),
+        };
+
+        // Save terminals (including plugin tabs), layout, terminal slots, and split weights
+        save_project_terminals(proj_id, vec![t1.clone(), t2.clone(), t3.clone()]).unwrap();
         save_project_layout(proj_id, Some("2x1".to_string())).unwrap();
         save_project_terminal_slots(
             proj_id,
@@ -633,10 +651,12 @@ fn test_current_state_persistence() {
 
         // Read terminals, layout, slots, and weights
         let loaded = get_project_terminals(proj_id);
-        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded.len(), 3);
         assert_eq!(loaded[0].id, "term_1");
         assert_eq!(loaded[1].opencode_session_id, Some("ses_abc456".to_string()));
         assert!(loaded[1].is_opencode);
+        assert_eq!(loaded[2].tab_type, Some("plugin".to_string()));
+        assert_eq!(loaded[2].plugin_id, Some("my-panel".to_string()));
         assert_eq!(get_project_layout(proj_id), Some("2x1".to_string()));
         assert_eq!(
             get_project_terminal_slots(proj_id),

@@ -25,8 +25,8 @@ interface TerminalPanelProps {
   theme?: 'day' | 'gray';
   fontSize?: string | number;
   fontFamily?: string;
-  onAddTerminal?: (targetSlotIndex?: number) => void;
-  onAddTerminalToLeaf?: (leafId: string) => void;
+  onAddTerminal?: (targetSlotIndex?: number, direct?: boolean) => void;
+  onAddTerminalToLeaf?: (leafId: string, direct?: boolean) => void;
   onCloseSplitLeaf?: (groupId: string, leafId: string) => void;
   onPaneFocus?: (tabId: string) => void;
   onPaneFocusLeaf?: (groupId: string, leafId: string, tabId: string | null) => void;
@@ -306,8 +306,8 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
       const animClass =
         isSplitAnimActive && isSlotted && leaf && splitGroup?.lastSplit?.leafId === leaf.leafId
           ? (splitGroup.lastSplit.direction === 'horizontal'
-              ? 'split-pane-push-horizontal'
-              : 'split-pane-push-vertical')
+              ? (splitGroup.lastSplit.placeBefore ? 'split-pane-push-horizontal-reverse' : 'split-pane-push-horizontal')
+              : (splitGroup.lastSplit.placeBefore ? 'split-pane-push-vertical-reverse' : 'split-pane-push-vertical'))
           : '';
       const paneStateClass = isMultiPane && isSlotted
         ? `split-tree-pane multi ${isTabFocused ? 'focused' : 'unfocused'}`
@@ -364,8 +364,8 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
             const isNew = isSplitAnimActive && splitGroup.lastSplit?.leafId === leaf.leafId;
             const animClass = isNew
               ? (splitGroup.lastSplit!.direction === 'horizontal'
-                  ? 'split-pane-push-horizontal'
-                  : 'split-pane-push-vertical')
+                  ? (splitGroup.lastSplit!.placeBefore ? 'split-pane-push-horizontal-reverse' : 'split-pane-push-horizontal')
+                  : (splitGroup.lastSplit!.placeBefore ? 'split-pane-push-vertical-reverse' : 'split-pane-push-vertical'))
               : '';
             const pad = getLeafPadding(leaf);
             return (
@@ -395,10 +395,15 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
                     <button
                       type="button"
                       className="split-empty-new-btn"
+                      title={t('term.newTerminalTip')}
                       onClick={(e) => {
                         e.stopPropagation();
                         onPaneFocusLeaf?.(splitGroup.id, leaf.leafId, null);
-                        onAddTerminalToLeaf?.(leaf.leafId);
+                        if (e.ctrlKey || e.metaKey) {
+                          onAddTerminalToLeaf?.(leaf.leafId, true);
+                        } else {
+                          onAddTerminalToLeaf?.(leaf.leafId);
+                        }
                       }}
                     >
                       {t('term.newTerminal')}
@@ -688,7 +693,14 @@ export function TerminalPanel({ terminals, terminalSlots, activeTabId, layoutMod
             }}
           >
             <button
-              onClick={() => onAddTerminal?.(slotIdx)}
+              title={t('term.newTerminalTip')}
+              onClick={(e) => {
+                if (e.ctrlKey || e.metaKey) {
+                  onAddTerminal?.(slotIdx, true);
+                } else {
+                  onAddTerminal?.(slotIdx);
+                }
+              }}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
