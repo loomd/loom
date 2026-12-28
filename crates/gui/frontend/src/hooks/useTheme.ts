@@ -58,10 +58,10 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 	}, [t]);
 	const [theme, setThemeState] = useState<"day" | "gray">("gray");
 	const [windowMaterial, setWindowMaterialState] = useState<WindowMaterial>("acrylic");
-	const [windowOpacity, setWindowOpacityState] = useState<number>(60);
+	const [windowOpacity, setWindowOpacityState] = useState<number>(88);
 	const themeRef = useRef<"day" | "gray">("gray");
 	const materialRef = useRef<WindowMaterial>("off");
-	const opacityRef = useRef<number>(60);
+	const opacityRef = useRef<number>(88);
 	const opacityDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [fontFamily, setFontFamilyState] = useState("HarmonyOS Sans SC");
 	const [fontSize, setFontSizeState] = useState("16px");

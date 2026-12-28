@@ -301,7 +301,7 @@ pub fn default_window_material() -> String {
 }
 
 pub fn default_window_opacity() -> u8 {
-    60
+    88
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

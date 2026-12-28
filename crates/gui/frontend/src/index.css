@@ -263,14 +263,14 @@ body.material-frosted {
   --terminal-bg: transparent;
 }
 body.material-frosted #root {
-  background: rgba(14, 16, 20, var(--glass-opacity, 0.60));
+  background: rgba(14, 16, 20, var(--glass-opacity, 0.88));
   transition: background-color 200ms var(--ease-spring);
 }
 body.material-frosted.theme-gray #root {
-  background: rgba(35, 37, 40, var(--glass-opacity, 0.60));
+  background: rgba(35, 37, 40, var(--glass-opacity, 0.88));
 }
 body.material-frosted.theme-day #root {
-  background: rgba(244, 245, 248, var(--glass-opacity, 0.60));
+  background: rgba(244, 245, 248, var(--glass-opacity, 0.88));
 }
 body.material-frosted.theme-day {
   --bg-sidebar: rgba(15, 23, 42, 0.04);

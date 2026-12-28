@@ -188,7 +188,7 @@ export default function GeneralSettingsTab({
 	theme,
 	onThemeChange,
 	windowMaterial = "acrylic",
-	windowOpacity = 60,
+	windowOpacity = 88,
 	onWindowMaterialChange,
 	onWindowOpacityChange,
 	projectColumnAlign,
