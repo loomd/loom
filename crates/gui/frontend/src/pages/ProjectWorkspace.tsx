@@ -3,7 +3,7 @@ import WindowControlButtons from '../components/WindowControlButtons';
 import { useTabs } from '../hooks/useTabs';
 import { useWorkspaceData } from '../hooks/useWorkspaceData';
 import { TerminalPanel } from '../components/TerminalPanel';
-import { LayoutSelector } from '../components/LayoutSelector';
+import { SplitButtons } from '../components/LayoutSelector';
 import { FileExplorerPanel } from '../components/FileExplorerPanel';
 import { GitStatusBar } from '../components/GitStatusBar';
 import { useToast } from '../ToastContext';
@@ -36,8 +36,14 @@ import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buil
 import { syncProjectShells, useProjectCompositeStates } from '../hooks/useProjectCompositeStates';
 import type { CompositeState } from '../hooks/useProjectCompositeStates';
 import type { Project, AgentStateInfo, PersistedTerminal, AgentHistoryEntry, UiPluginView } from '../types';
-import type { ConsoleTab, GridLayout, SplitWeights } from '../hooks/useTabs';
-import { gridCellCount, isSplittableTab } from '../hooks/useTabs';
+import type { ConsoleTab, SplitWeights } from '../hooks/useTabs';
+import { isSplittableTab } from '../hooks/useTabs';
+import {
+  collectLeaves,
+  createGroup,
+  parseSplitState,
+  serializeSplitState,
+} from '../splitTree';
 const FileEditor = React.lazy(() => import('../components/FileEditor').then(m => ({ default: m.FileEditor })));
 
 interface Props {
@@ -73,9 +79,12 @@ export default function ProjectWorkspace({ project, isVisible, onUnregisterProje
 
 	const tabsState = useTabs(project.root_path);
 	const {
-		tabs, setTabs, activeTabId, setActiveTabId, layoutMode, setLayoutMode, setTerminalSlots,
+		tabs, setTabs, activeTabId, setActiveTabId, layoutMode, setLayoutMode,
+		splitGroups, activeGroupId, setActiveGroupId, activeGroup,
+		horizontalCount, verticalCount, canSplitHorizontal, canSplitVertical,
+		splitPane, focusGroup, focusTab, restoreSplitState, updateGroupRatios, closeSplitPane,
 		terminals, splittableTabs, showGrid, terminalSlots, handleAddRawTerminal, handleCloseTerminal,
-		handleOpenFile, updateTabDirty, removeTabById, moveTab, addTab,
+		handleOpenFile, updateTabDirty, removeTabById, addTab,
 	} = tabsState;
 	const isAgentTerminal = useCallback((t: { isOpencode?: boolean; agentType?: AgentType; title?: string; command?: string; initialCommand?: string; args?: string[]; opencodeSessionId?: string }) => {
 		if (t.isOpencode) return true;
@@ -111,24 +120,14 @@ export default function ProjectWorkspace({ project, isVisible, onUnregisterProje
 	}, []);
 
 	const opencodeTerms = useMemo(() => terminals.filter(t => isAgentTerminal(t)), [terminals, isAgentTerminal]);
-const [pendingGridMode, setPendingGridMode] = useState<GridLayout | null>(null);
-const [dragTabId, setDragTabId] = useState<string | null>(null);
 const [pendingRestoreTerminals, setPendingRestoreTerminals] = useState<PersistedTerminal[] | null>(null);
-const [pendingRestoreLayout, setPendingRestoreLayout] = useState<GridLayout | null>(null);
+const [pendingRestoreLayout, setPendingRestoreLayout] = useState<string | null>(null);
 const [pendingRestoreSlots, setPendingRestoreSlots] = useState<(string | null)[] | null>(null);
 const [splitWeightsMap, setSplitWeightsMap] = useState<Record<string, SplitWeights>>({});
-const pendingGridSlotsRef = useRef<(string | null)[]>([]);
 const tabsRef = useRef(tabs);
 useEffect(() => {
   tabsRef.current = tabs;
 }, [tabs]);
-useEffect(() => {
-  if (layoutMode !== null) {
-    pendingGridSlotsRef.current = terminalSlots;
-  } else if (pendingGridMode === null) {
-    pendingGridSlotsRef.current = [];
-  }
-}, [layoutMode, terminalSlots, pendingGridMode]);
 const handleSplitWeightsChange = useCallback((nextWeights: Record<string, SplitWeights>) => {
   setSplitWeightsMap(nextWeights);
   saveProjectSplitWeights(project.id, nextWeights).catch((e) => {
@@ -136,7 +135,6 @@ const handleSplitWeightsChange = useCallback((nextWeights: Record<string, SplitW
   });
 }, [project.id]);
 const [restoreReady, setRestoreReady] = useState(false);
-const gridCount = layoutMode ? gridCellCount(layoutMode) : 0;
 
 // ─── Agent 历史会话 ────────────────────────────────────────
 const HISTORY_PAGE_SIZE = 20;
@@ -204,7 +202,7 @@ useEffect(() => {
 
 const performRestore = useCallback((
   list: PersistedTerminal[],
-  layout: GridLayout | null = null,
+  layout: string | null = null,
   notify = true,
   savedSlots: (string | null)[] | null = null,
 ) => {
@@ -320,18 +318,9 @@ const performRestore = useCallback((
       initialCommand,
     });
   }
-  let initialSlots: (string | null)[] | undefined;
-  if (layout) {
-    const cellCount = gridCellCount(layout);
-    const mappedFromSaved =
-      savedSlots && savedSlots.length === cellCount
-        ? savedSlots.map(id => (id ? idMap.get(id) ?? null : null))
-        : null;
-    const hasValidSavedSlot = mappedFromSaved?.some(id => id !== null) ?? false;
-    initialSlots = hasValidSavedSlot
-      ? mappedFromSaved!
-      : Array.from({ length: cellCount }, (_, i) => newTabs[i]?.id ?? null);
-  }
+  const newTabIds = newTabs.map(t => t.id);
+  const parsedSplit = parseSplitState(layout, idMap, savedSlots ?? undefined, newTabIds);
+
   setTabs(prev => {
     const hasExistingTerminals = prev.some(t => t.type === 'terminal');
     if (hasExistingTerminals) {
@@ -339,23 +328,21 @@ const performRestore = useCallback((
     }
     return [...prev, ...newTabs];
   });
-  const firstVisibleSlotId = initialSlots?.find((id): id is string => id !== null) ?? null;
-  if (firstVisibleSlotId) {
-    setActiveTabId(firstVisibleSlotId);
-  } else if (newTabs.length > 0) {
-    setActiveTabId(newTabs[0].id);
+
+  if (parsedSplit && parsedSplit.groups.length > 0) {
+    restoreSplitState(parsedSplit.groups, parsedSplit.activeGroupId);
+  } else {
+    const fallbackGroups = newTabs.map(t => createGroup(t.id));
+    restoreSplitState(fallbackGroups, fallbackGroups[0]?.id ?? null);
   }
-  if (layout && initialSlots) {
-    pendingGridSlotsRef.current = initialSlots;
-    setLayoutMode(layout, initialSlots);
-  }
+
   if (notify) {
     toast.success(t('proj.restore.toast.success', { count: newTabs.length }));
   }
   setPendingRestoreTerminals(null);
   setPendingRestoreLayout(null);
   setPendingRestoreSlots(null);
-}, [setTabs, setActiveTabId, setLayoutMode, toast, t]);
+}, [setTabs, restoreSplitState, toast, t]);
 
 const performRestoreRef = React.useRef(performRestore);
 useEffect(() => {
@@ -380,7 +367,7 @@ useEffect(() => {
       setRestoreReady(true);
       return;
     }
-    const layout = (savedLayout as GridLayout | null) || null;
+    const layout = typeof savedLayout === 'string' && savedLayout.trim() ? savedLayout : null;
     const slots = Array.isArray(savedSlots) && savedSlots.length > 0 ? savedSlots : null;
     if (autoRestore) {
       performRestoreRef.current(saved, layout, false, slots);
@@ -485,14 +472,11 @@ useEffect(() => {
       };
     });
 
-    const effectiveLayout = layoutMode ?? pendingGridMode ?? null;
-    const rawSlots = layoutMode ? terminalSlots : (pendingGridMode ? pendingGridSlotsRef.current : []);
-    const activeIdSet = new Set(terminals.map(t => t.id));
-    const normalizedSlots = effectiveLayout && rawSlots.length > 0
-      ? rawSlots.map(id => (id && activeIdSet.has(id) ? id : null))
-      : [];
-    const layoutToSave = list.length > 0 ? effectiveLayout : null;
-    const slotsToSave = list.length > 0 && layoutToSave ? normalizedSlots : [];
+    const hasGroupsToSave = splitGroups.length > 0;
+    const layoutToSave = hasGroupsToSave
+      ? serializeSplitState(splitGroups, activeGroupId)
+      : null;
+    const slotsToSave: (string | null)[] = [];
 
     const currentSnapshot = JSON.stringify({ list, layoutToSave, slotsToSave });
     if (lastSavedJsonRef.current === currentSnapshot) {
@@ -511,23 +495,16 @@ useEffect(() => {
     });
   }, 1000);
   return () => clearTimeout(timer);
-}, [restoreReady, terminals, agentStateMap, project.id, pendingRestoreTerminals, layoutMode, pendingGridMode, terminalSlots, isAgentTerminal]);
+}, [restoreReady, terminals, agentStateMap, project.id, pendingRestoreTerminals, splitGroups, activeGroupId, isAgentTerminal]);
 
-const handleAddTerminal = useCallback((targetSlotIndex?: number) => {
-  const isFull = layoutMode ? (terminalSlots.length === gridCount && terminalSlots.every(id => id !== null && terminals.some(t => t.id === id))) : false;
-  if (showGrid && layoutMode && (targetSlotIndex !== undefined || !isFull)) {
-    handleAddRawTerminal(true, undefined, targetSlotIndex);
-    return;
-  }
-  if (showGrid && layoutMode) setPendingGridMode(layoutMode);
-  handleAddRawTerminal(false, undefined, targetSlotIndex);
-}, [showGrid, layoutMode, gridCount, terminalSlots, terminals, handleAddRawTerminal, setPendingGridMode]);
+const handleAddTerminal = useCallback((targetSlotIndex?: number, targetLeafId?: string) => {
+  handleAddRawTerminal(false, undefined, targetSlotIndex, targetLeafId);
+}, [handleAddRawTerminal]);
 
 const handleAddModelConfig = useCallback(() => {
   const existingTab = tabs.find(t => t.type === 'model-config');
   if (existingTab) {
-    if (showGrid && layoutMode) setPendingGridMode(layoutMode);
-    setLayoutMode(null);
+    setActiveGroupId(null);
     setActiveTabId(existingTab.id);
     return;
   }
@@ -538,17 +515,15 @@ const handleAddModelConfig = useCallback(() => {
     type: 'model-config' as const,
     cwd: project.root_path
   };
-  if (showGrid && layoutMode) setPendingGridMode(layoutMode);
-  setLayoutMode(null);
+  setActiveGroupId(null);
   addTab(newTab);
   setActiveTabId(tabId);
-}, [tabs, showGrid, layoutMode, setPendingGridMode, setLayoutMode, addTab, setActiveTabId, project.root_path, t]);
+}, [tabs, setActiveGroupId, addTab, setActiveTabId, project.root_path, t]);
 
 const handleAddAgentsSkills = useCallback(() => {
   const existingTab = tabs.find(t => t.type === 'agents-skills');
   if (existingTab) {
-    if (showGrid && layoutMode) setPendingGridMode(layoutMode);
-    setLayoutMode(null);
+    setActiveGroupId(null);
     setActiveTabId(existingTab.id);
     return;
   }
@@ -559,46 +534,15 @@ const handleAddAgentsSkills = useCallback(() => {
     type: 'agents-skills' as const,
     cwd: project.root_path
   };
-  if (showGrid && layoutMode) setPendingGridMode(layoutMode);
-  setLayoutMode(null);
+  setActiveGroupId(null);
   addTab(newTab);
   setActiveTabId(tabId);
-}, [tabs, showGrid, layoutMode, setPendingGridMode, setLayoutMode, addTab, setActiveTabId, project.root_path, t]);
+}, [tabs, setActiveGroupId, addTab, setActiveTabId, project.root_path, t]);
 
-const handleAddPlugin = useCallback((plugin: UiPluginView, targetSlotIndex?: number) => {
+const handleAddPlugin = useCallback((plugin: UiPluginView, targetSlotIndex?: number, targetLeafId?: string) => {
   const existingTab = tabs.find(t => t.type === 'plugin' && t.pluginId === plugin.id);
-  const isFull = layoutMode
-    ? (terminalSlots.length === gridCount && terminalSlots.every(id => id !== null && splittableTabs.some(t => t.id === id)))
-    : false;
   if (existingTab) {
-    if (showGrid && layoutMode) {
-      if (terminalSlots.includes(existingTab.id)) {
-        setActiveTabId(existingTab.id);
-        return;
-      }
-      if (targetSlotIndex !== undefined && targetSlotIndex >= 0 && targetSlotIndex < gridCount) {
-        setTerminalSlots(prev => {
-          const next = Array.from({ length: gridCount }, (_, i) => prev[i] ?? null);
-          next[targetSlotIndex] = existingTab.id;
-          return next;
-        });
-        setActiveTabId(existingTab.id);
-        return;
-      }
-      if (!isFull) {
-        setTerminalSlots(prev => {
-          const next = Array.from({ length: gridCount }, (_, i) => prev[i] ?? null);
-          const emptyIdx = next.findIndex(id => id === null || !splittableTabs.some(t => t.id === id));
-          if (emptyIdx !== -1) next[emptyIdx] = existingTab.id;
-          return next;
-        });
-        setActiveTabId(existingTab.id);
-        return;
-      }
-      setPendingGridMode(layoutMode);
-      setLayoutMode(null);
-    }
-    setActiveTabId(existingTab.id);
+    focusTab(existingTab.id);
     return;
   }
   const tabId = `plugin:${plugin.id}`;
@@ -609,16 +553,9 @@ const handleAddPlugin = useCallback((plugin: UiPluginView, targetSlotIndex?: num
     pluginId: plugin.id,
     cwd: project.root_path,
   };
-  if (showGrid && layoutMode && (targetSlotIndex !== undefined || !isFull)) {
-    addTab(newTab, targetSlotIndex);
-    setActiveTabId(tabId);
-    return;
-  }
-  if (showGrid && layoutMode) setPendingGridMode(layoutMode);
-  setLayoutMode(null);
-  addTab(newTab);
+  addTab(newTab, targetSlotIndex, targetLeafId);
   setActiveTabId(tabId);
-}, [tabs, showGrid, layoutMode, gridCount, terminalSlots, splittableTabs, setTerminalSlots, setPendingGridMode, setLayoutMode, addTab, setActiveTabId, project.root_path]);
+}, [tabs, focusTab, addTab, setActiveTabId, project.root_path]);
 
 const [uiPlugins, setUiPlugins] = useState<UiPluginView[]>([]);
 
@@ -652,38 +589,16 @@ const visibleUiPlugins = useMemo(
     uiPlugins.filter((plugin) => (plugin.projectIds ?? []).includes(project.id)),
   [uiPlugins, project.id],
 );
-const openSpawnPanel = (targetSlotIndex?: number) => window.dispatchEvent(new CustomEvent("loom-open-spawn", { detail: { targetSlotIndex } }));
+const openSpawnPanel = (targetLeafId?: string) =>
+  window.dispatchEvent(new CustomEvent("loom-open-spawn", { detail: { targetLeafId } }));
 
-const maybeRestoreGrid = useCallback((closedId: string, nextActive: string | null) => {
-  if (nextActive === null || layoutMode !== null || !pendingGridMode) return;
-  const remaining = splittableTabs.filter(t => t.id !== closedId);
-  const idx = remaining.findIndex(t => t.id === nextActive);
-  if (idx >= 0 && idx < gridCellCount(pendingGridMode)) {
-    const savedSlots = pendingGridSlotsRef.current.length > 0
-      ? pendingGridSlotsRef.current.map(id => (id === closedId ? null : id))
-      : undefined;
-    setLayoutMode(pendingGridMode, savedSlots);
-    setPendingGridMode(null);
-  }
-}, [layoutMode, pendingGridMode, splittableTabs, setLayoutMode, setPendingGridMode]);
-const handleRestoreGrid = useCallback(() => {
-  if (!pendingGridMode) return;
-  const targetMode = pendingGridMode;
-  const savedSlots = pendingGridSlotsRef.current.length > 0 ? pendingGridSlotsRef.current : undefined;
-  setPendingGridMode(null);
-  setLayoutMode(targetMode, savedSlots);
-  if (splittableTabs.length > 0 && !splittableTabs.some(t => t.id === activeTabId)) {
-    setActiveTabId(splittableTabs[0].id);
-  }
-}, [pendingGridMode, splittableTabs, activeTabId, setActiveTabId, setLayoutMode, setPendingGridMode]);
 const closeTerminalTab = useCallback(async (id: string, e: React.MouseEvent) => {
-  const next = await handleCloseTerminal(id, e);
-  if (next !== null) maybeRestoreGrid(id, next);
-}, [handleCloseTerminal, maybeRestoreGrid]);
+  await handleCloseTerminal(id, e);
+}, [handleCloseTerminal]);
 const closeActiveByShortcut = useCallback(() => {
-  const next = removeTabById(activeTabId);
-  if (next !== null) maybeRestoreGrid(activeTabId, next);
-}, [removeTabById, activeTabId, maybeRestoreGrid]);
+  if (!activeTabId) return;
+  removeTabById(activeTabId);
+}, [removeTabById, activeTabId]);
 
   // 1. 轮询存活的 opencode/mcode 终端状态，并保证仅保留当前有效终端的记录
   const opencodeTermIds = useMemo(() => opencodeTerms.map(t => t.id).join(','), [opencodeTerms]);
@@ -799,7 +714,7 @@ const closeActiveByShortcut = useCallback(() => {
 		const handler = (e: Event) => {
 			const detail = (e as CustomEvent).detail;
 			if (e.type === "loom-new-blank-terminal") {
-				handleAddTerminal(detail?.targetSlotIndex);
+				handleAddTerminal(detail?.targetSlotIndex, detail?.targetLeafId);
 				return;
 			}
 			if (e.type === "loom-open-model-config") {
@@ -808,12 +723,12 @@ const closeActiveByShortcut = useCallback(() => {
 			}
 			if (e.type === "loom-open-plugin") {
 				if (detail && typeof detail === 'object' && !Array.isArray(detail) && detail.id) {
-					handleAddPlugin(detail as UiPluginView, detail.targetSlotIndex);
+					handleAddPlugin(detail as UiPluginView, detail.targetSlotIndex, detail.targetLeafId);
 				}
 				return;
 			}
 			if (detail && typeof detail === 'object' && !Array.isArray(detail) && detail.cmd) {
-				handleAddRawTerminal(false, detail.cmd, detail.targetSlotIndex);
+				handleAddRawTerminal(false, detail.cmd, detail.targetSlotIndex, detail.targetLeafId);
 				return;
 			}
 			if (detail && typeof detail === 'object' && !Array.isArray(detail) && detail.id) {
@@ -821,14 +736,42 @@ const closeActiveByShortcut = useCallback(() => {
 				return;
 			}
 			if (detail === "ctrl-tab") {
-				const idx = tabs.findIndex(t => t.id === activeTabId);
-				const next = (idx + 1) % tabs.length;
-				if (showGrid && layoutMode) setPendingGridMode(layoutMode);
-				setLayoutMode(null);
-				setActiveTabId(tabs[next].id);
+				const items: Array<{ kind: 'tab'; id: string } | { kind: 'group'; id: string }> = [
+					{ kind: 'tab', id: 'overview' },
+					...splitGroups.map(g => ({ kind: 'group' as const, id: g.id })),
+					...tabs.filter(t => t.id !== 'overview' && !isSplittableTab(t)).map(t => ({ kind: 'tab' as const, id: t.id })),
+				];
+				if (items.length === 0) return;
+				const currentIdx = activeGroupId
+					? items.findIndex(it => it.kind === 'group' && it.id === activeGroupId)
+					: items.findIndex(it => it.kind === 'tab' && it.id === activeTabId);
+				const nextItem = items[(currentIdx + 1) % items.length];
+				if (nextItem.kind === 'group') {
+					focusGroup(nextItem.id);
+				} else {
+					setActiveGroupId(null);
+					setActiveTabId(nextItem.id);
+				}
+			} else if (detail === "ctrl-shift-w") {
+				if (activeGroup) {
+					const removedTabId = closeSplitPane(activeGroup.id, activeGroup.activeLeafId);
+					if (removedTabId) {
+						setAgentStateMap(prev => {
+							if (!(removedTabId in prev)) return prev;
+							const n = { ...prev };
+							delete n[removedTabId];
+							return n;
+						});
+					}
+				}
 			} else if (detail === "ctrl-w") {
+				// Active pane is an empty split slot -> second Ctrl+W closes the split pane itself
+				if (activeGroup && !activeTabId) {
+					closeSplitPane(activeGroup.id, activeGroup.activeLeafId);
+					return;
+				}
 				const activeTab = tabs.find(t => t.id === activeTabId);
-				if (activeTab?.type !== "overview") {
+				if (activeTab && activeTab.type !== "overview") {
 					setAgentStateMap(prev => {
 						if (!(activeTabId in prev)) return prev;
 						const n = { ...prev };
@@ -853,11 +796,11 @@ const closeActiveByShortcut = useCallback(() => {
 			window.removeEventListener("loom-open-model-config", handler);
 			window.removeEventListener("loom-open-plugin", handler);
 		};
-	}, [tabs, activeTabId, setActiveTabId, setLayoutMode, removeTabById, data, isVisible, showGrid, layoutMode, project.id, closeActiveByShortcut, handleAddRawTerminal, handleAddTerminal, handleAddModelConfig, handleAddPlugin]);
+	}, [tabs, activeTabId, setActiveTabId, setActiveGroupId, splitGroups, activeGroupId, activeGroup, focusGroup, closeSplitPane, data, isVisible, project.id, closeActiveByShortcut, handleAddRawTerminal, handleAddTerminal, handleAddModelConfig, handleAddPlugin]);
 
 	return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      <div data-tauri-drag-region style={{
+      <div data-tauri-drag-region className="workspace-topbar" style={{
         display: 'flex', alignItems: 'stretch', justifyContent: 'space-between',
         padding: '0px', gap: '0px', height: '30px', minHeight: '30px'
       }}>
@@ -905,8 +848,8 @@ const closeActiveByShortcut = useCallback(() => {
           )}
           {tabs.filter(tab => tab.id === 'overview').map(tab => (
             <div key={tab.id}
-              onClick={() => { if (showGrid && layoutMode) setPendingGridMode(layoutMode); setLayoutMode(null); setActiveTabId(tab.id); }}
-              className={`workspace-tab-item ${tab.id === activeTabId && !showGrid ? 'active' : ''}`}
+              onClick={() => { setLayoutMode(null); setActiveGroupId(null); setActiveTabId(tab.id); }}
+              className={`workspace-tab-item ${tab.id === activeTabId && !activeGroup && !showGrid ? 'active' : ''}`}
               style={{
                 gap: '6px', padding: '4px 4px', cursor: 'pointer', marginRight: '2px',
               }}>
@@ -926,16 +869,16 @@ const closeActiveByShortcut = useCallback(() => {
               </span>
             </div>
           ))}
-          <LayoutSelector
-            layoutMode={layoutMode}
-            pendingLayout={pendingGridMode}
-            onRestorePending={handleRestoreGrid}
-            projectId={project.id}
-            onSelect={(l) => { setPendingGridMode(null); setLayoutMode(l); }}
+          <SplitButtons
+            onSplit={splitPane}
+            canSplitHorizontal={canSplitHorizontal}
+            canSplitVertical={canSplitVertical}
+            horizontalCount={horizontalCount}
+            verticalCount={verticalCount}
           />
         </div>
         <div data-tauri-drag-region onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY; }}
-          style={{ display: 'flex', alignItems: 'center', gap: '2px', overflowX: 'auto', flex: 1, scrollbarWidth: 'none', msOverflowStyle: 'none' }} className="titlebar-tabs-scroll"
+          style={{ display: 'flex', alignItems: 'center', gap: '4px', overflowX: 'auto', flex: 1, scrollbarWidth: 'none', msOverflowStyle: 'none' }} className="titlebar-tabs-scroll"
         >
           <button
             onClick={() => openSpawnPanel()}
@@ -961,55 +904,142 @@ const closeActiveByShortcut = useCallback(() => {
               <line x1="4" y1="12" x2="20" y2="12"/>
             </svg>
           </button>
-          {tabs.filter(tab => tab.id !== 'overview').map(tab => {
-            const isTabInGrid = showGrid && isSplittableTab(tab) && terminalSlots.includes(tab.id);
-            const isActive = showGrid ? isTabInGrid : tab.id === activeTabId;
+          {splitGroups.map(group => {
+            const leaves = collectLeaves(group.root);
+            const isGroupActive = group.id === activeGroupId;
+            if (leaves.length === 1) {
+              const leaf = leaves[0];
+              const tab = leaf.tabId ? tabs.find(tb => tb.id === leaf.tabId) : undefined;
+              if (!tab) {
+                return (
+                  <div
+                    key={group.id}
+                    onClick={() => focusGroup(group.id, leaf.id)}
+                    className={`workspace-tab-item ${isGroupActive ? 'active' : ''}`}
+                    style={{ gap: '2px', padding: '4px 6px', cursor: 'pointer' }}
+                  >
+                    <span>{t('proj.layout.emptyPane')}</span>
+                    <span
+                      data-testid={`close-tab-empty-${leaf.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closeSplitPane(group.id, leaf.id);
+                      }}
+                      title={t('proj.layout.closeSplitTip')}
+                      style={{ marginLeft: '1px', cursor: 'pointer', display: 'inline-block', width: '12px', height: '12px', textAlign: 'center', lineHeight: '12px', fontSize: '0.7rem' }}
+                      className="tab-close-icon"
+                    />
+                  </div>
+                );
+              }
+              return (
+                <div
+                  key={group.id}
+                  onClick={() => focusGroup(group.id, leaf.id)}
+                  className={`workspace-tab-item ${isGroupActive ? 'active' : ''}`}
+                  style={{ gap: '0px', padding: '4px 4px', cursor: 'pointer' }}
+                >
+                  {tab.type === 'plugin' && (
+                    <UiPluginIcon size={12} style={{ marginRight: '4px', opacity: 0.85, flexShrink: 0 }} />
+                  )}
+                  {tab.type === 'terminal' && isAgentTerminal(tab) && (
+                    <span
+                      className={`agent-status-dot ${agentStateMap[tab.id]?.state || 'waiting'}`}
+                      title={t(`agent.status.${agentStateMap[tab.id]?.state || 'waiting'}`)}
+                      style={{ marginRight: '4px' }}
+                    />
+                  )}
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', lineHeight: 1.3, transform: 'translateY(-0.06em)', minWidth: tab.type === 'terminal' ? '24px' : 0 }}>
+                    {tab.title}
+                  </span>
+                  <span
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setAgentStateMap(prev => { const n = { ...prev }; delete n[tab.id]; return n; });
+                      closeTerminalTab(tab.id, e);
+                    }}
+                    style={{ marginLeft: '2px', cursor: 'pointer', display: 'inline-block', width: '12px', height: '12px', textAlign: 'center', lineHeight: '12px', fontSize: '0.7rem' }}
+                    className="tab-close-icon"
+                  />
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={group.id}
+                data-testid={`tab-group-${group.id}`}
+                className={`workspace-tab-group${isGroupActive ? ' active' : ''}`}
+              >
+                {leaves.map(leaf => {
+                  const tab = leaf.tabId ? tabs.find(tb => tb.id === leaf.tabId) : undefined;
+                  const isLeafActive = isGroupActive && group.activeLeafId === leaf.id;
+                  if (!tab) {
+                    return (
+                      <div
+                        key={leaf.id}
+                        data-testid={`tab-group-empty-${leaf.id}`}
+                        onClick={() => focusGroup(group.id, leaf.id)}
+                        className={`workspace-tab-group-item empty${isLeafActive ? ' active' : ''}`}
+                        title={t('term.newTerminal')}
+                      >
+                        <span>{t('proj.layout.emptyPane')}</span>
+                        <span
+                          data-testid={`close-tab-empty-${leaf.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            closeSplitPane(group.id, leaf.id);
+                          }}
+                          title={t('proj.layout.closeSplitTip')}
+                          style={{ marginLeft: '1px', cursor: 'pointer', display: 'inline-block', width: '11px', height: '11px', textAlign: 'center', lineHeight: '11px', fontSize: '0.68rem', fontStyle: 'normal' }}
+                          className="tab-close-icon"
+                        />
+                      </div>
+                    );
+                  }
+                  return (
+                    <div
+                      key={leaf.id}
+                      onClick={() => focusGroup(group.id, leaf.id)}
+                      className={`workspace-tab-group-item${isLeafActive ? ' active' : ''}`}
+                    >
+                      {tab.type === 'plugin' && (
+                        <UiPluginIcon size={11} style={{ opacity: 0.85, flexShrink: 0 }} />
+                      )}
+                      {tab.type === 'terminal' && isAgentTerminal(tab) && (
+                        <span
+                          className={`agent-status-dot ${agentStateMap[tab.id]?.state || 'waiting'}`}
+                          title={t(`agent.status.${agentStateMap[tab.id]?.state || 'waiting'}`)}
+                        />
+                      )}
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100px' }}>
+                        {tab.title}
+                      </span>
+                      <span
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAgentStateMap(prev => { const n = { ...prev }; delete n[tab.id]; return n; });
+                          closeTerminalTab(tab.id, e);
+                        }}
+                        title={t('proj.layout.closeWindowTip')}
+                        style={{ marginLeft: '1px', cursor: 'pointer', display: 'inline-block', width: '11px', height: '11px', textAlign: 'center', lineHeight: '11px', fontSize: '0.68rem' }}
+                        className="tab-close-icon"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+          {tabs.filter(tab => tab.id !== 'overview' && !isSplittableTab(tab)).map(tab => {
+            const isActive = !activeGroup && !showGrid && tab.id === activeTabId;
             return (
               <div key={tab.id}
-                draggable={true}
-                onDragStart={(e) => { setDragTabId(tab.id); e.dataTransfer.effectAllowed = 'move'; }}
-                onDragEnd={() => { setDragTabId(null); }}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = 'move';
-                  if (!dragTabId || dragTabId === tab.id) return;
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  moveTab(dragTabId, tab.id, e.clientX > rect.left + rect.width / 2);
-                }}
-                onDrop={(e) => { e.preventDefault(); setDragTabId(null); }}
-                onClick={() => {
-                  if (showGrid && isSplittableTab(tab) && terminalSlots.includes(tab.id)) return;
-                  if (showGrid && layoutMode) {
-                    setPendingGridMode(layoutMode);
-                    setLayoutMode(null);
-                    setActiveTabId(tab.id);
-                    return;
-                  }
-                  if (pendingGridMode && isSplittableTab(tab) && splittableTabs.findIndex(t => t.id === tab.id) < gridCellCount(pendingGridMode)) {
-                    const savedSlots = pendingGridSlotsRef.current.length > 0 ? pendingGridSlotsRef.current : undefined;
-                    setLayoutMode(pendingGridMode, savedSlots);
-                    setPendingGridMode(null);
-                  }
-                  setActiveTabId(tab.id);
-                }}
+                onClick={() => focusTab(tab.id)}
                 className={`workspace-tab-item ${isActive ? 'active' : ''}`}
-                style={{
-                  gap: '0px', padding: '4px 4px',
-                  opacity: dragTabId === tab.id ? 0.35 : 1,
-                  cursor: 'grab',
-                }}>
+                style={{ gap: '0px', padding: '4px 4px', cursor: 'pointer' }}>
                 {tab.type === 'editor' && <span style={{ fontSize: '0.8rem', opacity: 0.8 }}>📄</span>}
-                {tab.type === 'plugin' && (
-                  <UiPluginIcon size={12} style={{ marginRight: '4px', opacity: 0.85, flexShrink: 0 }} />
-                )}
-                {tab.type === 'terminal' && isAgentTerminal(tab) && (
-                  <span
-                    className={`agent-status-dot ${agentStateMap[tab.id]?.state || 'waiting'}`}
-                    title={t(`agent.status.${agentStateMap[tab.id]?.state || 'waiting'}`)}
-                    style={{ marginRight: '4px' }}
-                  />
-                )}
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', lineHeight: 1.3, transform: 'translateY(-0.06em)', minWidth: tab.type === 'terminal' ? '24px' : 0, maxWidth: tab.type === 'editor' ? '60px' : 'none' }}>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', lineHeight: 1.3, transform: 'translateY(-0.06em)', maxWidth: tab.type === 'editor' ? '60px' : 'none' }}>
                   {tab.title}
                 </span>
                 <span onClick={(e) => { e.stopPropagation(); setAgentStateMap(prev => { const n = { ...prev }; delete n[tab.id]; return n; }); closeTerminalTab(tab.id, e); }}
@@ -1071,7 +1101,7 @@ const closeActiveByShortcut = useCallback(() => {
             </div>
           </div>
         )}
-        <div style={{ flexGrow: 1, minHeight: 0, display: activeTabId === 'overview' && !showGrid ? 'flex' : 'none', flexDirection: 'row', gap: '24px', padding: '12px 24px', position: 'relative', overflow: 'hidden' }}>
+        <div style={{ flexGrow: 1, minHeight: 0, display: activeTabId === 'overview' && !activeGroup && !showGrid ? 'flex' : 'none', flexDirection: 'row', gap: '24px', padding: '12px 24px', position: 'relative', overflow: 'hidden' }}>
 <div data-tour-target="templates-section" style={{ flex: 1, minWidth: '180px', display: 'flex', flexDirection: 'column', gap: '16px', paddingTop: '2px', paddingBottom: '10px', overflowY: 'auto', scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
 				<h3 style={{ margin: 0, fontSize: '1.0rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
 					<span>{t('proj.launcher.title')}</span>
@@ -1255,7 +1285,7 @@ const closeActiveByShortcut = useCallback(() => {
                   🗑 {t('proj.modal.btn.delete')}
                 </button>
               </h3>
-              <GitStatusBar projectPath={project.root_path} active={isVisible && activeTabId === 'overview' && !showGrid} />
+              <GitStatusBar projectPath={project.root_path} active={isVisible && activeTabId === 'overview' && !activeGroup && !showGrid} />
               <FileExplorerPanel
                 files={data.files}
                 loadingFiles={data.loadingFiles}
@@ -1385,8 +1415,6 @@ const closeActiveByShortcut = useCallback(() => {
                               }
                             }
 
-                            if (showGrid && layoutMode) setPendingGridMode(layoutMode);
-                            setLayoutMode(null);
                             addTab({
                               id: newId,
                               title: displayTitle,
@@ -1511,7 +1539,7 @@ const closeActiveByShortcut = useCallback(() => {
         {(() => {
           const modelConfigTab = tabs.find(t => t.type === 'model-config');
           if (!modelConfigTab) return null;
-          const isModelConfigActive = activeTabId === modelConfigTab.id && !showGrid;
+          const isModelConfigActive = activeTabId === modelConfigTab.id && !activeGroup && !showGrid;
           return (
             <div style={{ flexGrow: 1, minHeight: 0, display: isModelConfigActive ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden' }}>
               <AgentManagementPage
@@ -1524,11 +1552,11 @@ const closeActiveByShortcut = useCallback(() => {
           );
         })()}
 
-        {tabs.find(t => t.id === activeTabId)?.type === 'agents-skills' && !showGrid && (
+        {tabs.find(t => t.id === activeTabId)?.type === 'agents-skills' && !activeGroup && !showGrid && (
           <ProjectContextPanel
             key={project.id}
             project={project}
-            active={isVisible && !showGrid}
+            active={isVisible && !activeGroup && !showGrid}
             theme={theme || 'gray'}
           />
         )}
@@ -1539,12 +1567,17 @@ const closeActiveByShortcut = useCallback(() => {
           activeTabId={activeTabId}
           layoutMode={layoutMode}
           showGrid={showGrid}
+          splitGroup={activeGroup}
+          onPaneFocusLeaf={(gid, lid) => focusGroup(gid, lid)}
+          onSplitRatioChange={updateGroupRatios}
+          onAddTerminalToLeaf={(leafId) => openSpawnPanel(leafId)}
+          onCloseSplitLeaf={(gid, lid) => closeSplitPane(gid, lid)}
           isVisible={isVisible}
           theme={theme}
           fontSize={fontSize}
           fontFamily={fontFamily}
-          onAddTerminal={openSpawnPanel}
-          onPaneFocus={setActiveTabId}
+          onAddTerminal={() => openSpawnPanel()}
+          onPaneFocus={focusTab}
           projectId={project.id}
           initialSplitWeightsMap={splitWeightsMap}
           onSplitWeightsChange={handleSplitWeightsChange}
@@ -1578,7 +1611,7 @@ const closeActiveByShortcut = useCallback(() => {
 
         {tabs.map(tab => {
           if (tab.type !== 'editor' || !tab.filePath) return null;
-          const isTabVisible = !showGrid && tab.id === activeTabId;
+          const isTabVisible = !activeGroup && !showGrid && tab.id === activeTabId;
           return (
             <div key={tab.id} style={{ display: isTabVisible ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, width: '100%', height: '100%', boxSizing: 'border-box' }}>
               <Suspense fallback={<EditorPlaceholder />}>

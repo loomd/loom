@@ -187,8 +187,8 @@ function SettingsSegmented<T extends string>({
 export default function GeneralSettingsTab({
 	theme,
 	onThemeChange,
-	windowMaterial = "off",
-	windowOpacity = 82,
+	windowMaterial = "acrylic",
+	windowOpacity = 55,
 	onWindowMaterialChange,
 	onWindowOpacityChange,
 	projectColumnAlign,

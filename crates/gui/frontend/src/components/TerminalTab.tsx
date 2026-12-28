@@ -53,7 +53,7 @@ const getTerminalTheme = (theme?: 'day' | 'gray', frosted?: boolean) => {
   switch (theme) {
     case 'day':
       return {
-        background: isFrosted ? 'rgba(0, 0, 0, 0)' : '#ffffff',
+        background: isFrosted ? 'rgba(255, 255, 255, 0)' : '#ffffff',
         foreground: '#111827',
         cursor: '#111827',
         cursorAccent: '#ffffff',
@@ -398,7 +398,7 @@ export function TerminalTab({ sessionId, cwd, command, args, env, initialCommand
       });
       const osc11Sub = term.parser?.registerOscHandler?.(11, (data) => {
         if (data === '?') {
-          const currentTheme = getTerminalTheme(themeRef.current);
+          const currentTheme = getTerminalTheme(themeRef.current, false);
           sendOscResponse(`\x1b]11;${hexToXtermRgb(currentTheme.background)}\x1b\\`);
           return true;
         }

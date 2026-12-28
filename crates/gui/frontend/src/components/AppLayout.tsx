@@ -92,6 +92,7 @@ export default function AppLayout({
 							display: "flex",
 							flexDirection: "column",
 							overflow: "hidden",
+							marginBottom: "2px",
 						}}
 					>
 						{mainContent}

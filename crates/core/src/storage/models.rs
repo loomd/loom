@@ -297,11 +297,11 @@ pub fn default_agent_notification_enabled() -> bool {
 }
 
 pub fn default_window_material() -> String {
-    "off".to_string()
+    "acrylic".to_string()
 }
 
 pub fn default_window_opacity() -> u8 {
-    82
+    55
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

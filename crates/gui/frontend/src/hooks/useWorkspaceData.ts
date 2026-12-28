@@ -23,7 +23,7 @@ function getMergedArgs(tool: CliTool, tpl: Template): string[] {
 }
 
 export interface TabActions {
-  addTab: (tab: ConsoleTab, targetSlotIndex?: number) => void;
+  addTab: (tab: ConsoleTab, targetSlotIndex?: number, targetLeafId?: string) => void;
   setActiveTabId: (id: string) => void;
   openEditorTab: (file: FileEntry, cwd: string) => void;
   removeTabById: (id: string) => void;
@@ -114,7 +114,7 @@ export function useWorkspaceData(
     };
   }, [project.id, loadToolsAndTemplates]);
 
-  const handleRunTemplate = async (tpl: Template & { targetSlotIndex?: number }) => {
+  const handleRunTemplate = async (tpl: Template & { targetSlotIndex?: number; targetLeafId?: string }) => {
     const tool = cliTools.find(t => t.id === tpl.cli_id);
     if (!tool) {
       toast.error(t('ws.tool.notFound'));
@@ -165,7 +165,7 @@ export function useWorkspaceData(
         newTab.isOpencode = true;
       }
       if (isOpencode) newTab.isOpencode = true;
-      tabActions.addTab(newTab, tpl.targetSlotIndex);
+      tabActions.addTab(newTab, tpl.targetSlotIndex, tpl.targetLeafId);
       tabActions.setActiveTabId(newSessionId);
       toast.success(t('temp.toast.launched') + ': ' + tpl.name);
     } catch (e) {

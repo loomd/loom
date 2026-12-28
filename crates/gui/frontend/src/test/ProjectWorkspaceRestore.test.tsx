@@ -6,6 +6,8 @@ import { ToastProvider } from "../ToastContext";
 import { DialogProvider } from "../DialogContext";
 import ProjectWorkspace from "../pages/ProjectWorkspace";
 import type { Project, PersistedTerminal, SplitWeights } from "../types";
+import { collectLeaves, countHorizontalPanes, countVerticalPanes } from "../splitTree";
+import type { SplitGroup } from "../splitTree";
 
 const invokeMock = vi.fn();
 let capturedPanelProps: Record<string, unknown> = {};
@@ -109,11 +111,11 @@ describe("ProjectWorkspace split layout, slots, and weights restore", () => {
     );
   }
 
-  it("auto-restores layout mode, mapped terminal slot order, and split weights", async () => {
+  it("auto-restores legacy layout mode into splitGroup, preserves slot order, and split weights", async () => {
     renderWorkspace();
 
     await waitFor(() => {
-      expect(capturedPanelProps.layoutMode).toBe("2x1");
+      expect(capturedPanelProps.splitGroup).toBeTruthy();
       const terminals = capturedPanelProps.terminals as Array<{ id: string; title: string }>;
       expect(terminals).toHaveLength(2);
     });
@@ -121,7 +123,10 @@ describe("ProjectWorkspace split layout, slots, and weights restore", () => {
     const terminals = capturedPanelProps.terminals as Array<{ id: string; title: string }>;
     const termA = terminals.find((t) => t.title === "Term A")!;
     const termB = terminals.find((t) => t.title === "Term B")!;
-    expect(capturedPanelProps.terminalSlots).toEqual([termB.id, termA.id]);
+    const group = capturedPanelProps.splitGroup as SplitGroup;
+    expect(countHorizontalPanes(group.root)).toBe(2);
+    expect(countVerticalPanes(group.root)).toBe(1);
+    expect(collectLeaves(group.root).map((l) => l.tabId)).toEqual([termB.id, termA.id]);
     expect(capturedPanelProps.initialSplitWeightsMap).toEqual(savedWeights);
     expect(capturedPanelProps.activeTabId).toBe(termB.id);
 
@@ -136,11 +141,11 @@ describe("ProjectWorkspace split layout, slots, and weights restore", () => {
     });
   });
 
-  it("preserves pending split layout and slots when saving after switching to overview", async () => {
+  it("preserves split groups when saving v2 state after switching to overview", async () => {
     const { container } = renderWorkspace();
 
     await waitFor(() => {
-      expect(capturedPanelProps.layoutMode).toBe("2x1");
+      expect(capturedPanelProps.splitGroup).toBeTruthy();
     });
 
     const terminals = capturedPanelProps.terminals as Array<{ id: string; title: string }>;
@@ -152,23 +157,22 @@ describe("ProjectWorkspace split layout, slots, and weights restore", () => {
       el.textContent?.includes("概览")
     )!;
     fireEvent.click(overviewTab);
-    expect(capturedPanelProps.layoutMode).toBeNull();
+    expect(capturedPanelProps.splitGroup).toBeNull();
 
     await act(async () => {
       vi.advanceTimersByTime(1100);
     });
 
-    expect(invokeMock).toHaveBeenCalledWith("save_project_layout", {
-      projectId: project.id,
-      layout: "2x1",
-    });
-    expect(invokeMock).toHaveBeenCalledWith("save_project_terminal_slots", {
-      projectId: project.id,
-      slots: [termB.id, termA.id],
-    });
+    const saveCall = invokeMock.mock.calls.find((c) => c[0] === "save_project_layout");
+    expect(saveCall).toBeTruthy();
+    const savedPayload = JSON.parse((saveCall![1] as { layout: string }).layout);
+    expect(savedPayload.version).toBe(2);
+    expect(savedPayload.activeGroupId).toBeNull();
+    expect(savedPayload.groups).toHaveLength(1);
+    expect(collectLeaves(savedPayload.groups[0].root).map((l) => l.tabId)).toEqual([termB.id, termA.id]);
   });
 
-  it("restores layout, slots, and weights when clicking manual restore banner", async () => {
+  it("restores legacy 2x2 layout, slots, and weights when clicking manual restore banner", async () => {
     invokeMock.mockImplementation((cmd: string) => {
       if (cmd === "get_cli_tools") return Promise.resolve([]);
       if (cmd === "get_templates") return Promise.resolve([]);
@@ -188,12 +192,15 @@ describe("ProjectWorkspace split layout, slots, and weights restore", () => {
     fireEvent.click(restoreBtn);
 
     await waitFor(() => {
-      expect(capturedPanelProps.layoutMode).toBe("2x2");
+      expect(capturedPanelProps.splitGroup).toBeTruthy();
     });
     const terminals = capturedPanelProps.terminals as Array<{ id: string; title: string }>;
     const termA = terminals.find((t) => t.title === "Term A")!;
     const termB = terminals.find((t) => t.title === "Term B")!;
-    expect(capturedPanelProps.terminalSlots).toEqual([termA.id, null, null, termB.id]);
+    const group = capturedPanelProps.splitGroup as SplitGroup;
+    expect(countHorizontalPanes(group.root)).toBe(2);
+    expect(countVerticalPanes(group.root)).toBe(2);
+    expect(collectLeaves(group.root).map((l) => l.tabId)).toEqual([termA.id, null, null, termB.id]);
     expect(capturedPanelProps.initialSplitWeightsMap).toEqual(savedWeights);
   });
 });

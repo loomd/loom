@@ -624,21 +624,22 @@ function App() {
 	}, []);
 
 	const [spawnTargetSlot, setSpawnTargetSlot] = useState<number | undefined>(undefined);
+	const [spawnTargetLeafId, setSpawnTargetLeafId] = useState<string | undefined>(undefined);
 
 	const handleSpawnAgent = useCallback((tpl: Template) => {
 		setShowSpawnPanel(false);
-		window.dispatchEvent(new CustomEvent("loom-run-template", { detail: { ...tpl, targetSlotIndex: spawnTargetSlot } }));
-	}, [spawnTargetSlot, setShowSpawnPanel]);
+		window.dispatchEvent(new CustomEvent("loom-run-template", { detail: { ...tpl, targetSlotIndex: spawnTargetSlot, targetLeafId: spawnTargetLeafId } }));
+	}, [spawnTargetSlot, spawnTargetLeafId, setShowSpawnPanel]);
 
 	const handleSpawnBlankTerminal = useCallback(() => {
 		setShowSpawnPanel(false);
-		window.dispatchEvent(new CustomEvent("loom-new-blank-terminal", { detail: { targetSlotIndex: spawnTargetSlot } }));
-	}, [spawnTargetSlot, setShowSpawnPanel]);
+		window.dispatchEvent(new CustomEvent("loom-new-blank-terminal", { detail: { targetSlotIndex: spawnTargetSlot, targetLeafId: spawnTargetLeafId } }));
+	}, [spawnTargetSlot, spawnTargetLeafId, setShowSpawnPanel]);
 
 	const handleSpawnPlugin = useCallback((plugin: UiPluginView) => {
 		setShowSpawnPanel(false);
-		window.dispatchEvent(new CustomEvent("loom-open-plugin", { detail: { ...plugin, targetSlotIndex: spawnTargetSlot } }));
-	}, [spawnTargetSlot, setShowSpawnPanel]);
+		window.dispatchEvent(new CustomEvent("loom-open-plugin", { detail: { ...plugin, targetSlotIndex: spawnTargetSlot, targetLeafId: spawnTargetLeafId } }));
+	}, [spawnTargetSlot, spawnTargetLeafId, setShowSpawnPanel]);
 
 	const handleManageUiPlugins = useCallback(() => {
 		setShowSpawnPanel(false);
@@ -652,6 +653,7 @@ function App() {
 		const openSpawn = (e: Event) => {
 			const detail = (e as CustomEvent).detail;
 			setSpawnTargetSlot(detail?.targetSlotIndex);
+			setSpawnTargetLeafId(detail?.targetLeafId);
 			setShowSpawnPanel(true);
 		};
 		window.addEventListener("loom-open-spawn", openSpawn);
@@ -698,6 +700,13 @@ function App() {
 				e.preventDefault();
 				e.stopPropagation();
 				window.dispatchEvent(new CustomEvent("loom-shortcut", { detail: "ctrl-tab" }));
+				return;
+			}
+
+			if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "w") {
+				e.preventDefault();
+				e.stopPropagation();
+				window.dispatchEvent(new CustomEvent("loom-shortcut", { detail: "ctrl-shift-w" }));
 				return;
 			}
 

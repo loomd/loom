@@ -1,8 +1,27 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import type { FileEntry } from '../api';
 import type { AgentType } from '../utils';
 import { useDialog } from '../DialogContext';
 import { useOptionalI18n } from '../I18nContext';
+import {
+  canSplitLeaf,
+  clearTabFromNode,
+  collectLeaves,
+  countGroupLeaves,
+  countHorizontalPanes,
+  countVerticalPanes,
+  createGroup,
+  createLeaf,
+  findGroupByLeafId,
+  findGroupByTabId,
+  findLeafById,
+  findLeafByTabId,
+  removeLeafFromNode,
+  replaceLeafTab,
+  splitLeaf,
+  updateSplitRatios,
+} from '../splitTree';
+import type { SplitDirection, SplitGroup } from '../splitTree';
 
 export interface ConsoleTab {
   id: string;
@@ -181,10 +200,251 @@ export function useTabs(projectRoot: string) {
   const [activeTabId, setActiveTabId] = useState<string>('overview');
   const [layoutMode, setLayoutModeInternal] = useState<GridLayout | null>(null);
   const [terminalSlots, setTerminalSlots] = useState<(string | null)[]>([]);
+  const [splitGroups, setSplitGroups] = useState<SplitGroup[]>([]);
+  const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const splitSeqRef = useRef(0);
+  const splitGroupsRef = useRef<SplitGroup[]>(splitGroups);
+  const activeGroupIdRef = useRef<string | null>(activeGroupId);
+  const tabsRef = useRef<ConsoleTab[]>(tabs);
+
+  useEffect(() => {
+    splitGroupsRef.current = splitGroups;
+  }, [splitGroups]);
+
+  useEffect(() => {
+    activeGroupIdRef.current = activeGroupId;
+  }, [activeGroupId]);
+
+  useEffect(() => {
+    tabsRef.current = tabs;
+  }, [tabs]);
 
   const terminals = tabs.filter(t => t.type === 'terminal');
   const splittableTabs = tabs.filter(isSplittableTab);
   const showGrid = layoutMode !== null;
+  const activeGroup = activeGroupId ? (splitGroups.find(g => g.id === activeGroupId) ?? null) : null;
+  const activeLeaf = activeGroup ? (findLeafById(activeGroup.root, activeGroup.activeLeafId) ?? null) : null;
+  const horizontalCount = activeGroup ? countHorizontalPanes(activeGroup.root) : 1;
+  const verticalCount = activeGroup ? countVerticalPanes(activeGroup.root) : 1;
+  const canSplitHorizontal = activeGroup && activeLeaf
+    ? canSplitLeaf(activeGroup.root, activeLeaf.id, 'horizontal')
+    : true;
+  const canSplitVertical = activeGroup && activeLeaf
+    ? canSplitLeaf(activeGroup.root, activeLeaf.id, 'vertical')
+    : true;
+
+  const setTabsSync = useCallback((updater: (prev: ConsoleTab[]) => ConsoleTab[]) => {
+    setTabs(prev => {
+      const next = updater(prev);
+      tabsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const setSplitGroupsSync = useCallback((updater: (prev: SplitGroup[]) => SplitGroup[]) => {
+    setSplitGroups(prev => {
+      const next = updater(prev);
+      splitGroupsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const setActiveGroupIdSync = useCallback((id: string | null) => {
+    activeGroupIdRef.current = id;
+    setActiveGroupId(id);
+  }, []);
+
+  const restoreSplitState = useCallback((groups: SplitGroup[], nextActiveGroupId: string | null) => {
+    splitGroupsRef.current = groups;
+    setSplitGroups(groups);
+    activeGroupIdRef.current = nextActiveGroupId;
+    setActiveGroupId(nextActiveGroupId);
+    if (nextActiveGroupId) {
+      const grp = groups.find(g => g.id === nextActiveGroupId);
+      if (grp) {
+        const leaf = findLeafById(grp.root, grp.activeLeafId) ?? collectLeaves(grp.root)[0];
+        setActiveTabId(leaf?.tabId ?? '');
+      }
+    }
+  }, []);
+
+  const focusGroup = useCallback((groupId: string, leafId?: string) => {
+    const groups = splitGroupsRef.current;
+    const target = groups.find(g => g.id === groupId);
+    if (!target) return;
+    const leaves = collectLeaves(target.root);
+    const resolvedLeaf =
+      (leafId ? findLeafById(target.root, leafId) : null) ??
+      findLeafById(target.root, target.activeLeafId) ??
+      leaves[0];
+    if (!resolvedLeaf) return;
+    if (target.activeLeafId !== resolvedLeaf.id) {
+      setSplitGroupsSync(prev =>
+        prev.map(g => (g.id === groupId ? { ...g, activeLeafId: resolvedLeaf.id } : g))
+      );
+    }
+    setActiveGroupIdSync(groupId);
+    setActiveTabId(resolvedLeaf.tabId ?? '');
+  }, [setSplitGroupsSync, setActiveGroupIdSync]);
+
+  const focusTab = useCallback((tabId: string) => {
+    const grp = findGroupByTabId(splitGroupsRef.current, tabId);
+    if (grp) {
+      const leaf = findLeafByTabId(grp.root, tabId);
+      focusGroup(grp.id, leaf?.id);
+      return;
+    }
+    setActiveGroupIdSync(null);
+    setActiveTabId(tabId);
+  }, [focusGroup, setActiveGroupIdSync]);
+
+  const splitPane = useCallback((direction: SplitDirection): boolean => {
+    const currentGroups = splitGroupsRef.current;
+    const currentGroupId = activeGroupIdRef.current;
+    const currentGroup = currentGroupId ? currentGroups.find(g => g.id === currentGroupId) ?? null : null;
+
+    if (!currentGroup) {
+      // Create a fresh empty two-pane split group when splitting outside a terminal group
+      const firstLeaf = createLeaf(null);
+      const result = splitLeaf(firstLeaf, firstLeaf.id, direction);
+      if (!result) return false;
+      splitSeqRef.current += 1;
+      const newGroup: SplitGroup = {
+        id: createGroup(null).id,
+        root: result.root,
+        activeLeafId: result.newLeafId,
+        lastSplit: { leafId: result.newLeafId, direction, seq: splitSeqRef.current },
+      };
+      setSplitGroupsSync(prev => [...prev, newGroup]);
+      setActiveGroupIdSync(newGroup.id);
+      setActiveTabId('');
+      return true;
+    }
+
+    const leaves = collectLeaves(currentGroup.root);
+    const targetLeaf = findLeafById(currentGroup.root, currentGroup.activeLeafId) ?? leaves[0];
+    if (!targetLeaf) return false;
+    if (!canSplitLeaf(currentGroup.root, targetLeaf.id, direction)) {
+      return false;
+    }
+    const result = splitLeaf(currentGroup.root, targetLeaf.id, direction);
+    if (!result) return false;
+    splitSeqRef.current += 1;
+    const seq = splitSeqRef.current;
+    setSplitGroupsSync(prev =>
+      prev.map(g =>
+        g.id === currentGroup.id
+          ? {
+              ...g,
+              root: result.root,
+              activeLeafId: result.newLeafId,
+              lastSplit: { leafId: result.newLeafId, direction, seq },
+            }
+          : g
+      )
+    );
+    setActiveTabId('');
+    return true;
+  }, [setSplitGroupsSync, setActiveGroupIdSync]);
+
+  const updateGroupRatios = useCallback((groupId: string, splitId: string, ratios: [number, number]) => {
+    setSplitGroupsSync(prev =>
+      prev.map(g =>
+        g.id === groupId ? { ...g, root: updateSplitRatios(g.root, splitId, ratios) } : g
+      )
+    );
+  }, [setSplitGroupsSync]);
+
+  const closeSplitPane = useCallback((groupId: string, leafId: string): string | null => {
+    const groups = splitGroupsRef.current;
+    const groupIdx = groups.findIndex(g => g.id === groupId);
+    if (groupIdx < 0) return null;
+    const group = groups[groupIdx];
+    const leaves = collectLeaves(group.root);
+    const leafIdx = leaves.findIndex(l => l.id === leafId);
+    if (leafIdx < 0) return null;
+    const removedTabId = leaves[leafIdx].tabId;
+
+    if (removedTabId) {
+      setTabsSync(prev => prev.filter(t => t.id !== removedTabId));
+      setTerminalSlots(prev => prev.map(s => (s === removedTabId ? null : s)));
+    }
+
+    const nextRoot = removeLeafFromNode(group.root, leafId);
+    if (!nextRoot) {
+      // Closing the last pane removes the group entirely
+      const nextGroups = groups.filter(g => g.id !== groupId);
+      splitGroupsRef.current = nextGroups;
+      setSplitGroups(nextGroups);
+
+      if (activeGroupIdRef.current === groupId) {
+        if (nextGroups.length > 0) {
+          const neighbor = nextGroups[Math.max(0, groupIdx - 1)];
+          const neighborLeaf = findLeafById(neighbor.root, neighbor.activeLeafId) ?? collectLeaves(neighbor.root)[0];
+          setActiveGroupIdSync(neighbor.id);
+          setActiveTabId(neighborLeaf?.tabId ?? '');
+        } else {
+          setActiveGroupIdSync(null);
+          const fallback = tabsRef.current.find(t => t.id !== removedTabId)?.id ?? 'overview';
+          setActiveTabId(fallback);
+        }
+      }
+      return removedTabId;
+    }
+
+    const remainingLeaves = collectLeaves(nextRoot);
+    const fallbackLeaf = remainingLeaves[Math.min(leafIdx, remainingLeaves.length - 1)] ?? remainingLeaves[0];
+    const nextActiveLeafId =
+      group.activeLeafId !== leafId && findLeafById(nextRoot, group.activeLeafId)
+        ? group.activeLeafId
+        : fallbackLeaf.id;
+
+    const nextGroups = groups.map(g =>
+      g.id === groupId
+        ? { ...g, root: nextRoot, activeLeafId: nextActiveLeafId, lastSplit: null }
+        : g
+    );
+    splitGroupsRef.current = nextGroups;
+    setSplitGroups(nextGroups);
+
+    if (activeGroupIdRef.current === groupId) {
+      const focused = findLeafById(nextRoot, nextActiveLeafId);
+      setActiveTabId(focused?.tabId ?? '');
+    }
+    return removedTabId;
+  }, [setActiveGroupIdSync, setTabsSync]);
+
+  const placeTabInGroups = useCallback((tab: ConsoleTab, targetLeafId?: string): { groupId: string; leafId: string } => {
+    const groups = splitGroupsRef.current;
+
+    // 1. Explicit target leaf (e.g. clicking "+ New Terminal" inside an empty split pane)
+    if (targetLeafId) {
+      const targetGroup = findGroupByLeafId(groups, targetLeafId);
+      if (targetGroup) {
+        const nextGroups = groups.map(g =>
+          g.id === targetGroup.id
+            ? {
+                ...g,
+                root: replaceLeafTab(g.root, targetLeafId, tab.id),
+                activeLeafId: targetLeafId,
+              }
+            : g
+        );
+        splitGroupsRef.current = nextGroups;
+        setSplitGroups(nextGroups);
+        setActiveGroupIdSync(targetGroup.id);
+        return { groupId: targetGroup.id, leafId: targetLeafId };
+      }
+    }
+
+    // 2. Otherwise always create a new single-pane group so existing split groups stay untouched
+    const newGroup = createGroup(tab.id);
+    const nextGroups = [...groups, newGroup];
+    splitGroupsRef.current = nextGroups;
+    setSplitGroups(nextGroups);
+    setActiveGroupIdSync(newGroup.id);
+    return { groupId: newGroup.id, leafId: newGroup.activeLeafId };
+  }, [setActiveGroupIdSync]);
 
   const setLayoutMode = useCallback((
     mode: GridLayout | null | ((prev: GridLayout | null) => GridLayout | null),
@@ -222,7 +482,12 @@ export function useTabs(projectRoot: string) {
     });
   }, [tabs]);
 
-  const handleAddRawTerminal = useCallback((keepGrid = false, initialCmd?: string, targetSlotIndex?: number) => {
+  const handleAddRawTerminal = useCallback((
+    keepGrid = false,
+    initialCmd?: string,
+    targetSlotIndex?: number,
+    targetLeafId?: string,
+  ) => {
     const sessionId = crypto.randomUUID();
     const newTab: ConsoleTab = {
       id: sessionId,
@@ -235,44 +500,115 @@ export function useTabs(projectRoot: string) {
     };
     if (!keepGrid) {
       setLayoutMode(null);
-      setTabs(prev => [...prev, newTab]);
+      setTabsSync(prev => [...prev, newTab]);
+      placeTabInGroups(newTab, targetLeafId);
     } else if (layoutMode) {
       const count = gridCellCount(layoutMode);
       setTerminalSlots(prevSlots => {
         const nextSlots = calculateNextSlots(prevSlots, count, sessionId, targetSlotIndex);
-        setTabs(prevTabs => orderTabsWithSlots([...prevTabs, newTab], nextSlots));
+        setTabsSync(prevTabs => orderTabsWithSlots([...prevTabs, newTab], nextSlots));
         return nextSlots;
       });
+      placeTabInGroups(newTab, targetLeafId);
     } else {
-      setTabs(prev => [...prev, newTab]);
+      setTabsSync(prev => [...prev, newTab]);
+      placeTabInGroups(newTab, targetLeafId);
     }
     setActiveTabId(sessionId);
-  }, [projectRoot, terminals.length, layoutMode, setLayoutMode, t]);
+  }, [projectRoot, terminals.length, layoutMode, setLayoutMode, setTabsSync, placeTabInGroups, t]);
 
-  const handleCloseTerminal = useCallback(async (id: string, e?: React.MouseEvent): Promise<string | null> => {
-    e?.stopPropagation?.();
-    const tabToClose = tabs.find(t => t.id === id);
-    if (tabToClose?.type === 'editor' && tabToClose.isDirty) {
-      const confirmed = await dialog.confirm({ message: t('editor.confirm.close'), danger: true });
-      if (!confirmed) return null;
-    }
-    const filtered = tabs.filter(t => t.id !== id);
+  const removeTabAndUpdateGroups = useCallback((id: string): string | null => {
+    const allTabs = tabsRef.current;
+    const filtered = allTabs.filter(t => t.id !== id);
+    const groups = splitGroupsRef.current;
+    const ownerGroup = findGroupByTabId(groups, id);
+
     let nextActive: string | null = null;
+    if (ownerGroup) {
+      const leafCount = countGroupLeaves(ownerGroup);
+      if (leafCount >= 2) {
+        // Multi-pane group: closing the window leaves the split pane empty.
+        const targetLeaf = findLeafByTabId(ownerGroup.root, id);
+        const nextGroups = groups.map(g =>
+          g.id === ownerGroup.id
+            ? {
+                ...g,
+                root: clearTabFromNode(g.root, id),
+                activeLeafId: id === activeTabId && targetLeaf ? targetLeaf.id : g.activeLeafId,
+              }
+            : g
+        );
+        splitGroupsRef.current = nextGroups;
+        setSplitGroups(nextGroups);
+        setTerminalSlots(prev => prev.map(s => (s === id ? null : s)));
+        setTabsSync(() => filtered);
+        if (id === activeTabId) {
+          setActiveGroupIdSync(ownerGroup.id);
+          setActiveTabId('');
+          nextActive = '';
+        }
+        return nextActive;
+      }
+
+      // Single-pane group: remove the whole group and move focus to a neighbor
+      const groupIdx = groups.findIndex(g => g.id === ownerGroup.id);
+      const nextGroups = groups.filter(g => g.id !== ownerGroup.id);
+      splitGroupsRef.current = nextGroups;
+      setSplitGroups(nextGroups);
+      setTerminalSlots(prev => prev.map(s => (s === id ? null : s)));
+      setTabsSync(() => filtered);
+
+      if (id === activeTabId) {
+        if (nextGroups.length > 0) {
+          const neighbor = nextGroups[Math.max(0, groupIdx - 1)];
+          const neighborLeaf = findLeafById(neighbor.root, neighbor.activeLeafId) ?? collectLeaves(neighbor.root)[0];
+          setActiveGroupIdSync(neighbor.id);
+          const targetId = neighborLeaf?.tabId ?? '';
+          setActiveTabId(targetId);
+          nextActive = targetId;
+        } else {
+          setActiveGroupIdSync(null);
+          const fallback = filtered[0]?.id ?? 'overview';
+          setActiveTabId(fallback);
+          nextActive = fallback;
+        }
+      }
+      return nextActive;
+    }
+
     if (id === activeTabId) {
-      const idx = tabs.findIndex(t => t.id === id);
+      const idx = allTabs.findIndex(t => t.id === id);
       if (idx > 0) {
-        nextActive = tabs[idx - 1].id;
-      } else if (idx < tabs.length - 1) {
-        nextActive = tabs[idx + 1].id;
+        nextActive = allTabs[idx - 1].id;
+      } else if (idx < allTabs.length - 1) {
+        nextActive = allTabs[idx + 1].id;
       } else {
         nextActive = filtered[0]?.id ?? 'overview';
       }
     }
-    setTerminalSlots(prev => prev.map(s => s === id ? null : s));
-    setTabs(filtered);
-    if (nextActive) setActiveTabId(nextActive);
+    setTerminalSlots(prev => prev.map(s => (s === id ? null : s)));
+    setTabsSync(() => filtered);
+    if (nextActive !== null) {
+      const targetGroup = findGroupByTabId(splitGroupsRef.current, nextActive);
+      if (targetGroup) {
+        focusGroup(targetGroup.id, findLeafByTabId(targetGroup.root, nextActive)?.id);
+      } else {
+        setActiveGroupIdSync(null);
+        setActiveTabId(nextActive);
+      }
+    }
     return nextActive;
-  }, [activeTabId, dialog, tabs, t]);
+  }, [activeTabId, focusGroup, setActiveGroupIdSync, setTabsSync]);
+
+  const handleCloseTerminal = useCallback(async (id: string, e?: React.MouseEvent): Promise<string | null> => {
+    e?.stopPropagation?.();
+    const tabToClose = tabsRef.current.find(t => t.id === id);
+    if (tabToClose?.type === 'editor' && tabToClose.isDirty) {
+      const confirmed = await dialog.confirm({ message: t('editor.confirm.close'), danger: true });
+      if (!confirmed) return null;
+    }
+    return removeTabAndUpdateGroups(id);
+  }, [dialog, removeTabAndUpdateGroups, t]);
 
   const handleOpenFile = useCallback((file: FileEntry, cwd: string) => {
     const isAbs = /^[a-zA-Z]:[/\\]/.test(file.path) || file.path.startsWith('\\\\') || file.path.startsWith('/');
@@ -308,40 +644,31 @@ export function useTabs(projectRoot: string) {
     if (layoutMode) {
       setLayoutMode(null);
     }
+    setActiveGroupIdSync(null);
     setActiveTabId(fileId);
-  }, [projectRoot, layoutMode, setLayoutMode]);
+  }, [projectRoot, layoutMode, setLayoutMode, setActiveGroupIdSync]);
 
-  const addTab = useCallback((tab: ConsoleTab, targetSlotIndex?: number) => {
+  const addTab = useCallback((tab: ConsoleTab, targetSlotIndex?: number, targetLeafId?: string) => {
     if (isSplittableTab(tab) && layoutMode) {
       const count = gridCellCount(layoutMode);
       setTerminalSlots(prevSlots => {
         const nextSlots = calculateNextSlots(prevSlots, count, tab.id, targetSlotIndex);
-        setTabs(prevTabs => orderTabsWithSlots([...prevTabs, tab], nextSlots));
+        setTabsSync(prevTabs => orderTabsWithSlots([...prevTabs, tab], nextSlots));
         return nextSlots;
       });
+      placeTabInGroups(tab, targetLeafId);
+    } else if (isSplittableTab(tab)) {
+      setTabsSync(prev => [...prev, tab]);
+      placeTabInGroups(tab, targetLeafId);
     } else {
-      setTabs(prev => [...prev, tab]);
+      setTabsSync(prev => [...prev, tab]);
+      setActiveGroupIdSync(null);
     }
-  }, [layoutMode]);
+  }, [layoutMode, placeTabInGroups, setActiveGroupIdSync, setTabsSync]);
 
 	const removeTabById = useCallback((id: string): string | null => {
-		const filtered = tabs.filter(t => t.id !== id);
-		let nextActive: string | null = null;
-		if (id === activeTabId) {
-			const idx = tabs.findIndex(t => t.id === id);
-			if (idx > 0) {
-				nextActive = tabs[idx - 1].id;
-			} else if (idx < tabs.length - 1) {
-				nextActive = tabs[idx + 1].id;
-			} else {
-				nextActive = filtered[0]?.id ?? 'overview';
-			}
-		}
-		setTerminalSlots(prev => prev.map(s => s === id ? null : s));
-		setTabs(filtered);
-		if (nextActive) setActiveTabId(nextActive);
-		return nextActive;
-	}, [tabs, activeTabId]);
+		return removeTabAndUpdateGroups(id);
+	}, [removeTabAndUpdateGroups]);
 
   const updateTabDirty = useCallback((tabId: string, dirty: boolean) => {
     setTabs(prev => prev.map(t => t.id === tabId ? { ...t, isDirty: dirty } : t));
@@ -377,6 +704,23 @@ export function useTabs(projectRoot: string) {
     setLayoutMode,
     terminalSlots,
     setTerminalSlots,
+    splitGroups,
+    setSplitGroups,
+    activeGroupId,
+    setActiveGroupId: setActiveGroupIdSync,
+    activeGroup,
+    activeLeaf,
+    horizontalCount,
+    verticalCount,
+    canSplitHorizontal,
+    canSplitVertical,
+    splitPane,
+    focusGroup,
+    focusTab,
+    restoreSplitState,
+    updateGroupRatios,
+    closeSplitPane,
+    placeTabInGroups,
     terminals,
     splittableTabs,
     showGrid,

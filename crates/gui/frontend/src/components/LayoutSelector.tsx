@@ -1,7 +1,68 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GridLayout } from '../hooks/useTabs';
 import { GRID_LAYOUTS, isCompositeLayout, layoutPreview } from '../hooks/useTabs';
+import type { SplitDirection } from '../splitTree';
+import { MAX_SPLIT_COLS, MAX_SPLIT_ROWS } from '../splitTree';
 import { useI18n } from '../I18nContext';
+
+interface SplitButtonsProps {
+  onSplit: (direction: SplitDirection) => void;
+  canSplitHorizontal: boolean;
+  canSplitVertical: boolean;
+  horizontalCount: number;
+  verticalCount: number;
+}
+
+export function SplitButtons({
+  onSplit,
+  canSplitHorizontal,
+  canSplitVertical,
+  horizontalCount,
+  verticalCount,
+}: SplitButtonsProps) {
+  const { t } = useI18n();
+  const hLabel = t('proj.layout.splitHorizontal');
+  const vLabel = t('proj.layout.splitVertical');
+  const hTitle = canSplitHorizontal
+    ? t('proj.layout.splitCount', { label: hLabel, count: String(horizontalCount), max: String(MAX_SPLIT_COLS) })
+    : t('proj.layout.splitLimitReached', { label: hLabel, max: String(MAX_SPLIT_COLS) });
+  const vTitle = canSplitVertical
+    ? t('proj.layout.splitCount', { label: vLabel, count: String(verticalCount), max: String(MAX_SPLIT_ROWS) })
+    : t('proj.layout.splitLimitReached', { label: vLabel, max: String(MAX_SPLIT_ROWS) });
+
+  return (
+    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', marginRight: '2px' }}>
+      <button
+        type="button"
+        className="split-action-btn"
+        data-testid="split-horizontal-btn"
+        disabled={!canSplitHorizontal}
+        title={hTitle}
+        aria-label={hLabel}
+        onClick={() => onSplit('horizontal')}
+      >
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="2" y="2.5" width="12" height="11" rx="2" />
+          <line x1="8" y1="2.5" x2="8" y2="13.5" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="split-action-btn"
+        data-testid="split-vertical-btn"
+        disabled={!canSplitVertical}
+        title={vTitle}
+        aria-label={vLabel}
+        onClick={() => onSplit('vertical')}
+      >
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="2" y="2.5" width="12" height="11" rx="2" />
+          <line x1="2" y1="8" x2="14" y2="8" />
+        </svg>
+      </button>
+    </div>
+  );
+}
 
 interface LayoutOptionProps {
   active: boolean;

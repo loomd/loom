@@ -94,8 +94,8 @@ let original = AppConfig {
 		shell_border_color: "#8b5cf6".to_string(),
 		shell_border_width: "1px".to_string(),
 		agent_notification_enabled: true,
-		window_material: "off".to_string(),
-		window_opacity: 82,
+		window_material: "acrylic".to_string(),
+		window_opacity: 55,
 		agent_skill_map: HashMap::new(),
 		floating_sidebar_enabled: true,
 		floating_sidebar_position: "right".to_string(),
@@ -242,8 +242,11 @@ fn test_get_set_window_material_and_opacity() {
             get_window_material, get_window_opacity, set_window_material, set_window_opacity,
         };
 
-        assert_eq!(get_window_material().expect("default material"), "off");
-        assert_eq!(get_window_opacity().expect("default opacity"), 82);
+        assert_eq!(get_window_material().expect("default material"), "acrylic");
+        assert_eq!(get_window_opacity().expect("default opacity"), 55);
+
+        set_window_material("off".to_string()).expect("set off");
+        assert_eq!(get_window_material().expect("get off"), "off");
 
         set_window_material("acrylic".to_string()).expect("set acrylic");
         assert_eq!(get_window_material().expect("get acrylic"), "acrylic");

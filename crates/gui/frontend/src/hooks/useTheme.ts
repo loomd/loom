@@ -57,8 +57,8 @@ export function useTheme(toast: { error: (msg: string) => void }) {
 		tRef.current = t;
 	}, [t]);
 	const [theme, setThemeState] = useState<"day" | "gray">("gray");
-	const [windowMaterial, setWindowMaterialState] = useState<WindowMaterial>("off");
-	const [windowOpacity, setWindowOpacityState] = useState<number>(82);
+	const [windowMaterial, setWindowMaterialState] = useState<WindowMaterial>("acrylic");
+	const [windowOpacity, setWindowOpacityState] = useState<number>(55);
 	const themeRef = useRef<"day" | "gray">("gray");
 	const materialRef = useRef<WindowMaterial>("off");
 	const opacityRef = useRef<number>(82);

@@ -67,8 +67,8 @@ interface Props {
 export default function SettingsPage({
 	theme,
 	onThemeChange,
-	windowMaterial = "off",
-	windowOpacity = 82,
+	windowMaterial = "acrylic",
+	windowOpacity = 55,
 	onWindowMaterialChange,
 	onWindowOpacityChange,
 	projectColumnAlign,
