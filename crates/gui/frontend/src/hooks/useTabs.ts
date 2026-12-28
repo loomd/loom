@@ -39,6 +39,8 @@ export interface ConsoleTab {
   env?: Record<string, string>;
   filePath?: string;
   pluginId?: string;
+  pluginScope?: 'global' | 'project';
+  pluginProjectId?: string | null;
   isDirty?: boolean;
   initialCommand?: string;
   /** Incremented to force FileEditor to re-read the file from disk */

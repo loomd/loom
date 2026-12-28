@@ -14,7 +14,9 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const UI_PLUGINS_DIR_NAME: &str = "ui-plugins";
+pub const PROJECT_PLUGINS_REL_DIR: &str = ".loom/plugins";
 pub const UI_PLUGIN_STATE_DIR_NAME: &str = "ui-plugin-state";
+pub const UI_PLUGIN_STATE_PROJECTS_DIR_NAME: &str = "projects";
 pub const UI_PLUGIN_MANIFEST_FILE: &str = "manifest.json";
 pub const UI_PLUGIN_KV_FILE: &str = "kv.json";
 pub const UI_PLUGIN_COOKIES_FILE: &str = "cookies.json";
@@ -58,6 +60,15 @@ pub struct UiPluginManifest {
     pub permissions: Vec<String>,
 }
 
+/// UI 插件来源作用域。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum UiPluginScope {
+    #[default]
+    Global,
+    Project,
+}
+
 /// 返回给前端的插件视图对象。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -75,6 +86,12 @@ pub struct UiPluginView {
     pub project_ids: Vec<String>,
     pub permissions: Vec<String>,
     pub manifest_error: Option<String>,
+    #[serde(default)]
+    pub scope: UiPluginScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
 }
 
 /// 插件读取数据文件返回值。
@@ -119,16 +136,65 @@ pub fn ui_plugin_state_root_dir() -> Result<PathBuf, String> {
     Ok(home.join(UI_PLUGIN_STATE_DIR_NAME))
 }
 
+/// 解析单个插件的运行期状态目录：`<state_root>/<id>`（全局）或 `<state_root>/projects/<project_id>/<id>`（项目级）。
+pub fn ui_plugin_state_dir_for_at(
+    state_root: &Path,
+    id: &str,
+    project_id: Option<&str>,
+) -> Result<PathBuf, String> {
+    validate_plugin_id(id)?;
+    match normalize_optional_project_id(project_id)? {
+        None => Ok(state_root.join(id)),
+        Some(pid) => Ok(state_root
+            .join(UI_PLUGIN_STATE_PROJECTS_DIR_NAME)
+            .join(pid)
+            .join(id)),
+    }
+}
+
 /// 解析单个插件的运行期状态目录：`<state_root>/<id>`。
 pub fn ui_plugin_state_dir_at(state_root: &Path, id: &str) -> Result<PathBuf, String> {
-    validate_plugin_id(id)?;
-    Ok(state_root.join(id))
+    ui_plugin_state_dir_for_at(state_root, id, None)
 }
 
 /// 解析单个插件的运行期状态目录：`<loom_home>/ui-plugin-state/<id>`。
 pub fn ui_plugin_state_dir(id: &str) -> Result<PathBuf, String> {
     let state_root = ui_plugin_state_root_dir()?;
     ui_plugin_state_dir_at(&state_root, id)
+}
+
+/// 校验并规范化可选的项目 ID，防止路径穿越。
+pub fn normalize_optional_project_id(project_id: Option<&str>) -> Result<Option<String>, String> {
+    let Some(raw) = project_id else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed == "." || trimmed == ".." {
+        return Err(format!("非法的项目 ID: '{}'", raw));
+    }
+    if trimmed
+        .chars()
+        .any(|c| c == '/' || c == '\\' || c == ':' || c.is_control())
+    {
+        return Err(format!("项目 ID 包含非法字符: '{}'", raw));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+/// 生成用于运行时进程/请求/监听隔离的唯一键。
+pub fn ui_plugin_runtime_key(id: &str, project_id: Option<&str>) -> String {
+    match project_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(pid) => format!("project:{}:{}", pid, id),
+        None => id.to_string(),
+    }
+}
+
+/// 计算指定项目下的项目级插件根目录：`<project_root>/.loom/plugins`。
+pub fn project_plugins_root_for(project_root: &Path) -> PathBuf {
+    project_root.join(PROJECT_PLUGINS_REL_DIR)
 }
 
 /// 校验并去重权限列表（保持传入顺序）。
@@ -179,8 +245,37 @@ pub fn require_ui_plugin_permission(
     id: &str,
     perm: &str,
 ) -> Result<(PathBuf, UiPluginManifest), String> {
-    let root = ui_plugins_root_dir()?;
-    require_ui_plugin_permission_at(&root, id, perm)
+    require_ui_plugin_permission_for(id, None, perm)
+}
+
+pub fn require_ui_plugin_permission_for_at(
+    global_root: &Path,
+    projects: &[crate::storage::Project],
+    id: &str,
+    project_id: Option<&str>,
+    perm: &str,
+) -> Result<(PathBuf, Option<PathBuf>, UiPluginManifest), String> {
+    let (plugin_dir, project_root, manifest) =
+        load_valid_manifest_for_at(global_root, projects, id, project_id)?;
+    if !has_permission(&manifest, perm) {
+        return Err(format!(
+            "权限拒绝：Loom 插件 '{}' 未在 manifest.json 的 permissions 中声明 '{}'",
+            id, perm
+        ));
+    }
+    Ok((plugin_dir, project_root, manifest))
+}
+
+pub fn require_ui_plugin_permission_for(
+    id: &str,
+    project_id: Option<&str>,
+    perm: &str,
+) -> Result<(PathBuf, UiPluginManifest), String> {
+    let global_root = ui_plugins_root_dir()?;
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    let (dir, _proj_root, manifest) =
+        require_ui_plugin_permission_for_at(&global_root, &projects, id, project_id, perm)?;
+    Ok((dir, manifest))
 }
 
 /// 校验 `openUrl` 目标地址（仅放行 `http://` 与 `https://`）。
@@ -385,8 +480,30 @@ fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 解析插件白名单根目录集合：`[plugin_dir] + manifest.data_roots`。
-pub fn resolve_allowed_roots_for(plugin_dir: &Path, manifest: &UiPluginManifest) -> Vec<PathBuf> {
+fn expand_data_root_entry(raw: &str, plugin_dir: &Path, project_root: Option<&Path>) -> PathBuf {
+    let replaced = match project_root {
+        Some(pr) => {
+            let pr_str = display_path_string(pr).replace('\\', "/");
+            let pr_clean = pr_str.trim_end_matches('/');
+            raw.replace("${projectRoot}", pr_clean)
+                .replace("${PROJECT_ROOT}", pr_clean)
+        }
+        None => raw.to_string(),
+    };
+    let expanded = expand_home_prefix(&replaced);
+    if expanded.is_absolute() {
+        expanded
+    } else {
+        plugin_dir.join(expanded)
+    }
+}
+
+/// 解析插件白名单根目录集合：`[plugin_dir] + manifest.data_roots`（支持 `${projectRoot}`）。
+pub fn resolve_allowed_roots_for_project(
+    plugin_dir: &Path,
+    project_root: Option<&Path>,
+    manifest: &UiPluginManifest,
+) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     let mut seen = BTreeSet::new();
 
@@ -402,12 +519,7 @@ pub fn resolve_allowed_roots_for(plugin_dir: &Path, manifest: &UiPluginManifest)
         if trimmed.is_empty() {
             continue;
         }
-        let expanded = expand_home_prefix(trimmed);
-        let joined = if expanded.is_absolute() {
-            expanded
-        } else {
-            plugin_dir.join(expanded)
-        };
+        let joined = expand_data_root_entry(trimmed, plugin_dir, project_root);
         if let Ok(canon) = canonicalize_preserving_tail(&joined) {
             let key = path_key(&canon);
             if seen.insert(key) {
@@ -417,6 +529,11 @@ pub fn resolve_allowed_roots_for(plugin_dir: &Path, manifest: &UiPluginManifest)
     }
 
     roots
+}
+
+/// 解析插件白名单根目录集合：`[plugin_dir] + manifest.data_roots`。
+pub fn resolve_allowed_roots_for(plugin_dir: &Path, manifest: &UiPluginManifest) -> Vec<PathBuf> {
+    resolve_allowed_roots_for_project(plugin_dir, None, manifest)
 }
 
 fn normalize_string_list(items: Vec<String>) -> Vec<String> {
@@ -431,7 +548,13 @@ fn normalize_string_list(items: Vec<String>) -> Vec<String> {
     out
 }
 
-fn load_manifest_view(plugin_dir: &Path, folder_id: &str) -> UiPluginView {
+fn load_manifest_view_with_scope(
+    plugin_dir: &Path,
+    folder_id: &str,
+    scope: UiPluginScope,
+    project_id: Option<String>,
+    project_name: Option<String>,
+) -> UiPluginView {
     let manifest_path = plugin_dir.join(UI_PLUGIN_MANIFEST_FILE);
     let dir_str = display_path_string(plugin_dir);
 
@@ -449,6 +572,9 @@ fn load_manifest_view(plugin_dir: &Path, folder_id: &str) -> UiPluginView {
         project_ids: Vec::new(),
         permissions: Vec::new(),
         manifest_error: Some(err),
+        scope,
+        project_id: project_id.clone(),
+        project_name: project_name.clone(),
     };
 
     if let Err(e) = validate_plugin_id(folder_id) {
@@ -491,7 +617,11 @@ fn load_manifest_view(plugin_dir: &Path, folder_id: &str) -> UiPluginView {
     let entry_full = plugin_dir.join(&rel_entry);
     let entry_exists = entry_full.is_file();
     let data_roots = normalize_string_list(manifest.data_roots);
-    let project_ids = normalize_string_list(manifest.project_ids);
+    let project_ids = if scope == UiPluginScope::Project {
+        Vec::new()
+    } else {
+        normalize_string_list(manifest.project_ids)
+    };
 
     UiPluginView {
         id: manifest.id,
@@ -520,11 +650,18 @@ fn load_manifest_view(plugin_dir: &Path, folder_id: &str) -> UiPluginView {
         project_ids,
         permissions,
         manifest_error: None,
+        scope,
+        project_id,
+        project_name,
     }
 }
 
-/// 列出指定插件根目录下的所有 UI 插件。
-pub fn list_ui_plugins_at(root: &Path) -> Result<Vec<UiPluginView>, String> {
+fn list_plugins_in_dir(
+    root: &Path,
+    scope: UiPluginScope,
+    project_id: Option<&str>,
+    project_name: Option<&str>,
+) -> Result<Vec<UiPluginView>, String> {
     if !root.exists() {
         return Ok(Vec::new());
     }
@@ -544,35 +681,138 @@ pub fn list_ui_plugins_at(root: &Path) -> Result<Vec<UiPluginView>, String> {
         if !path.join(UI_PLUGIN_MANIFEST_FILE).exists() {
             continue;
         }
-        items.push(load_manifest_view(&path, folder_name));
+        items.push(load_manifest_view_with_scope(
+            &path,
+            folder_name,
+            scope,
+            project_id.map(str::to_string),
+            project_name.map(str::to_string),
+        ));
     }
     items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+    Ok(items)
+}
+
+/// 列出指定插件根目录下的所有全局 UI 插件。
+pub fn list_ui_plugins_at(root: &Path) -> Result<Vec<UiPluginView>, String> {
+    list_plugins_in_dir(root, UiPluginScope::Global, None, None)
+}
+
+/// 列出指定项目 `.loom/plugins/` 下的所有项目级 UI 插件。
+pub fn list_project_ui_plugins_at(project: &crate::storage::Project) -> Result<Vec<UiPluginView>, String> {
+    let root = project_plugins_root_for(&project.root_path);
+    list_plugins_in_dir(
+        &root,
+        UiPluginScope::Project,
+        Some(&project.id),
+        Some(&project.name),
+    )
+}
+
+/// 列出全局插件 + 所有已注册项目的项目级插件（自动去重排序）。
+pub fn list_ui_plugins_all_at(
+    global_root: &Path,
+    projects: &[crate::storage::Project],
+) -> Result<Vec<UiPluginView>, String> {
+    let mut items = list_ui_plugins_at(global_root)?;
+    for proj in projects {
+        if !proj.root_path.is_dir() {
+            continue;
+        }
+        if let Ok(proj_plugins) = list_project_ui_plugins_at(proj) {
+            items.extend(proj_plugins);
+        }
+    }
+    items.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+            .then_with(|| match (a.scope, b.scope) {
+                (UiPluginScope::Project, UiPluginScope::Global) => std::cmp::Ordering::Less,
+                (UiPluginScope::Global, UiPluginScope::Project) => std::cmp::Ordering::Greater,
+                _ => a.project_id.cmp(&b.project_id),
+            })
+    });
     Ok(items)
 }
 
 pub fn list_ui_plugins() -> Result<Vec<UiPluginView>, String> {
     let root = ui_plugins_root_dir()?;
     let _ = fs::create_dir_all(&root);
-    list_ui_plugins_at(&root)
+    let projects = crate::storage::get_projects().unwrap_or_default();
+    list_ui_plugins_all_at(&root, &projects)
 }
 
-/// 获取单个插件详情。
-pub fn get_ui_plugin_at(root: &Path, id: &str) -> Result<UiPluginView, String> {
+/// 解析插件作用域对应的插件根目录与可选项目根目录。
+pub fn resolve_plugins_root_for_at(
+    global_root: &Path,
+    projects: &[crate::storage::Project],
+    project_id: Option<&str>,
+) -> Result<(PathBuf, Option<PathBuf>, UiPluginScope, Option<String>), String> {
+    match normalize_optional_project_id(project_id)? {
+        None => Ok((global_root.to_path_buf(), None, UiPluginScope::Global, None)),
+        Some(pid) => {
+            let proj = projects
+                .iter()
+                .find(|p| p.id == pid)
+                .ok_or_else(|| format!("未找到项目 '{}'", pid))?;
+            if !proj.root_path.is_dir() {
+                return Err(format!("项目 '{}' 的根目录不存在", proj.name));
+            }
+            Ok((
+                project_plugins_root_for(&proj.root_path),
+                Some(proj.root_path.clone()),
+                UiPluginScope::Project,
+                Some(proj.name.clone()),
+            ))
+        }
+    }
+}
+
+/// 获取单个插件详情（支持全局或项目级作用域）。
+pub fn get_ui_plugin_for_at(
+    global_root: &Path,
+    projects: &[crate::storage::Project],
+    id: &str,
+    project_id: Option<&str>,
+) -> Result<UiPluginView, String> {
     validate_plugin_id(id)?;
+    let norm_pid = normalize_optional_project_id(project_id)?;
+    let (root, _proj_root, scope, proj_name) =
+        resolve_plugins_root_for_at(global_root, projects, norm_pid.as_deref())?;
     let plugin_dir = root.join(id);
     if !plugin_dir.is_dir() {
         return Err(format!("UI 插件 '{}' 不存在", id));
     }
-    Ok(load_manifest_view(&plugin_dir, id))
+    Ok(load_manifest_view_with_scope(&plugin_dir, id, scope, norm_pid, proj_name))
+}
+
+/// 获取单个全局插件详情。
+pub fn get_ui_plugin_at(root: &Path, id: &str) -> Result<UiPluginView, String> {
+    get_ui_plugin_for_at(root, &[], id, None)
+}
+
+pub fn get_ui_plugin_for(id: &str, project_id: Option<&str>) -> Result<UiPluginView, String> {
+    let global_root = ui_plugins_root_dir()?;
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    get_ui_plugin_for_at(&global_root, &projects, id, project_id)
 }
 
 pub fn get_ui_plugin(id: &str) -> Result<UiPluginView, String> {
-    let root = ui_plugins_root_dir()?;
-    get_ui_plugin_at(&root, id)
+    get_ui_plugin_for(id, None)
 }
 
-fn load_valid_manifest(root: &Path, id: &str) -> Result<(PathBuf, UiPluginManifest), String> {
+fn load_valid_manifest_for_at(
+    global_root: &Path,
+    projects: &[crate::storage::Project],
+    id: &str,
+    project_id: Option<&str>,
+) -> Result<(PathBuf, Option<PathBuf>, UiPluginManifest), String> {
     validate_plugin_id(id)?;
+    let norm_pid = normalize_optional_project_id(project_id)?;
+    let (root, proj_root, _scope, _proj_name) =
+        resolve_plugins_root_for_at(global_root, projects, norm_pid.as_deref())?;
     let plugin_dir = root.join(id);
     if !plugin_dir.is_dir() {
         return Err(format!("Loom 插件 '{}' 不存在", id));
@@ -589,18 +829,26 @@ fn load_valid_manifest(root: &Path, id: &str) -> Result<(PathBuf, UiPluginManife
         ));
     }
     manifest.permissions = validate_permissions(manifest.permissions)?;
-    Ok((plugin_dir, manifest))
+    Ok((plugin_dir, proj_root, manifest))
 }
 
-/// 创建一个新的空白 Loom 插件（仅写入 `manifest.json`，不强制生成界面，等待 AI 绘制）。
-pub fn create_ui_plugin_at(
-    root: &Path,
+fn load_valid_manifest(root: &Path, id: &str) -> Result<(PathBuf, UiPluginManifest), String> {
+    let (dir, _proj_root, manifest) = load_valid_manifest_for_at(root, &[], id, None)?;
+    Ok((dir, manifest))
+}
+
+/// 创建一个新的空白 Loom 插件（仅写入 `manifest.json`，支持全局或指定项目 `.loom/plugins/`）。
+#[allow(clippy::too_many_arguments)]
+pub fn create_ui_plugin_for_at(
+    global_root: &Path,
+    projects: &[crate::storage::Project],
     id: &str,
     name: &str,
     description: Option<String>,
     data_roots: Vec<String>,
     project_ids: Vec<String>,
     permissions: Vec<String>,
+    target_project_id: Option<&str>,
 ) -> Result<UiPluginView, String> {
     validate_plugin_id(id)?;
     let display_name = name.trim();
@@ -608,7 +856,10 @@ pub fn create_ui_plugin_at(
         return Err("插件名称不能为空".to_string());
     }
     let valid_perms = validate_permissions(permissions)?;
-    fs::create_dir_all(root).map_err(|e| format!("无法创建插件根目录: {}", e))?;
+    let norm_pid = normalize_optional_project_id(target_project_id)?;
+    let (root, _proj_root, scope, proj_name) =
+        resolve_plugins_root_for_at(global_root, projects, norm_pid.as_deref())?;
+    fs::create_dir_all(&root).map_err(|e| format!("无法创建插件根目录: {}", e))?;
     let plugin_dir = root.join(id);
     if plugin_dir.exists() {
         return Err(format!("Loom 插件 '{}' 已存在", id));
@@ -623,13 +874,55 @@ pub fn create_ui_plugin_at(
         icon: None,
         version: Some("0.1.0".to_string()),
         data_roots: normalize_string_list(data_roots),
-        project_ids: normalize_string_list(project_ids),
+        project_ids: if scope == UiPluginScope::Project {
+            Vec::new()
+        } else {
+            normalize_string_list(project_ids)
+        },
         permissions: valid_perms,
     };
     let json = serde_json::to_string_pretty(&manifest)
         .map_err(|e| format!("序列化 manifest.json 失败: {}", e))?;
     atomic_write_text(&plugin_dir.join(UI_PLUGIN_MANIFEST_FILE), &json)?;
-    Ok(load_manifest_view(&plugin_dir, id))
+    Ok(load_manifest_view_with_scope(&plugin_dir, id, scope, norm_pid, proj_name))
+}
+
+/// 创建一个新的空白全局 Loom 插件（仅写入 `manifest.json`，不强制生成界面，等待 AI 绘制）。
+pub fn create_ui_plugin_at(
+    root: &Path,
+    id: &str,
+    name: &str,
+    description: Option<String>,
+    data_roots: Vec<String>,
+    project_ids: Vec<String>,
+    permissions: Vec<String>,
+) -> Result<UiPluginView, String> {
+    create_ui_plugin_for_at(root, &[], id, name, description, data_roots, project_ids, permissions, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn create_ui_plugin_for(
+    id: &str,
+    name: &str,
+    description: Option<String>,
+    data_roots: Vec<String>,
+    project_ids: Vec<String>,
+    permissions: Vec<String>,
+    target_project_id: Option<&str>,
+) -> Result<UiPluginView, String> {
+    let global_root = ui_plugins_root_dir()?;
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    create_ui_plugin_for_at(
+        &global_root,
+        &projects,
+        id,
+        name,
+        description,
+        data_roots,
+        project_ids,
+        permissions,
+        target_project_id,
+    )
 }
 
 pub fn create_ui_plugin(
@@ -640,14 +933,14 @@ pub fn create_ui_plugin(
     project_ids: Vec<String>,
     permissions: Vec<String>,
 ) -> Result<UiPluginView, String> {
-    let root = ui_plugins_root_dir()?;
-    create_ui_plugin_at(&root, id, name, description, data_roots, project_ids, permissions)
+    create_ui_plugin_for(id, name, description, data_roots, project_ids, permissions, None)
 }
 
-/// 更新指定 Loom 插件的 `manifest.json` 元数据（保留原有 `icon` / `version` 字段；若原文件损坏也允许重写修复）。
+/// 更新指定 Loom 插件的 `manifest.json` 元数据（支持全局或项目级作用域）。
 #[allow(clippy::too_many_arguments)]
-pub fn update_ui_plugin_at(
-    root: &Path,
+pub fn update_ui_plugin_for_at(
+    global_root: &Path,
+    projects: &[crate::storage::Project],
     id: &str,
     name: &str,
     description: Option<String>,
@@ -655,12 +948,16 @@ pub fn update_ui_plugin_at(
     data_roots: Vec<String>,
     project_ids: Vec<String>,
     permissions: Option<Vec<String>>,
+    target_project_id: Option<&str>,
 ) -> Result<UiPluginView, String> {
     validate_plugin_id(id)?;
     let display_name = name.trim();
     if display_name.is_empty() {
         return Err("插件名称不能为空".to_string());
     }
+    let norm_pid = normalize_optional_project_id(target_project_id)?;
+    let (root, _proj_root, scope, proj_name) =
+        resolve_plugins_root_for_at(global_root, projects, norm_pid.as_deref())?;
     let plugin_dir = root.join(id);
     if !plugin_dir.is_dir() {
         return Err(format!("Loom 插件 '{}' 不存在", id));
@@ -706,13 +1003,70 @@ pub fn update_ui_plugin_at(
             .and_then(|m| m.version.clone())
             .or_else(|| Some("0.1.0".to_string())),
         data_roots: normalize_string_list(data_roots),
-        project_ids: normalize_string_list(project_ids),
+        project_ids: if scope == UiPluginScope::Project {
+            Vec::new()
+        } else {
+            normalize_string_list(project_ids)
+        },
         permissions: resolved_permissions,
     };
     let json = serde_json::to_string_pretty(&manifest)
         .map_err(|e| format!("序列化 manifest.json 失败: {}", e))?;
     atomic_write_text(&plugin_dir.join(UI_PLUGIN_MANIFEST_FILE), &json)?;
-    Ok(load_manifest_view(&plugin_dir, id))
+    Ok(load_manifest_view_with_scope(&plugin_dir, id, scope, norm_pid, proj_name))
+}
+
+/// 更新指定全局 Loom 插件的 `manifest.json` 元数据（保留原有 `icon` / `version` 字段；若原文件损坏也允许重写修复）。
+#[allow(clippy::too_many_arguments)]
+pub fn update_ui_plugin_at(
+    root: &Path,
+    id: &str,
+    name: &str,
+    description: Option<String>,
+    entry: Option<String>,
+    data_roots: Vec<String>,
+    project_ids: Vec<String>,
+    permissions: Option<Vec<String>>,
+) -> Result<UiPluginView, String> {
+    update_ui_plugin_for_at(
+        root,
+        &[],
+        id,
+        name,
+        description,
+        entry,
+        data_roots,
+        project_ids,
+        permissions,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn update_ui_plugin_for(
+    id: &str,
+    name: &str,
+    description: Option<String>,
+    entry: Option<String>,
+    data_roots: Vec<String>,
+    project_ids: Vec<String>,
+    permissions: Option<Vec<String>>,
+    target_project_id: Option<&str>,
+) -> Result<UiPluginView, String> {
+    let global_root = ui_plugins_root_dir()?;
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    update_ui_plugin_for_at(
+        &global_root,
+        &projects,
+        id,
+        name,
+        description,
+        entry,
+        data_roots,
+        project_ids,
+        permissions,
+        target_project_id,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -725,9 +1079,7 @@ pub fn update_ui_plugin(
     project_ids: Vec<String>,
     permissions: Option<Vec<String>>,
 ) -> Result<UiPluginView, String> {
-    let root = ui_plugins_root_dir()?;
-    update_ui_plugin_at(
-        &root,
+    update_ui_plugin_for(
         id,
         name,
         description,
@@ -735,10 +1087,11 @@ pub fn update_ui_plugin(
         data_roots,
         project_ids,
         permissions,
+        None,
     )
 }
 
-/// 删除指定 Loom 插件目录及其独立运行期状态目录。
+/// 删除指定目录内的插件文件夹（仅允许删除根目录直接子目录）。
 pub fn delete_ui_plugin_at(root: &Path, id: &str) -> Result<(), String> {
     validate_plugin_id(id)?;
     let plugin_dir = root.join(id);
@@ -753,13 +1106,20 @@ pub fn delete_ui_plugin_at(root: &Path, id: &str) -> Result<(), String> {
     fs::remove_dir_all(&dir_canon).map_err(|e| format!("删除插件目录失败: {}", e))
 }
 
-pub fn delete_ui_plugin_with_state_at(
-    plugins_root: &Path,
+/// 删除指定 Loom 插件目录及其独立运行期状态目录（支持全局或项目级作用域）。
+pub fn delete_ui_plugin_with_state_for_at(
+    global_root: &Path,
     state_root: &Path,
+    projects: &[crate::storage::Project],
     id: &str,
+    project_id: Option<&str>,
 ) -> Result<(), String> {
-    delete_ui_plugin_at(plugins_root, id)?;
-    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
+    validate_plugin_id(id)?;
+    let norm_pid = normalize_optional_project_id(project_id)?;
+    let (root, _proj_root, _scope, _proj_name) =
+        resolve_plugins_root_for_at(global_root, projects, norm_pid.as_deref())?;
+    delete_ui_plugin_at(&root, id)?;
+    let state_dir = ui_plugin_state_dir_for_at(state_root, id, norm_pid.as_deref())?;
     if state_dir.is_dir() {
         let state_root_canon = canonicalize_preserving_tail(state_root)?;
         let state_dir_canon = canonicalize_preserving_tail(&state_dir)?;
@@ -773,14 +1133,28 @@ pub fn delete_ui_plugin_with_state_at(
     Ok(())
 }
 
-pub fn delete_ui_plugin(id: &str) -> Result<(), String> {
-    let root = ui_plugins_root_dir()?;
-    let state_root = ui_plugin_state_root_dir()?;
-    delete_ui_plugin_with_state_at(&root, &state_root, id)
+pub fn delete_ui_plugin_with_state_at(
+    plugins_root: &Path,
+    state_root: &Path,
+    id: &str,
+) -> Result<(), String> {
+    delete_ui_plugin_with_state_for_at(plugins_root, state_root, &[], id, None)
 }
 
-fn resolve_scoped_target(
+pub fn delete_ui_plugin_for(id: &str, project_id: Option<&str>) -> Result<(), String> {
+    let root = ui_plugins_root_dir()?;
+    let state_root = ui_plugin_state_root_dir()?;
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    delete_ui_plugin_with_state_for_at(&root, &state_root, &projects, id, project_id)
+}
+
+pub fn delete_ui_plugin(id: &str) -> Result<(), String> {
+    delete_ui_plugin_for(id, None)
+}
+
+fn resolve_scoped_target_for(
     plugin_dir: &Path,
+    project_root: Option<&Path>,
     manifest: &UiPluginManifest,
     requested_path: &str,
 ) -> Result<PathBuf, String> {
@@ -788,18 +1162,28 @@ fn resolve_scoped_target(
     if trimmed.is_empty() {
         return Err("文件路径不能为空".to_string());
     }
-    let expanded = expand_home_prefix(trimmed);
+    let replaced = match project_root {
+        Some(pr) => {
+            let pr_str = display_path_string(pr).replace('\\', "/");
+            let pr_clean = pr_str.trim_end_matches('/');
+            trimmed
+                .replace("${projectRoot}", pr_clean)
+                .replace("${PROJECT_ROOT}", pr_clean)
+        }
+        None => trimmed.to_string(),
+    };
+    let expanded = expand_home_prefix(&replaced);
     let candidate = if expanded.is_absolute() {
         expanded
     } else {
-        let rel = validate_rel_path(trimmed)?;
+        let rel = validate_rel_path(&replaced)?;
         plugin_dir.join(rel)
     };
     let resolved = canonicalize_preserving_tail(&candidate)?;
     if has_permission(manifest, "fs:all") {
         return Ok(resolved);
     }
-    let allowed_roots = resolve_allowed_roots_for(plugin_dir, manifest);
+    let allowed_roots = resolve_allowed_roots_for_project(plugin_dir, project_root, manifest);
     if !allowed_roots.iter().any(|r| is_path_within(&resolved, r)) {
         return Err(format!(
             "权限拒绝：路径 '{}' 不在插件 '{}' 的白名单目录（插件自身目录或 manifest.dataRoots）内；如需访问任意路径，请在 permissions 中声明 'fs:all'",
@@ -810,28 +1194,51 @@ fn resolve_scoped_target(
 }
 
 /// 供 `downloadToFile` 等宿主能力校验并解析目标写入路径（遵循 `fs:all` 或 `plugin_dir + dataRoots`）。
+pub fn resolve_ui_plugin_write_target_for_at(
+    global_root: &Path,
+    projects: &[crate::storage::Project],
+    id: &str,
+    project_id: Option<&str>,
+    requested_path: &str,
+) -> Result<PathBuf, String> {
+    let (plugin_dir, project_root, manifest) =
+        load_valid_manifest_for_at(global_root, projects, id, project_id)?;
+    resolve_scoped_target_for(&plugin_dir, project_root.as_deref(), &manifest, requested_path)
+}
+
 pub fn resolve_ui_plugin_write_target_at(
     root: &Path,
     id: &str,
     requested_path: &str,
 ) -> Result<PathBuf, String> {
-    let (plugin_dir, manifest) = load_valid_manifest(root, id)?;
-    resolve_scoped_target(&plugin_dir, &manifest, requested_path)
+    resolve_ui_plugin_write_target_for_at(root, &[], id, None, requested_path)
+}
+
+pub fn resolve_ui_plugin_write_target_for(
+    id: &str,
+    project_id: Option<&str>,
+    requested_path: &str,
+) -> Result<PathBuf, String> {
+    let global_root = ui_plugins_root_dir()?;
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    resolve_ui_plugin_write_target_for_at(&global_root, &projects, id, project_id, requested_path)
 }
 
 pub fn resolve_ui_plugin_write_target(id: &str, requested_path: &str) -> Result<PathBuf, String> {
-    let root = ui_plugins_root_dir()?;
-    resolve_ui_plugin_write_target_at(&root, id, requested_path)
+    resolve_ui_plugin_write_target_for(id, None, requested_path)
 }
 
-/// 读取插件作用域内的文本数据文件。
-pub fn read_ui_plugin_data_at(
-    root: &Path,
+/// 读取插件作用域内的文本数据文件（支持全局或项目级作用域）。
+pub fn read_ui_plugin_data_for_at(
+    global_root: &Path,
+    projects: &[crate::storage::Project],
     id: &str,
+    project_id: Option<&str>,
     requested_path: &str,
 ) -> Result<UiPluginDataRead, String> {
-    let (plugin_dir, manifest) = load_valid_manifest(root, id)?;
-    let target = resolve_scoped_target(&plugin_dir, &manifest, requested_path)?;
+    let (plugin_dir, project_root, manifest) =
+        load_valid_manifest_for_at(global_root, projects, id, project_id)?;
+    let target = resolve_scoped_target_for(&plugin_dir, project_root.as_deref(), &manifest, requested_path)?;
     if !target.is_file() {
         return Err(format!("文件不存在: {}", display_path_string(&target)));
     }
@@ -848,15 +1255,34 @@ pub fn read_ui_plugin_data_at(
     })
 }
 
+pub fn read_ui_plugin_data_at(
+    root: &Path,
+    id: &str,
+    requested_path: &str,
+) -> Result<UiPluginDataRead, String> {
+    read_ui_plugin_data_for_at(root, &[], id, None, requested_path)
+}
+
+pub fn read_ui_plugin_data_for(
+    id: &str,
+    project_id: Option<&str>,
+    requested_path: &str,
+) -> Result<UiPluginDataRead, String> {
+    let global_root = ui_plugins_root_dir()?;
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    read_ui_plugin_data_for_at(&global_root, &projects, id, project_id, requested_path)
+}
+
 pub fn read_ui_plugin_data(id: &str, requested_path: &str) -> Result<UiPluginDataRead, String> {
-    let root = ui_plugins_root_dir()?;
-    read_ui_plugin_data_at(&root, id, requested_path)
+    read_ui_plugin_data_for(id, None, requested_path)
 }
 
 /// 原子写入插件作用域内的文本数据文件；可选 `expected_mtime_ms` 防止与终端 AI 并发覆盖。
-pub fn write_ui_plugin_data_at(
-    root: &Path,
+pub fn write_ui_plugin_data_for_at(
+    global_root: &Path,
+    projects: &[crate::storage::Project],
     id: &str,
+    project_id: Option<&str>,
     requested_path: &str,
     content: &str,
     expected_mtime_ms: Option<u64>,
@@ -864,8 +1290,9 @@ pub fn write_ui_plugin_data_at(
     if content.len() as u64 > MAX_DATA_FILE_BYTES {
         return Err(format!("写入内容超过大小限制 ({} MB)", MAX_DATA_FILE_BYTES / 1024 / 1024));
     }
-    let (plugin_dir, manifest) = load_valid_manifest(root, id)?;
-    let target = resolve_scoped_target(&plugin_dir, &manifest, requested_path)?;
+    let (plugin_dir, project_root, manifest) =
+        load_valid_manifest_for_at(global_root, projects, id, project_id)?;
+    let target = resolve_scoped_target_for(&plugin_dir, project_root.as_deref(), &manifest, requested_path)?;
     if let Some(expected) = expected_mtime_ms {
         if target.is_file() {
             let meta = fs::metadata(&target).map_err(|e| format!("读取文件元数据失败: {}", e))?;
@@ -888,25 +1315,57 @@ pub fn write_ui_plugin_data_at(
     })
 }
 
+pub fn write_ui_plugin_data_at(
+    root: &Path,
+    id: &str,
+    requested_path: &str,
+    content: &str,
+    expected_mtime_ms: Option<u64>,
+) -> Result<UiPluginDataWrite, String> {
+    write_ui_plugin_data_for_at(root, &[], id, None, requested_path, content, expected_mtime_ms)
+}
+
+pub fn write_ui_plugin_data_for(
+    id: &str,
+    project_id: Option<&str>,
+    requested_path: &str,
+    content: &str,
+    expected_mtime_ms: Option<u64>,
+) -> Result<UiPluginDataWrite, String> {
+    let global_root = ui_plugins_root_dir()?;
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    write_ui_plugin_data_for_at(
+        &global_root,
+        &projects,
+        id,
+        project_id,
+        requested_path,
+        content,
+        expected_mtime_ms,
+    )
+}
+
 pub fn write_ui_plugin_data(
     id: &str,
     requested_path: &str,
     content: &str,
     expected_mtime_ms: Option<u64>,
 ) -> Result<UiPluginDataWrite, String> {
-    let root = ui_plugins_root_dir()?;
-    write_ui_plugin_data_at(&root, id, requested_path, content, expected_mtime_ms)
+    write_ui_plugin_data_for(id, None, requested_path, content, expected_mtime_ms)
 }
 
 /// 列出插件作用域内某个目录下的直接子项（省略 path 时默认插件自身目录）。
-pub fn list_ui_plugin_dir_at(
-    root: &Path,
+pub fn list_ui_plugin_dir_for_at(
+    global_root: &Path,
+    projects: &[crate::storage::Project],
     id: &str,
+    project_id: Option<&str>,
     requested_path: Option<&str>,
 ) -> Result<Vec<UiPluginDirEntry>, String> {
-    let (plugin_dir, manifest) = load_valid_manifest(root, id)?;
+    let (plugin_dir, project_root, manifest) =
+        load_valid_manifest_for_at(global_root, projects, id, project_id)?;
     let target = match requested_path.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(p) => resolve_scoped_target(&plugin_dir, &manifest, p)?,
+        Some(p) => resolve_scoped_target_for(&plugin_dir, project_root.as_deref(), &manifest, p)?,
         None => canonicalize_preserving_tail(&plugin_dir)?,
     };
     if !target.is_dir() {
@@ -933,9 +1392,26 @@ pub fn list_ui_plugin_dir_at(
     Ok(entries)
 }
 
+pub fn list_ui_plugin_dir_at(
+    root: &Path,
+    id: &str,
+    requested_path: Option<&str>,
+) -> Result<Vec<UiPluginDirEntry>, String> {
+    list_ui_plugin_dir_for_at(root, &[], id, None, requested_path)
+}
+
+pub fn list_ui_plugin_dir_for(
+    id: &str,
+    project_id: Option<&str>,
+    requested_path: Option<&str>,
+) -> Result<Vec<UiPluginDirEntry>, String> {
+    let global_root = ui_plugins_root_dir()?;
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    list_ui_plugin_dir_for_at(&global_root, &projects, id, project_id, requested_path)
+}
+
 pub fn list_ui_plugin_dir(id: &str, requested_path: Option<&str>) -> Result<Vec<UiPluginDirEntry>, String> {
-    let root = ui_plugins_root_dir()?;
-    list_ui_plugin_dir_at(&root, id, requested_path)
+    list_ui_plugin_dir_for(id, None, requested_path)
 }
 
 /// 根据文件扩展名推断静态资源的 MIME Content-Type。
@@ -1058,20 +1534,88 @@ fn write_kv_map(
     atomic_write_text(&state_dir.join(UI_PLUGIN_KV_FILE), &json)
 }
 
+pub fn kv_get_for_at(
+    global_root: &Path,
+    state_root: &Path,
+    projects: &[crate::storage::Project],
+    id: &str,
+    project_id: Option<&str>,
+    key: &str,
+) -> Result<Option<serde_json::Value>, String> {
+    require_ui_plugin_permission_for_at(global_root, projects, id, project_id, "kv")?;
+    let k = key.trim();
+    if k.is_empty() {
+        return Err("KV key 不能为空".to_string());
+    }
+    let state_dir = ui_plugin_state_dir_for_at(state_root, id, project_id)?;
+    let map = read_kv_map(&state_dir)?;
+    Ok(map.get(k).cloned())
+}
+
+pub fn kv_set_for_at(
+    global_root: &Path,
+    state_root: &Path,
+    projects: &[crate::storage::Project],
+    id: &str,
+    project_id: Option<&str>,
+    key: &str,
+    value: serde_json::Value,
+) -> Result<(), String> {
+    require_ui_plugin_permission_for_at(global_root, projects, id, project_id, "kv")?;
+    let k = key.trim();
+    if k.is_empty() {
+        return Err("KV key 不能为空".to_string());
+    }
+    let state_dir = ui_plugin_state_dir_for_at(state_root, id, project_id)?;
+    let mut map = read_kv_map(&state_dir)?;
+    map.insert(k.to_string(), value);
+    write_kv_map(&state_dir, &map)
+}
+
+pub fn kv_delete_for_at(
+    global_root: &Path,
+    state_root: &Path,
+    projects: &[crate::storage::Project],
+    id: &str,
+    project_id: Option<&str>,
+    key: &str,
+) -> Result<bool, String> {
+    require_ui_plugin_permission_for_at(global_root, projects, id, project_id, "kv")?;
+    let k = key.trim();
+    if k.is_empty() {
+        return Err("KV key 不能为空".to_string());
+    }
+    let state_dir = ui_plugin_state_dir_for_at(state_root, id, project_id)?;
+    let mut map = read_kv_map(&state_dir)?;
+    let removed = map.remove(k).is_some();
+    if removed {
+        write_kv_map(&state_dir, &map)?;
+    }
+    Ok(removed)
+}
+
+pub fn kv_keys_for_at(
+    global_root: &Path,
+    state_root: &Path,
+    projects: &[crate::storage::Project],
+    id: &str,
+    project_id: Option<&str>,
+) -> Result<Vec<String>, String> {
+    require_ui_plugin_permission_for_at(global_root, projects, id, project_id, "kv")?;
+    let state_dir = ui_plugin_state_dir_for_at(state_root, id, project_id)?;
+    let map = read_kv_map(&state_dir)?;
+    let mut keys: Vec<String> = map.keys().cloned().collect();
+    keys.sort();
+    Ok(keys)
+}
+
 pub fn kv_get_at(
     plugins_root: &Path,
     state_root: &Path,
     id: &str,
     key: &str,
 ) -> Result<Option<serde_json::Value>, String> {
-    require_ui_plugin_permission_at(plugins_root, id, "kv")?;
-    let k = key.trim();
-    if k.is_empty() {
-        return Err("KV key 不能为空".to_string());
-    }
-    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
-    let map = read_kv_map(&state_dir)?;
-    Ok(map.get(k).cloned())
+    kv_get_for_at(plugins_root, state_root, &[], id, None, key)
 }
 
 pub fn kv_set_at(
@@ -1081,15 +1625,7 @@ pub fn kv_set_at(
     key: &str,
     value: serde_json::Value,
 ) -> Result<(), String> {
-    require_ui_plugin_permission_at(plugins_root, id, "kv")?;
-    let k = key.trim();
-    if k.is_empty() {
-        return Err("KV key 不能为空".to_string());
-    }
-    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
-    let mut map = read_kv_map(&state_dir)?;
-    map.insert(k.to_string(), value);
-    write_kv_map(&state_dir, &map)
+    kv_set_for_at(plugins_root, state_root, &[], id, None, key, value)
 }
 
 pub fn kv_delete_at(
@@ -1098,18 +1634,7 @@ pub fn kv_delete_at(
     id: &str,
     key: &str,
 ) -> Result<bool, String> {
-    require_ui_plugin_permission_at(plugins_root, id, "kv")?;
-    let k = key.trim();
-    if k.is_empty() {
-        return Err("KV key 不能为空".to_string());
-    }
-    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
-    let mut map = read_kv_map(&state_dir)?;
-    let removed = map.remove(k).is_some();
-    if removed {
-        write_kv_map(&state_dir, &map)?;
-    }
-    Ok(removed)
+    kv_delete_for_at(plugins_root, state_root, &[], id, None, key)
 }
 
 pub fn kv_keys_at(
@@ -1117,28 +1642,56 @@ pub fn kv_keys_at(
     state_root: &Path,
     id: &str,
 ) -> Result<Vec<String>, String> {
-    require_ui_plugin_permission_at(plugins_root, id, "kv")?;
-    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
-    let map = read_kv_map(&state_dir)?;
-    let mut keys: Vec<String> = map.keys().cloned().collect();
-    keys.sort();
-    Ok(keys)
+    kv_keys_for_at(plugins_root, state_root, &[], id, None)
+}
+
+pub fn kv_get_for(
+    id: &str,
+    project_id: Option<&str>,
+    key: &str,
+) -> Result<Option<serde_json::Value>, String> {
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    kv_get_for_at(&ui_plugins_root_dir()?, &ui_plugin_state_root_dir()?, &projects, id, project_id, key)
+}
+
+pub fn kv_set_for(
+    id: &str,
+    project_id: Option<&str>,
+    key: &str,
+    value: serde_json::Value,
+) -> Result<(), String> {
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    kv_set_for_at(&ui_plugins_root_dir()?, &ui_plugin_state_root_dir()?, &projects, id, project_id, key, value)
+}
+
+pub fn kv_delete_for(
+    id: &str,
+    project_id: Option<&str>,
+    key: &str,
+) -> Result<bool, String> {
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    kv_delete_for_at(&ui_plugins_root_dir()?, &ui_plugin_state_root_dir()?, &projects, id, project_id, key)
+}
+
+pub fn kv_keys_for(id: &str, project_id: Option<&str>) -> Result<Vec<String>, String> {
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    kv_keys_for_at(&ui_plugins_root_dir()?, &ui_plugin_state_root_dir()?, &projects, id, project_id)
 }
 
 pub fn kv_get(id: &str, key: &str) -> Result<Option<serde_json::Value>, String> {
-    kv_get_at(&ui_plugins_root_dir()?, &ui_plugin_state_root_dir()?, id, key)
+    kv_get_for(id, None, key)
 }
 
 pub fn kv_set(id: &str, key: &str, value: serde_json::Value) -> Result<(), String> {
-    kv_set_at(&ui_plugins_root_dir()?, &ui_plugin_state_root_dir()?, id, key, value)
+    kv_set_for(id, None, key, value)
 }
 
 pub fn kv_delete(id: &str, key: &str) -> Result<bool, String> {
-    kv_delete_at(&ui_plugins_root_dir()?, &ui_plugin_state_root_dir()?, id, key)
+    kv_delete_for(id, None, key)
 }
 
 pub fn kv_keys(id: &str) -> Result<Vec<String>, String> {
-    kv_keys_at(&ui_plugins_root_dir()?, &ui_plugin_state_root_dir()?, id)
+    kv_keys_for(id, None)
 }
 
 /// 按插件隔离并持久化在 `ui-plugin-state/<id>/cookies.json` 的 Cookie 条目。
@@ -1254,8 +1807,12 @@ fn parse_http_date_ms(raw: &str) -> Option<u64> {
     }
 }
 
-pub fn load_cookie_jar_at(state_root: &Path, id: &str) -> Result<Vec<StoredCookie>, String> {
-    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
+pub fn load_cookie_jar_for_at(
+    state_root: &Path,
+    id: &str,
+    project_id: Option<&str>,
+) -> Result<Vec<StoredCookie>, String> {
+    let state_dir = ui_plugin_state_dir_for_at(state_root, id, project_id)?;
     let file = state_dir.join(UI_PLUGIN_COOKIES_FILE);
     if !file.is_file() {
         return Ok(Vec::new());
@@ -1268,12 +1825,17 @@ pub fn load_cookie_jar_at(state_root: &Path, id: &str) -> Result<Vec<StoredCooki
     Ok(cookies)
 }
 
-pub fn save_cookie_jar_at(
+pub fn load_cookie_jar_at(state_root: &Path, id: &str) -> Result<Vec<StoredCookie>, String> {
+    load_cookie_jar_for_at(state_root, id, None)
+}
+
+pub fn save_cookie_jar_for_at(
     state_root: &Path,
     id: &str,
+    project_id: Option<&str>,
     cookies: &[StoredCookie],
 ) -> Result<(), String> {
-    let state_dir = ui_plugin_state_dir_at(state_root, id)?;
+    let state_dir = ui_plugin_state_dir_for_at(state_root, id, project_id)?;
     let now = now_unix_ms();
     let mut kept: Vec<&StoredCookie> = cookies
         .iter()
@@ -1288,10 +1850,19 @@ pub fn save_cookie_jar_at(
     atomic_write_text(&state_dir.join(UI_PLUGIN_COOKIES_FILE), &json)
 }
 
-/// 根据目标 URL 生成 Cookie 请求头值（仅匹配域名、路径、安全标志及未过期项）。
-pub fn build_cookie_header_at(
+pub fn save_cookie_jar_at(
     state_root: &Path,
     id: &str,
+    cookies: &[StoredCookie],
+) -> Result<(), String> {
+    save_cookie_jar_for_at(state_root, id, None, cookies)
+}
+
+/// 根据目标 URL 生成 Cookie 请求头值（仅匹配域名、路径、安全标志及未过期项）。
+pub fn build_cookie_header_for_at(
+    state_root: &Path,
+    id: &str,
+    project_id: Option<&str>,
     target_url: &str,
 ) -> Result<Option<String>, String> {
     let parsed = reqwest::Url::parse(target_url).map_err(|e| format!("无效 URL: {}", e))?;
@@ -1300,7 +1871,7 @@ pub fn build_cookie_header_at(
     };
     let is_https = parsed.scheme().eq_ignore_ascii_case("https");
     let req_path = parsed.path();
-    let cookies = load_cookie_jar_at(state_root, id)?;
+    let cookies = load_cookie_jar_for_at(state_root, id, project_id)?;
     let mut pairs: Vec<String> = Vec::new();
     for c in cookies {
         if c.secure && !is_https {
@@ -1321,10 +1892,19 @@ pub fn build_cookie_header_at(
     }
 }
 
-/// 解析响应中的多条 `Set-Cookie` 头并更新持久化 Cookie Jar。
-pub fn ingest_set_cookie_headers_at(
+pub fn build_cookie_header_at(
     state_root: &Path,
     id: &str,
+    target_url: &str,
+) -> Result<Option<String>, String> {
+    build_cookie_header_for_at(state_root, id, None, target_url)
+}
+
+/// 解析响应中的多条 `Set-Cookie` 头并更新持久化 Cookie Jar。
+pub fn ingest_set_cookie_headers_for_at(
+    state_root: &Path,
+    id: &str,
+    project_id: Option<&str>,
     target_url: &str,
     set_cookie_values: &[String],
 ) -> Result<(), String> {
@@ -1336,7 +1916,7 @@ pub fn ingest_set_cookie_headers_at(
         return Ok(());
     };
     let host_lower = host.to_ascii_lowercase();
-    let mut cookies = load_cookie_jar_at(state_root, id)?;
+    let mut cookies = load_cookie_jar_for_at(state_root, id, project_id)?;
     let now = now_unix_ms();
 
     for raw in set_cookie_values {
@@ -1424,18 +2004,29 @@ pub fn ingest_set_cookie_headers_at(
         });
     }
 
-    save_cookie_jar_at(state_root, id, &cookies)
+    save_cookie_jar_for_at(state_root, id, project_id, &cookies)
+}
+
+pub fn ingest_set_cookie_headers_at(
+    state_root: &Path,
+    id: &str,
+    target_url: &str,
+    set_cookie_values: &[String],
+) -> Result<(), String> {
+    ingest_set_cookie_headers_for_at(state_root, id, None, target_url, set_cookie_values)
 }
 
 /// 清理指定插件（或指定域名）的持久化 Cookie。
-pub fn clear_cookies_at(
-    plugins_root: &Path,
+pub fn clear_cookies_for_at(
+    global_root: &Path,
     state_root: &Path,
+    projects: &[crate::storage::Project],
     id: &str,
+    project_id: Option<&str>,
     domain: Option<&str>,
 ) -> Result<usize, String> {
-    require_ui_plugin_permission_at(plugins_root, id, "net")?;
-    let mut cookies = load_cookie_jar_at(state_root, id)?;
+    require_ui_plugin_permission_for_at(global_root, projects, id, project_id, "net")?;
+    let mut cookies = load_cookie_jar_for_at(state_root, id, project_id)?;
     let before = cookies.len();
     match domain.map(str::trim).filter(|s| !s.is_empty()) {
         Some(filter) => {
@@ -1448,21 +2039,64 @@ pub fn clear_cookies_at(
         None => cookies.clear(),
     }
     let removed = before - cookies.len();
-    save_cookie_jar_at(state_root, id, &cookies)?;
+    save_cookie_jar_for_at(state_root, id, project_id, &cookies)?;
     Ok(removed)
 }
 
-pub fn clear_cookies(id: &str, domain: Option<&str>) -> Result<usize, String> {
-    clear_cookies_at(
+pub fn clear_cookies_at(
+    plugins_root: &Path,
+    state_root: &Path,
+    id: &str,
+    domain: Option<&str>,
+) -> Result<usize, String> {
+    clear_cookies_for_at(plugins_root, state_root, &[], id, None, domain)
+}
+
+pub fn clear_cookies_for(
+    id: &str,
+    project_id: Option<&str>,
+    domain: Option<&str>,
+) -> Result<usize, String> {
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    clear_cookies_for_at(
         &ui_plugins_root_dir()?,
         &ui_plugin_state_root_dir()?,
+        &projects,
         id,
+        project_id,
         domain,
     )
 }
 
+pub fn clear_cookies(id: &str, domain: Option<&str>) -> Result<usize, String> {
+    clear_cookies_for(id, None, domain)
+}
+
+pub fn build_cookie_header_for(
+    id: &str,
+    project_id: Option<&str>,
+    target_url: &str,
+) -> Result<Option<String>, String> {
+    build_cookie_header_for_at(&ui_plugin_state_root_dir()?, id, project_id, target_url)
+}
+
 pub fn build_cookie_header(id: &str, target_url: &str) -> Result<Option<String>, String> {
-    build_cookie_header_at(&ui_plugin_state_root_dir()?, id, target_url)
+    build_cookie_header_for(id, None, target_url)
+}
+
+pub fn ingest_set_cookie_headers_for(
+    id: &str,
+    project_id: Option<&str>,
+    target_url: &str,
+    set_cookie_values: &[String],
+) -> Result<(), String> {
+    ingest_set_cookie_headers_for_at(
+        &ui_plugin_state_root_dir()?,
+        id,
+        project_id,
+        target_url,
+        set_cookie_values,
+    )
 }
 
 pub fn ingest_set_cookie_headers(
@@ -1470,16 +2104,24 @@ pub fn ingest_set_cookie_headers(
     target_url: &str,
     set_cookie_values: &[String],
 ) -> Result<(), String> {
-    ingest_set_cookie_headers_at(&ui_plugin_state_root_dir()?, id, target_url, set_cookie_values)
+    ingest_set_cookie_headers_for(id, None, target_url, set_cookie_values)
 }
 
-/// 生成注入插件入口 HTML 的轻量 `window.loom` 通信 SDK 脚本。
-pub fn build_plugin_sdk_script(plugin_id: &str) -> String {
+/// 生成注入插件入口 HTML 的轻量 `window.loom` 通信 SDK 脚本（支持作用域元数据）。
+pub fn build_plugin_sdk_script_for(plugin_id: &str, project_id: Option<&str>) -> String {
     let id_json = serde_json::to_string(plugin_id).unwrap_or_else(|_| "\"\"".to_string());
+    let norm_pid = project_id.map(str::trim).filter(|s| !s.is_empty());
+    let scope_json = if norm_pid.is_some() { "\"project\"" } else { "\"global\"" };
+    let pid_json = match norm_pid {
+        Some(pid) => serde_json::to_string(pid).unwrap_or_else(|_| "null".to_string()),
+        None => "null".to_string(),
+    };
     format!(
         r#"<script data-loom-sdk="1">(function(){{
   if (window.loom && window.loom.__loomSdk) return;
   var pluginId = {id_json};
+  var pluginScope = {scope_json};
+  var pluginProjectId = {pid_json};
   var seq = 0;
   var pending = new Map();
   var dataListeners = new Set();
@@ -1531,6 +2173,8 @@ pub fn build_plugin_sdk_script(plugin_id: &str) -> String {
   window.loom = {{
     __loomSdk: 1,
     pluginId: pluginId,
+    scope: pluginScope,
+    projectId: pluginProjectId,
     getContext: function() {{ return call("getContext"); }},
     getTheme: function() {{ return call("getTheme"); }},
     readFile: function(path) {{ return call("readFile", {{ path: path }}); }},
@@ -1580,9 +2224,14 @@ pub fn build_plugin_sdk_script(plugin_id: &str) -> String {
     )
 }
 
+/// 兼容旧签名：生成全局插件 SDK bootstrap 脚本。
+pub fn build_plugin_sdk_script(plugin_id: &str) -> String {
+    build_plugin_sdk_script_for(plugin_id, None)
+}
+
 /// 将 SDK bootstrap 脚本注入入口 HTML（尽量紧跟 `<head>` 或文档起始位置）。
-pub fn inject_sdk_into_html(html: &str, plugin_id: &str) -> String {
-    let script = build_plugin_sdk_script(plugin_id);
+pub fn inject_sdk_into_html_for(html: &str, plugin_id: &str, project_id: Option<&str>) -> String {
+    let script = build_plugin_sdk_script_for(plugin_id, project_id);
     let lower = html.to_ascii_lowercase();
     if let Some(head_pos) = lower.find("<head") {
         if let Some(rel_end) = lower[head_pos..].find('>') {
@@ -1607,14 +2256,22 @@ pub fn inject_sdk_into_html(html: &str, plugin_id: &str) -> String {
     format!("{}{}", script, html)
 }
 
+pub fn inject_sdk_into_html(html: &str, plugin_id: &str) -> String {
+    inject_sdk_into_html_for(html, plugin_id, None)
+}
+
 /// 读取插件静态资源（供 `loom-plugin://` 自定义协议调用），严格限制在插件自身目录内。
 /// 若请求路径命中插件入口 HTML，会自动注入 `window.loom` SDK。
-pub fn read_ui_plugin_asset_at(
-    root: &Path,
+pub fn read_ui_plugin_asset_for_at(
+    global_root: &Path,
+    projects: &[crate::storage::Project],
     id: &str,
+    project_id: Option<&str>,
     rel_path: &str,
 ) -> Result<(Vec<u8>, String), String> {
-    let (plugin_dir, manifest) = load_valid_manifest(root, id)?;
+    let norm_pid = normalize_optional_project_id(project_id)?;
+    let (plugin_dir, _proj_root, manifest) =
+        load_valid_manifest_for_at(global_root, projects, id, norm_pid.as_deref())?;
     let entry_rel = if manifest.entry.trim().is_empty() {
         DEFAULT_ENTRY_FILE.to_string()
     } else {
@@ -1644,21 +2301,41 @@ pub fn read_ui_plugin_asset_at(
     if is_entry && mime.starts_with("text/html") {
         let html = fs::read_to_string(&candidate)
             .map_err(|e| format!("读取入口 HTML 失败: {}", e))?;
-        let injected = inject_sdk_into_html(&html, id);
+        let injected = inject_sdk_into_html_for(&html, id, norm_pid.as_deref());
         return Ok((injected.into_bytes(), mime));
     }
     let bytes = fs::read(&candidate).map_err(|e| format!("读取插件资源失败: {}", e))?;
     Ok((bytes, mime))
 }
 
-pub fn read_ui_plugin_asset(id: &str, rel_path: &str) -> Result<(Vec<u8>, String), String> {
-    let root = ui_plugins_root_dir()?;
-    read_ui_plugin_asset_at(&root, id, rel_path)
+pub fn read_ui_plugin_asset_at(
+    root: &Path,
+    id: &str,
+    rel_path: &str,
+) -> Result<(Vec<u8>, String), String> {
+    read_ui_plugin_asset_for_at(root, &[], id, None, rel_path)
 }
 
-/// 收集当前所有插件声明的外部 `dataRoots`（返回 `(plugin_id, canonical_root)` 列表），用于后端监听外部数据变更。
-pub fn collect_plugin_data_roots_at(root: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(plugins) = list_ui_plugins_at(root) else {
+pub fn read_ui_plugin_asset_for(
+    id: &str,
+    project_id: Option<&str>,
+    rel_path: &str,
+) -> Result<(Vec<u8>, String), String> {
+    let global_root = ui_plugins_root_dir()?;
+    let projects = crate::storage::get_projects().map_err(|e| e.to_string())?;
+    read_ui_plugin_asset_for_at(&global_root, &projects, id, project_id, rel_path)
+}
+
+pub fn read_ui_plugin_asset(id: &str, rel_path: &str) -> Result<(Vec<u8>, String), String> {
+    read_ui_plugin_asset_for(id, None, rel_path)
+}
+
+/// 收集全局与项目级插件声明的全部外部 `dataRoots`（返回 `(plugin_id, project_id, canonical_root)`）。
+pub fn collect_plugin_data_roots_all_at(
+    global_root: &Path,
+    projects: &[crate::storage::Project],
+) -> Vec<(String, Option<String>, PathBuf)> {
+    let Ok(plugins) = list_ui_plugins_all_at(global_root, projects) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -1666,21 +2343,24 @@ pub fn collect_plugin_data_roots_at(root: &Path) -> Vec<(String, PathBuf)> {
         if p.manifest_error.is_some() {
             continue;
         }
-        let plugin_dir = root.join(&p.id);
+        let plugin_dir = PathBuf::from(&p.dir_path);
+        let project_root = if p.scope == UiPluginScope::Project {
+            p.project_id
+                .as_deref()
+                .and_then(|pid| projects.iter().find(|proj| proj.id == pid))
+                .map(|proj| proj.root_path.as_path())
+        } else {
+            None
+        };
         for raw in &p.data_roots {
             let trimmed = raw.trim();
             if trimmed.is_empty() {
                 continue;
             }
-            let expanded = expand_home_prefix(trimmed);
-            let joined = if expanded.is_absolute() {
-                expanded
-            } else {
-                plugin_dir.join(expanded)
-            };
+            let joined = expand_data_root_entry(trimmed, &plugin_dir, project_root);
             if let Ok(canon) = fs::canonicalize(&joined) {
                 if canon.is_dir() {
-                    out.push((p.id.clone(), canon));
+                    out.push((p.id.clone(), p.project_id.clone(), canon));
                 }
             }
         }
@@ -1688,11 +2368,44 @@ pub fn collect_plugin_data_roots_at(root: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-pub fn collect_plugin_data_roots() -> Vec<(String, PathBuf)> {
-    let Ok(root) = ui_plugins_root_dir() else {
+pub fn collect_plugin_data_roots_all() -> Vec<(String, Option<String>, PathBuf)> {
+    let Ok(global_root) = ui_plugins_root_dir() else {
         return Vec::new();
     };
-    collect_plugin_data_roots_at(&root)
+    let projects = crate::storage::get_projects().unwrap_or_default();
+    collect_plugin_data_roots_all_at(&global_root, &projects)
+}
+
+/// 收集所有已注册项目的 `<project>/.loom/plugins` 目录（用于监听项目级插件变更）。
+pub fn collect_project_plugin_dirs_at(projects: &[crate::storage::Project]) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    for proj in projects {
+        if !proj.root_path.is_dir() {
+            continue;
+        }
+        out.push((proj.id.clone(), project_plugins_root_for(&proj.root_path)));
+    }
+    out
+}
+
+pub fn collect_project_plugin_dirs() -> Vec<(String, PathBuf)> {
+    let projects = crate::storage::get_projects().unwrap_or_default();
+    collect_project_plugin_dirs_at(&projects)
+}
+
+/// 收集当前所有全局插件声明的外部 `dataRoots`（返回 `(plugin_id, canonical_root)` 列表）。
+pub fn collect_plugin_data_roots_at(root: &Path) -> Vec<(String, PathBuf)> {
+    collect_plugin_data_roots_all_at(root, &[])
+        .into_iter()
+        .map(|(id, _pid, dir)| (id, dir))
+        .collect()
+}
+
+pub fn collect_plugin_data_roots() -> Vec<(String, PathBuf)> {
+    collect_plugin_data_roots_all()
+        .into_iter()
+        .map(|(id, _pid, dir)| (id, dir))
+        .collect()
 }
 
 fn pointer_skill_file(project_root: &Path) -> PathBuf {
@@ -1718,7 +2431,7 @@ fn render_project_pointer_skill(
     .replace('\\', "/");
 
     let mut body = format!(
-        "---\nname: {skill_name}\n{marker}\ndescription: 当前项目已绑定的 Loom 插件索引（自动生成，只读指针）\n---\n\n# 当前项目已绑定的 Loom 插件（{project_name}）\n\n本文件由 Loom 自动维护，用于让当前项目内的 Agent 感知已绑定的 Loom 插件（插件真身存放在 Loom 全局目录，不会向本仓库复制代码）。\n\n- 完整开发与 SDK 规范请阅读：`{guide_path}`\n- **请勿直接修改本文件**（若需完全手工接管，可在 frontmatter 中添加 `user-override: true`）。\n- 调整插件界面时，直接编辑下方对应真身目录中的入口文件（如 `index.html`），保存后 Loom 会自动热重载对应 Tab；共享数据文件写入请使用 `window.loom.writeFile(path, content, mtimeMs)` 开启乐观并发锁。\n\n## 已绑定插件列表\n",
+        "---\nname: {skill_name}\n{marker}\ndescription: 当前项目可用的 Loom 插件索引（项目级 + 已绑定全局，自动生成只读指针）\n---\n\n# 当前项目可用的 Loom 插件（{project_name}）\n\n本文件由 Loom 自动维护，用于让当前项目内的 Agent 感知项目级插件（`.loom/plugins/<id>/`，随仓库同步、免绑定）以及已绑定到本项目的全局插件（`~/.loom/ui-plugins/<id>/`）。\n\n- 完整开发与 SDK 规范请阅读：`{guide_path}`\n- **请勿直接修改本文件**（若需完全手工接管，可在 frontmatter 中添加 `user-override: true`）。\n- 调整插件界面时，直接编辑下方对应插件目录中的入口文件（如 `index.html`），保存后 Loom 会自动热重载对应 Tab；共享数据文件写入请使用 `window.loom.writeFile(path, content, mtimeMs)` 开启乐观并发锁。\n\n## 可用插件列表\n",
         skill_name = PROJECT_POINTER_SKILL_NAME,
         marker = PROJECT_POINTER_MARKER,
         project_name = project_name,
@@ -1733,9 +2446,14 @@ fn render_project_pointer_skill(
         } else {
             "空白画布（待绘制入口文件）"
         };
+        let scope_label = match p.scope {
+            UiPluginScope::Project => "项目级（`.loom/plugins/`，免绑定）",
+            UiPluginScope::Global => "全局（已绑定本项目）",
+        };
         let dir_clean = p.dir_path.replace('\\', "/");
         let entry_clean = p.entry_path.replace('\\', "/");
         body.push_str(&format!("\n### {}（`{}`）\n", p.name, p.id));
+        body.push_str(&format!("- 来源：{}\n", scope_label));
         body.push_str(&format!("- 状态：{}\n", status));
         if let Some(desc) = &p.description {
             body.push_str(&format!("- 说明：{}\n", desc));
@@ -1829,14 +2547,15 @@ fn has_user_override(content: &str) -> bool {
 
 /// 同步所有已注册项目的本地 Loom 插件指引指针（`<project>/.agents/skills/loom-ui-plugins/SKILL.md`）。
 ///
-/// - 某项目有绑定插件：幂等写入或更新指针文件，并在 `.git/info/exclude` 中添加本机忽略（不改 `.gitignore` 和 `AGENTS.md`）。
-/// - 某项目无绑定插件：若存在由 Loom 生成且未标记 `user-override: true` 的指针文件，则精准回收文件、空目录与对应 exclude 行。
+/// - 合并两路来源：① `<project>/.loom/plugins/<id>/` 项目级插件（免绑定）；② 全局插件中 `projectIds` 包含该项目的插件。
+/// - 某项目有可用插件：幂等写入或更新指针文件，并在 `.git/info/exclude` 中添加本机忽略（不改 `.gitignore` 和 `AGENTS.md`）。
+/// - 某项目无可用插件：若存在由 Loom 生成且未标记 `user-override: true` 的指针文件，则精准回收文件、空目录与对应 exclude 行。
 pub fn sync_project_ui_plugin_pointers_at(
     loom_home: &Path,
     plugins_root: &Path,
     projects: &[crate::storage::Project],
 ) -> Result<usize, String> {
-    let plugins = list_ui_plugins_at(plugins_root)?;
+    let global_plugins = list_ui_plugins_at(plugins_root)?;
     let mut updated = 0usize;
 
     for proj in projects {
@@ -1844,10 +2563,27 @@ pub fn sync_project_ui_plugin_pointers_at(
         if !proj_root.is_dir() {
             continue;
         }
-        let bound: Vec<&UiPluginView> = plugins
-            .iter()
-            .filter(|p| p.project_ids.iter().any(|id| id == &proj.id))
-            .collect();
+        let proj_plugins = list_project_ui_plugins_at(proj).unwrap_or_default();
+        let mut combined: Vec<&UiPluginView> = Vec::new();
+        for p in &proj_plugins {
+            combined.push(p);
+        }
+        for p in &global_plugins {
+            if p.project_ids.iter().any(|id| id == &proj.id) {
+                combined.push(p);
+            }
+        }
+        combined.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+                .then_with(|| match (a.scope, b.scope) {
+                    (UiPluginScope::Project, UiPluginScope::Global) => std::cmp::Ordering::Less,
+                    (UiPluginScope::Global, UiPluginScope::Project) => std::cmp::Ordering::Greater,
+                    _ => std::cmp::Ordering::Equal,
+                })
+        });
 
         let skill_file = pointer_skill_file(proj_root);
         let existing_content = fs::read_to_string(&skill_file).ok();
@@ -1858,7 +2594,7 @@ pub fn sync_project_ui_plugin_pointers_at(
             }
         }
 
-        if bound.is_empty() {
+        if combined.is_empty() {
             if existing_content.is_some() {
                 let _ = fs::remove_file(&skill_file);
                 if let Some(dir) = skill_file.parent() {
@@ -1870,7 +2606,7 @@ pub fn sync_project_ui_plugin_pointers_at(
             continue;
         }
 
-        let desired = render_project_pointer_skill(loom_home, &proj.name, &bound);
+        let desired = render_project_pointer_skill(loom_home, &proj.name, &combined);
         if existing_content.as_deref() != Some(desired.as_str()) {
             atomic_write_text(&skill_file, &desired)?;
             updated += 1;
@@ -2257,5 +2993,134 @@ mod tests {
         let _ = fs::remove_dir_all(&loom_home);
         let _ = fs::remove_dir_all(&proj_a_root);
         let _ = fs::remove_dir_all(&proj_b_root);
+    }
+
+    #[test]
+    fn test_project_scoped_plugins_lifecycle_and_pointer_merge() {
+        let loom_home = temp_root("proj_scope_home");
+        let global_root = loom_home.join(UI_PLUGINS_DIR_NAME);
+        let state_root = loom_home.join(UI_PLUGIN_STATE_DIR_NAME);
+        let proj_root = temp_root("proj_scope_repo");
+        fs::create_dir_all(proj_root.join(".git").join("info")).unwrap();
+        let data_dir = proj_root.join("data");
+        fs::create_dir_all(&data_dir).unwrap();
+
+        let projects = vec![crate::storage::Project {
+            id: "proj-sys".to_string(),
+            name: "系统仓库".to_string(),
+            root_path: proj_root.clone(),
+            env_profiles: Default::default(),
+            quick_commands: vec![],
+        }];
+
+        // 同名全局插件 + 同名项目级插件并存
+        create_ui_plugin_at(
+            &global_root,
+            "tasks",
+            "全局任务",
+            Some("Global".to_string()),
+            vec![],
+            vec!["proj-sys".to_string()],
+            vec!["kv".to_string()],
+        )
+        .unwrap();
+
+        let created = create_ui_plugin_for_at(
+            &global_root,
+            &projects,
+            "tasks",
+            "项目任务",
+            Some("Project".to_string()),
+            vec!["${projectRoot}/data".to_string()],
+            vec!["should-be-ignored".to_string()],
+            vec!["kv".to_string()],
+            Some("proj-sys"),
+        )
+        .unwrap();
+        assert_eq!(created.scope, UiPluginScope::Project);
+        assert_eq!(created.project_id.as_deref(), Some("proj-sys"));
+        assert_eq!(created.project_name.as_deref(), Some("系统仓库"));
+        assert!(created.project_ids.is_empty());
+        assert!(created.dir_path.replace('\\', "/").ends_with(".loom/plugins/tasks"));
+
+        // 全局与项目级同时被 list_ui_plugins_all_at 返回，不互相覆盖
+        let all = list_ui_plugins_all_at(&global_root, &projects).unwrap();
+        assert_eq!(all.len(), 2);
+
+        // ${projectRoot}/data 占位符可正常读写
+        let w = write_ui_plugin_data_for_at(
+            &global_root,
+            &projects,
+            "tasks",
+            Some("proj-sys"),
+            "${projectRoot}/data/tasks.jsonl",
+            "{\"id\":\"t1\"}\n",
+            None,
+        )
+        .unwrap();
+        let r = read_ui_plugin_data_for_at(
+            &global_root,
+            &projects,
+            "tasks",
+            Some("proj-sys"),
+            "${projectRoot}/data/tasks.jsonl",
+        )
+        .unwrap();
+        assert_eq!(r.content, "{\"id\":\"t1\"}\n");
+        assert_eq!(r.mtime_ms, w.mtime_ms);
+
+        // 入口 HTML 注入 scope = "project" 与 projectId
+        fs::write(
+            proj_root.join(".loom").join("plugins").join("tasks").join("index.html"),
+            "<html><head></head><body>Proj</body></html>",
+        )
+        .unwrap();
+        let (bytes, _mime) = read_ui_plugin_asset_for_at(
+            &global_root,
+            &projects,
+            "tasks",
+            Some("proj-sys"),
+            "index.html",
+        )
+        .unwrap();
+        let html = String::from_utf8(bytes).unwrap();
+        assert!(html.contains("pluginScope = \"project\""));
+        assert!(html.contains("pluginProjectId = \"proj-sys\""));
+
+        // KV 状态隔离：全局与项目级同名插件互不覆盖
+        kv_set_for_at(&global_root, &state_root, &projects, "tasks", None, "k", serde_json::json!("global")).unwrap();
+        kv_set_for_at(&global_root, &state_root, &projects, "tasks", Some("proj-sys"), "k", serde_json::json!("project")).unwrap();
+        assert_eq!(
+            kv_get_for_at(&global_root, &state_root, &projects, "tasks", None, "k").unwrap(),
+            Some(serde_json::json!("global"))
+        );
+        assert_eq!(
+            kv_get_for_at(&global_root, &state_root, &projects, "tasks", Some("proj-sys"), "k").unwrap(),
+            Some(serde_json::json!("project"))
+        );
+
+        // Skill 指针自动合并两路来源并标明来源
+        let n = sync_project_ui_plugin_pointers_at(&loom_home, &global_root, &projects).unwrap();
+        assert_eq!(n, 1);
+        let ptr_text = fs::read_to_string(pointer_skill_file(&proj_root)).unwrap();
+        assert!(ptr_text.contains("项目任务"));
+        assert!(ptr_text.contains("项目级（`.loom/plugins/`，免绑定）"));
+        assert!(ptr_text.contains("全局任务"));
+        assert!(ptr_text.contains("全局（已绑定本项目）"));
+        let exclude = fs::read_to_string(proj_root.join(".git").join("info").join("exclude")).unwrap();
+        assert!(exclude.contains(PROJECT_POINTER_EXCLUDE_ENTRY));
+
+        // 删除项目级插件只清理项目级状态目录，不影响全局同名插件
+        let proj_state_dir = ui_plugin_state_dir_for_at(&state_root, "tasks", Some("proj-sys")).unwrap();
+        assert!(proj_state_dir.is_dir());
+        delete_ui_plugin_with_state_for_at(&global_root, &state_root, &projects, "tasks", Some("proj-sys")).unwrap();
+        assert!(!proj_state_dir.exists());
+        assert_eq!(
+            kv_get_for_at(&global_root, &state_root, &projects, "tasks", None, "k").unwrap(),
+            Some(serde_json::json!("global"))
+        );
+
+        let _ = fs::remove_dir_all(&loom_home);
+        let _ = fs::remove_dir_all(&proj_root);
     }
 }

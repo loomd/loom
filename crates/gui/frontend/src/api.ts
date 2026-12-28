@@ -974,6 +974,7 @@ export const createUiPlugin = (
 	dataRoots?: string[],
 	projectIds?: string[],
 	permissions?: UiPluginPermission[],
+	projectId?: string | null,
 ): Promise<UiPluginView> =>
 	invoke("ui_plugin_create", {
 		id,
@@ -982,6 +983,7 @@ export const createUiPlugin = (
 		dataRoots: dataRoots ?? [],
 		projectIds: projectIds ?? [],
 		permissions: permissions ?? [],
+		projectId: projectId ?? null,
 	});
 
 export const updateUiPlugin = (
@@ -992,6 +994,7 @@ export const updateUiPlugin = (
 	dataRoots?: string[],
 	projectIds?: string[],
 	permissions?: UiPluginPermission[],
+	projectId?: string | null,
 ): Promise<UiPluginView> =>
 	invoke("ui_plugin_update", {
 		id,
@@ -1001,98 +1004,152 @@ export const updateUiPlugin = (
 		dataRoots: dataRoots ?? [],
 		projectIds: projectIds ?? [],
 		permissions: permissions ?? [],
+		projectId: projectId ?? null,
 	});
 
-export const deleteUiPlugin = (id: string): Promise<void> =>
-	invoke("ui_plugin_delete", { id });
+export const deleteUiPlugin = (
+	id: string,
+	projectId?: string | null,
+): Promise<void> =>
+	invoke("ui_plugin_delete", { id, projectId: projectId ?? null });
 
 export const readUiPluginData = (
 	id: string,
 	path: string,
+	projectId?: string | null,
 ): Promise<UiPluginDataRead> =>
-	invoke("ui_plugin_read_data", { id, path });
+	invoke("ui_plugin_read_data", { id, path, projectId: projectId ?? null });
 
 export const writeUiPluginData = (
 	id: string,
 	path: string,
 	content: string,
 	expectedMtimeMs?: number | null,
+	projectId?: string | null,
 ): Promise<UiPluginDataWrite> =>
 	invoke("ui_plugin_write_data", {
 		id,
 		path,
 		content,
 		expectedMtimeMs: expectedMtimeMs ?? null,
+		projectId: projectId ?? null,
 	});
 
 export const listUiPluginDir = (
 	id: string,
 	path?: string | null,
+	projectId?: string | null,
 ): Promise<UiPluginDirEntry[]> =>
-	invoke("ui_plugin_list_dir", { id, path: path ?? null });
+	invoke("ui_plugin_list_dir", { id, path: path ?? null, projectId: projectId ?? null });
 
 export const syncUiPluginWatches = (): Promise<void> =>
 	invoke("ui_plugin_watch_sync");
 
-export const openUiPluginDir = (id: string): Promise<void> =>
-	invoke("ui_plugin_open_dir", { id });
+export const openUiPluginDir = (
+	id: string,
+	projectId?: string | null,
+): Promise<void> =>
+	invoke("ui_plugin_open_dir", { id, projectId: projectId ?? null });
 
-export const openUiPluginUrl = (id: string, url: string): Promise<void> =>
-	invoke("ui_plugin_open_url", { id, url });
+export const openUiPluginUrl = (
+	id: string,
+	url: string,
+	projectId?: string | null,
+): Promise<void> =>
+	invoke("ui_plugin_open_url", { id, url, projectId: projectId ?? null });
 
-export const kvGetUiPlugin = (id: string, key: string): Promise<unknown> =>
-	invoke("ui_plugin_kv_get", { id, key });
+export const kvGetUiPlugin = (
+	id: string,
+	key: string,
+	projectId?: string | null,
+): Promise<unknown> =>
+	invoke("ui_plugin_kv_get", { id, key, projectId: projectId ?? null });
 
-export const kvSetUiPlugin = (id: string, key: string, value: unknown): Promise<void> =>
-	invoke("ui_plugin_kv_set", { id, key, value });
+export const kvSetUiPlugin = (
+	id: string,
+	key: string,
+	value: unknown,
+	projectId?: string | null,
+): Promise<void> =>
+	invoke("ui_plugin_kv_set", { id, key, value, projectId: projectId ?? null });
 
-export const kvDeleteUiPlugin = (id: string, key: string): Promise<boolean> =>
-	invoke("ui_plugin_kv_delete", { id, key });
+export const kvDeleteUiPlugin = (
+	id: string,
+	key: string,
+	projectId?: string | null,
+): Promise<boolean> =>
+	invoke("ui_plugin_kv_delete", { id, key, projectId: projectId ?? null });
 
-export const kvKeysUiPlugin = (id: string): Promise<string[]> =>
-	invoke("ui_plugin_kv_keys", { id });
+export const kvKeysUiPlugin = (
+	id: string,
+	projectId?: string | null,
+): Promise<string[]> =>
+	invoke("ui_plugin_kv_keys", { id, projectId: projectId ?? null });
 
 export const httpRequestUiPlugin = (
 	id: string,
 	options: UiPluginHttpOptions,
+	projectId?: string | null,
 ): Promise<UiPluginHttpResponse> =>
-	invoke("ui_plugin_http_request", { id, options });
+	invoke("ui_plugin_http_request", { id, options, projectId: projectId ?? null });
 
 export const httpStreamUiPlugin = (
 	id: string,
 	options: UiPluginHttpOptions,
+	projectId?: string | null,
 ): Promise<UiPluginHttpStreamStart> =>
-	invoke("ui_plugin_http_stream", { id, options });
+	invoke("ui_plugin_http_stream", { id, options, projectId: projectId ?? null });
 
 export const downloadToFileUiPlugin = (
 	id: string,
 	options: UiPluginDownloadOptions,
+	projectId?: string | null,
 ): Promise<UiPluginDownloadResult> =>
-	invoke("ui_plugin_download_to_file", { id, options });
+	invoke("ui_plugin_download_to_file", { id, options, projectId: projectId ?? null });
 
-export const abortRequestUiPlugin = (id: string, requestId: string): Promise<boolean> =>
-	invoke("ui_plugin_abort_request", { id, requestId });
+export const abortRequestUiPlugin = (
+	id: string,
+	requestId: string,
+	projectId?: string | null,
+): Promise<boolean> =>
+	invoke("ui_plugin_abort_request", { id, requestId, projectId: projectId ?? null });
 
-export const clearCookiesUiPlugin = (id: string, domain?: string | null): Promise<number> =>
-	invoke("ui_plugin_clear_cookies", { id, domain: domain ?? null });
+export const clearCookiesUiPlugin = (
+	id: string,
+	domain?: string | null,
+	projectId?: string | null,
+): Promise<number> =>
+	invoke("ui_plugin_clear_cookies", { id, domain: domain ?? null, projectId: projectId ?? null });
 
 export const execUiPlugin = (
 	id: string,
 	options: UiPluginExecOptions,
+	projectId?: string | null,
 ): Promise<UiPluginExecResult> =>
-	invoke("ui_plugin_exec", { id, options });
+	invoke("ui_plugin_exec", { id, options, projectId: projectId ?? null });
 
 export const spawnUiPlugin = (
 	id: string,
 	options: UiPluginSpawnOptions,
+	projectId?: string | null,
 ): Promise<UiPluginProcessInfo> =>
-	invoke("ui_plugin_spawn", { id, options });
+	invoke("ui_plugin_spawn", { id, options, projectId: projectId ?? null });
 
-export const killProcessUiPlugin = (id: string, procId: string): Promise<boolean> =>
-	invoke("ui_plugin_kill_process", { id, procId });
+export const killProcessUiPlugin = (
+	id: string,
+	procId: string,
+	projectId?: string | null,
+): Promise<boolean> =>
+	invoke("ui_plugin_kill_process", { id, procId, projectId: projectId ?? null });
 
-export const listProcessesUiPlugin = (id: string): Promise<UiPluginProcessInfo[]> =>
-	invoke("ui_plugin_list_processes", { id });
+export const listProcessesUiPlugin = (
+	id: string,
+	projectId?: string | null,
+): Promise<UiPluginProcessInfo[]> =>
+	invoke("ui_plugin_list_processes", { id, projectId: projectId ?? null });
 
-export const cleanupUiPlugin = (id: string): Promise<void> =>
-	invoke("ui_plugin_cleanup", { id });
+export const cleanupUiPlugin = (
+	id: string,
+	projectId?: string | null,
+): Promise<void> =>
+	invoke("ui_plugin_cleanup", { id, projectId: projectId ?? null });

@@ -69,7 +69,12 @@ function collectThemeVars(): Record<string, string> {
   return vars;
 }
 
-function buildPluginUrl(pluginId: string, entry: string, nonce: number): string {
+function buildPluginUrl(
+  pluginId: string,
+  entry: string,
+  nonce: number,
+  projectId?: string | null,
+): string {
   const encodedEntry = entry
     .replace(/\\/g, '/')
     .split('/')
@@ -79,10 +84,19 @@ function buildPluginUrl(pluginId: string, entry: string, nonce: number): string 
   const encodedId = encodeURIComponent(pluginId);
   const isWindows =
     typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent);
-  const base = isWindows
-    ? `http://loom-plugin.localhost/${encodedId}/${encodedEntry}`
-    : `loom-plugin://localhost/${encodedId}/${encodedEntry}`;
+  const origin = isWindows ? 'http://loom-plugin.localhost' : 'loom-plugin://localhost';
+  const base = projectId
+    ? `${origin}/__project/${encodeURIComponent(projectId)}/${encodedId}/${encodedEntry}`
+    : `${origin}/${encodedId}/${encodedEntry}`;
   return `${base}?t=${nonce}`;
+}
+
+function matchesPluginScope(
+  payloadProjectId: string | null | undefined,
+  scopedProjectId: string | null,
+): boolean {
+  const a = payloadProjectId ?? null;
+  return a === scopedProjectId;
 }
 
 interface BridgeRequestMessage {
@@ -96,6 +110,8 @@ interface BridgeRequestMessage {
 
 interface Props {
   pluginId: string;
+  pluginScope?: 'global' | 'project';
+  pluginProjectId?: string | null;
   projectRoot: string;
   theme?: string;
   active: boolean;
@@ -105,12 +121,16 @@ interface Props {
 
 export function UiPluginHost({
   pluginId,
+  pluginScope,
+  pluginProjectId,
   projectRoot,
   theme,
   active,
   onTitleChange,
   onOpenEditorFile,
 }: Props) {
+  const scopedProjectId =
+    pluginScope === 'project' && pluginProjectId ? pluginProjectId : null;
   const { t } = useOptionalI18n();
   const [plugin, setPlugin] = useState<UiPluginView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -140,7 +160,14 @@ export function UiPluginHost({
   const fetchPlugin = useCallback(async () => {
     try {
       const list = await listUiPlugins();
-      const found = list.find((p) => p.id === pluginId) ?? null;
+      const found =
+        list.find(
+          (p) =>
+            p.id === pluginId &&
+            (scopedProjectId
+              ? p.scope === 'project' && p.projectId === scopedProjectId
+              : p.scope !== 'project'),
+        ) ?? null;
       setPlugin(found);
       setLoadError(found ? null : tRef.current('plugin.error.notFound', { id: pluginId }));
       if (found && onTitleChangeRef.current) {
@@ -152,14 +179,21 @@ export function UiPluginHost({
     } finally {
       setLoading(false);
     }
-  }, [pluginId]);
+  }, [pluginId, scopedProjectId]);
 
   useEffect(() => {
     let cancelled = false;
     listUiPlugins()
       .then((list) => {
         if (cancelled) return;
-        const found = list.find((p) => p.id === pluginId) ?? null;
+        const found =
+          list.find(
+            (p) =>
+              p.id === pluginId &&
+              (scopedProjectId
+                ? p.scope === 'project' && p.projectId === scopedProjectId
+                : p.scope !== 'project'),
+          ) ?? null;
         setPlugin(found);
         setLoadError(found ? null : tRef.current('plugin.error.notFound', { id: pluginId }));
         if (found && onTitleChangeRef.current) {
@@ -176,7 +210,7 @@ export function UiPluginHost({
     return () => {
       cancelled = true;
     };
-  }, [pluginId]);
+  }, [pluginId, scopedProjectId]);
 
   const postToIframe = useCallback((payload: Record<string, unknown>) => {
     const win = iframeRef.current?.contentWindow;
@@ -204,6 +238,7 @@ export function UiPluginHost({
       if (disposed) return;
       const payload = ev.payload;
       if (!payload) return;
+      if (!matchesPluginScope(payload.projectId, scopedProjectId)) return;
       const hit =
         payload.pluginIds.length === 0 || payload.pluginIds.includes(pluginId);
       if (!hit) return;
@@ -232,7 +267,13 @@ export function UiPluginHost({
     listen<UiPluginDataChangedEvent>('ui-plugin-data-changed', (ev) => {
       if (disposed) return;
       const payload = ev.payload;
-      if (!payload || !payload.pluginIds.includes(pluginId)) return;
+      if (
+        !payload ||
+        !matchesPluginScope(payload.projectId, scopedProjectId) ||
+        !payload.pluginIds.includes(pluginId)
+      ) {
+        return;
+      }
       postToIframe({
         type: 'data-changed',
         payload: { paths: payload.paths },
@@ -246,7 +287,13 @@ export function UiPluginHost({
 
     listen<UiPluginHttpChunkEvent>('ui-plugin-http-chunk', (ev) => {
       if (disposed) return;
-      if (!ev.payload || ev.payload.pluginId !== pluginId) return;
+      if (
+        !ev.payload ||
+        ev.payload.pluginId !== pluginId ||
+        !matchesPluginScope(ev.payload.projectId, scopedProjectId)
+      ) {
+        return;
+      }
       postToIframe({ type: 'http-chunk', payload: ev.payload });
     })
       .then((fn) => {
@@ -257,7 +304,13 @@ export function UiPluginHost({
 
     listen<UiPluginDownloadProgressEvent>('ui-plugin-download-progress', (ev) => {
       if (disposed) return;
-      if (!ev.payload || ev.payload.pluginId !== pluginId) return;
+      if (
+        !ev.payload ||
+        ev.payload.pluginId !== pluginId ||
+        !matchesPluginScope(ev.payload.projectId, scopedProjectId)
+      ) {
+        return;
+      }
       postToIframe({ type: 'download-progress', payload: ev.payload });
     })
       .then((fn) => {
@@ -268,7 +321,13 @@ export function UiPluginHost({
 
     listen<UiPluginProcOutputEvent>('ui-plugin-proc-output', (ev) => {
       if (disposed) return;
-      if (!ev.payload || ev.payload.pluginId !== pluginId) return;
+      if (
+        !ev.payload ||
+        ev.payload.pluginId !== pluginId ||
+        !matchesPluginScope(ev.payload.projectId, scopedProjectId)
+      ) {
+        return;
+      }
       postToIframe({ type: 'proc-output', payload: ev.payload });
     })
       .then((fn) => {
@@ -279,7 +338,13 @@ export function UiPluginHost({
 
     listen<UiPluginProcExitEvent>('ui-plugin-proc-exit', (ev) => {
       if (disposed) return;
-      if (!ev.payload || ev.payload.pluginId !== pluginId) return;
+      if (
+        !ev.payload ||
+        ev.payload.pluginId !== pluginId ||
+        !matchesPluginScope(ev.payload.projectId, scopedProjectId)
+      ) {
+        return;
+      }
       postToIframe({ type: 'proc-exit', payload: ev.payload });
     })
       .then((fn) => {
@@ -292,14 +357,14 @@ export function UiPluginHost({
       disposed = true;
       for (const fn of unlisteners) fn();
     };
-  }, [pluginId, fetchPlugin, postToIframe]);
+  }, [pluginId, scopedProjectId, fetchPlugin, postToIframe]);
 
   // 真正关闭 Tab（组件卸载）时自动清理该插件的活跃流、下载和后台进程（切 Tab 保活隐藏不触发）
   useEffect(() => {
     return () => {
-      cleanupUiPlugin(pluginId).catch(() => {});
+      cleanupUiPlugin(pluginId, scopedProjectId).catch(() => {});
     };
-  }, [pluginId]);
+  }, [pluginId, scopedProjectId]);
 
   // 监听沙箱 iframe 发来的 Bridge 请求（严格校验 event.source）
   useEffect(() => {
@@ -328,6 +393,8 @@ export function UiPluginHost({
             const p = pluginRef.current;
             replyOk({
               pluginId,
+              scope: scopedProjectId ? 'project' : 'global',
+              projectId: scopedProjectId,
               name: p?.name ?? pluginId,
               dirPath: p?.dirPath ?? '',
               entryPath: p?.entryPath ?? '',
@@ -347,7 +414,7 @@ export function UiPluginHost({
           }
           case 'readFile': {
             const filePath = String(params.path ?? '');
-            const res = await readUiPluginData(pluginId, filePath);
+            const res = await readUiPluginData(pluginId, filePath, scopedProjectId);
             replyOk(res);
             return;
           }
@@ -363,6 +430,7 @@ export function UiPluginHost({
               filePath,
               content,
               expectedMtimeMs,
+              scopedProjectId,
             );
             replyOk(res);
             return;
@@ -372,14 +440,14 @@ export function UiPluginHost({
               typeof params.path === 'string' && params.path.trim()
                 ? params.path
                 : null;
-            const entries = await listUiPluginDir(pluginId, dirPath);
+            const entries = await listUiPluginDir(pluginId, dirPath, scopedProjectId);
             replyOk({ entries });
             return;
           }
           case 'openInEditor': {
             const filePath = String(params.path ?? '');
             // 先经过后端作用域校验，防止越权打开任意文件
-            const checked = await readUiPluginData(pluginId, filePath);
+            const checked = await readUiPluginData(pluginId, filePath, scopedProjectId);
             if (onOpenEditorFile) {
               onOpenEditorFile(checked.path);
             }
@@ -388,30 +456,30 @@ export function UiPluginHost({
           }
           case 'openUrl': {
             const url = String(params.url ?? '');
-            await openUiPluginUrl(pluginId, url);
+            await openUiPluginUrl(pluginId, url, scopedProjectId);
             replyOk({ ok: true });
             return;
           }
           case 'kvGet': {
             const key = String(params.key ?? '');
-            const value = await kvGetUiPlugin(pluginId, key);
+            const value = await kvGetUiPlugin(pluginId, key, scopedProjectId);
             replyOk(value);
             return;
           }
           case 'kvSet': {
             const key = String(params.key ?? '');
-            await kvSetUiPlugin(pluginId, key, params.value ?? null);
+            await kvSetUiPlugin(pluginId, key, params.value ?? null, scopedProjectId);
             replyOk({ ok: true });
             return;
           }
           case 'kvDelete': {
             const key = String(params.key ?? '');
-            const removed = await kvDeleteUiPlugin(pluginId, key);
+            const removed = await kvDeleteUiPlugin(pluginId, key, scopedProjectId);
             replyOk(removed);
             return;
           }
           case 'kvKeys': {
-            const keys = await kvKeysUiPlugin(pluginId);
+            const keys = await kvKeysUiPlugin(pluginId, scopedProjectId);
             replyOk(keys);
             return;
           }
@@ -419,6 +487,7 @@ export function UiPluginHost({
             const res = await httpRequestUiPlugin(
               pluginId,
               params as unknown as UiPluginHttpOptions,
+              scopedProjectId,
             );
             replyOk(res);
             return;
@@ -427,6 +496,7 @@ export function UiPluginHost({
             const res = await httpStreamUiPlugin(
               pluginId,
               params as unknown as UiPluginHttpOptions,
+              scopedProjectId,
             );
             replyOk(res);
             return;
@@ -435,13 +505,14 @@ export function UiPluginHost({
             const res = await downloadToFileUiPlugin(
               pluginId,
               params as unknown as UiPluginDownloadOptions,
+              scopedProjectId,
             );
             replyOk(res);
             return;
           }
           case 'abortRequest': {
             const requestId = String(params.requestId ?? '');
-            const aborted = await abortRequestUiPlugin(pluginId, requestId);
+            const aborted = await abortRequestUiPlugin(pluginId, requestId, scopedProjectId);
             replyOk(aborted);
             return;
           }
@@ -450,7 +521,7 @@ export function UiPluginHost({
               typeof params.domain === 'string' && params.domain.trim()
                 ? params.domain
                 : null;
-            const removed = await clearCookiesUiPlugin(pluginId, domain);
+            const removed = await clearCookiesUiPlugin(pluginId, domain, scopedProjectId);
             replyOk(removed);
             return;
           }
@@ -458,6 +529,7 @@ export function UiPluginHost({
             const res = await execUiPlugin(
               pluginId,
               params as unknown as UiPluginExecOptions,
+              scopedProjectId,
             );
             replyOk(res);
             return;
@@ -466,18 +538,19 @@ export function UiPluginHost({
             const res = await spawnUiPlugin(
               pluginId,
               params as unknown as UiPluginSpawnOptions,
+              scopedProjectId,
             );
             replyOk(res);
             return;
           }
           case 'killProcess': {
             const procId = String(params.procId ?? '');
-            const killed = await killProcessUiPlugin(pluginId, procId);
+            const killed = await killProcessUiPlugin(pluginId, procId, scopedProjectId);
             replyOk(killed);
             return;
           }
           case 'listProcesses': {
-            const list = await listProcessesUiPlugin(pluginId);
+            const list = await listProcessesUiPlugin(pluginId, scopedProjectId);
             replyOk(list);
             return;
           }
@@ -491,12 +564,12 @@ export function UiPluginHost({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [pluginId, projectRoot, theme, postToIframe, onOpenEditorFile]);
+  }, [pluginId, scopedProjectId, projectRoot, theme, postToIframe, onOpenEditorFile]);
 
   const iframeSrc = useMemo(() => {
     if (!plugin || !plugin.entryExists || plugin.manifestError) return null;
-    return buildPluginUrl(plugin.id, plugin.entry, reloadNonce);
-  }, [plugin, reloadNonce]);
+    return buildPluginUrl(plugin.id, plugin.entry, reloadNonce, scopedProjectId);
+  }, [plugin, reloadNonce, scopedProjectId]);
 
   const handleCopyPath = useCallback(() => {
     const dirPath = plugin?.dirPath;
@@ -508,8 +581,8 @@ export function UiPluginHost({
   }, [plugin]);
 
   const handleOpenDir = useCallback(() => {
-    openUiPluginDir(pluginId).catch(() => {});
-  }, [pluginId]);
+    openUiPluginDir(pluginId, scopedProjectId).catch(() => {});
+  }, [pluginId, scopedProjectId]);
 
   const handleManualReload = useCallback(() => {
     fetchPlugin().finally(() => setReloadNonce((n) => n + 1));

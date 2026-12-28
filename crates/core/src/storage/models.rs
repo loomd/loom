@@ -516,6 +516,10 @@ pub struct PersistedTerminal {
     pub tab_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_project_id: Option<String>,
 }
 
 /// 单条 Agent 历史会话记录（仅 AI agent 终端）

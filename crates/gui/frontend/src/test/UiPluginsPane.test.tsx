@@ -92,7 +92,7 @@ describe('UiPluginsPane', () => {
 
     fireEvent.click(deleteButtons[0]);
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith('ui_plugin_delete', { id: 'demo-panel' });
+      expect(mockInvoke).toHaveBeenCalledWith('ui_plugin_delete', { id: 'demo-panel', projectId: null });
     });
     expect(onRefresh).toHaveBeenCalled();
   });
@@ -127,9 +127,53 @@ describe('UiPluginsPane', () => {
         dataRoots: ['/mock/data'],
         projectIds: ['proj-a'],
         permissions: ['kv'],
+        projectId: null,
       });
     });
     expect(onSaved).toHaveBeenCalledWith(samplePlugin);
+  });
+
+  it('creates a project-scoped UI plugin without projectIds binding', async () => {
+    const projPlugin: UiPluginView = {
+      ...samplePlugin,
+      id: 'proj-tasks',
+      name: '项目任务',
+      scope: 'project',
+      projectId: 'proj-a',
+      projectName: '项目 A',
+    };
+    const onSaved = vi.fn();
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === 'ui_plugin_create') return Promise.resolve(projPlugin);
+      return Promise.resolve(undefined);
+    });
+
+    wrap(<UiPluginEntryModal draft={{ mode: 'add' }} projects={mockProjects} onClose={vi.fn()} onSaved={onSaved} />);
+
+    fireEvent.change(screen.getByLabelText(/存放位置|Location/), {
+      target: { value: 'proj-a' },
+    });
+    expect(screen.queryByLabelText('项目 A')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/插件 ID|Plugin ID/), {
+      target: { value: 'proj-tasks' },
+    });
+    fireEvent.change(screen.getByLabelText(/显示名称|Display Name/), {
+      target: { value: '项目任务' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /创建插件|Create Plugin/ }));
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith('ui_plugin_create', {
+        id: 'proj-tasks',
+        name: '项目任务',
+        description: null,
+        dataRoots: [],
+        projectIds: [],
+        permissions: [],
+        projectId: 'proj-a',
+      });
+    });
+    expect(onSaved).toHaveBeenCalledWith(projPlugin);
   });
 
   it('updates an existing UI plugin via edit modal', async () => {
@@ -168,6 +212,7 @@ describe('UiPluginsPane', () => {
         dataRoots: ['/mock/data'],
         projectIds: ['proj-b'],
         permissions: ['net', 'openUrl'],
+        projectId: null,
       });
     });
     expect(onSaved).toHaveBeenCalledWith(updatedPlugin);

@@ -188,10 +188,10 @@ describe('UiPluginHost', () => {
       />,
     );
     expect(screen.getByTitle('示例面板')).toBe(firstIframe);
-    expect(mockInvoke).not.toHaveBeenCalledWith('ui_plugin_cleanup', { id: 'demo-panel' });
+    expect(mockInvoke).not.toHaveBeenCalledWith('ui_plugin_cleanup', { id: 'demo-panel', projectId: null });
 
     unmount();
-    expect(mockInvoke).toHaveBeenCalledWith('ui_plugin_cleanup', { id: 'demo-panel' });
+    expect(mockInvoke).toHaveBeenCalledWith('ui_plugin_cleanup', { id: 'demo-panel', projectId: null });
   });
 
   it('shows icon-only bottom-right actions only when hovering the corner zone', async () => {
@@ -237,11 +237,80 @@ describe('UiPluginHost', () => {
     expect(reloadBtn.style.pointerEvents).toBe('auto');
 
     fireEvent.click(openDirBtn);
-    expect(mockInvoke).toHaveBeenCalledWith('ui_plugin_open_dir', { id: 'demo-panel' });
+    expect(mockInvoke).toHaveBeenCalledWith('ui_plugin_open_dir', { id: 'demo-panel', projectId: null });
 
     // Leaving the corner zone hides them again
     fireEvent.mouseLeave(cornerZone);
     expect(reloadBtn.style.opacity).toBe('0');
     expect(openDirBtn.style.opacity).toBe('0');
+  });
+
+  it('loads project-scoped plugin via __project protocol URL and isolates events', async () => {
+    const projectPlugin: UiPluginView = {
+      ...basePlugin,
+      id: 'tasks',
+      name: '项目任务',
+      entryExists: true,
+      scope: 'project',
+      projectId: 'proj-sys',
+      projectName: '系统仓库',
+      dirPath: '/mock/system/.loom/plugins/tasks',
+      entryPath: '/mock/system/.loom/plugins/tasks/index.html',
+    };
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === 'ui_plugin_list') return Promise.resolve([projectPlugin]);
+      return Promise.resolve(undefined);
+    });
+
+    const { unmount } = render(
+      <UiPluginHost
+        pluginId="tasks"
+        pluginScope="project"
+        pluginProjectId="proj-sys"
+        projectRoot="/mock/system"
+        theme="dark"
+        active={true}
+      />,
+    );
+
+    const iframe = (await screen.findByTitle('项目任务')) as HTMLIFrameElement;
+    const initialSrc = iframe.getAttribute('src');
+    expect(initialSrc).toContain('/__project/proj-sys/tasks/index.html?t=');
+
+    const cb = eventHandlers.get('ui-plugins-changed');
+    // Global event with same pluginId must be ignored
+    await act(async () => {
+      cb?.({
+        payload: {
+          pluginIds: ['tasks'],
+          manifestChanged: false,
+          assetChanged: true,
+          dataPaths: [],
+        },
+      });
+    });
+    expect(iframe.getAttribute('src')).toBe(initialSrc);
+
+    // Matching projectId event triggers reload
+    await act(async () => {
+      cb?.({
+        payload: {
+          pluginIds: ['tasks'],
+          projectId: 'proj-sys',
+          manifestChanged: false,
+          assetChanged: true,
+          dataPaths: [],
+        },
+      });
+    });
+    await waitFor(() => {
+      expect(iframe.getAttribute('src')).not.toBe(initialSrc);
+    });
+
+    unmount();
+    expect(mockInvoke).toHaveBeenCalledWith('ui_plugin_cleanup', {
+      id: 'tasks',
+      projectId: 'proj-sys',
+    });
   });
 });

@@ -612,13 +612,19 @@ fn get_projects() -> Result<Vec<Project>, String> {
 }
 
 #[tauri::command]
-fn create_project(name: String, root_path: String) -> Result<Project, String> {
-    cstore::create_project(name, root_path).map_err(|e| e.to_string())
+fn create_project(app_handle: tauri::AppHandle, name: String, root_path: String) -> Result<Project, String> {
+    let proj = cstore::create_project(name, root_path).map_err(|e| e.to_string())?;
+    let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
+    ui_plugins_watch::sync_data_root_watches(app_handle);
+    Ok(proj)
 }
 
 #[tauri::command]
-fn delete_project(id: String) -> Result<(), String> {
-    cstore::delete_project(id).map_err(|e| e.to_string())
+fn delete_project(app_handle: tauri::AppHandle, id: String) -> Result<(), String> {
+    cstore::delete_project(id).map_err(|e| e.to_string())?;
+    let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
+    ui_plugins_watch::sync_data_root_watches(app_handle);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1994,14 +2000,16 @@ fn execute_test_command(cmd: &str, args_json: &str) -> Result<String, String> {
             let root_path = args["root_path"]
                 .as_str()
                 .ok_or_else(|| "Missing argument 'root_path'".to_string())?;
-            let res = create_project(name.to_string(), root_path.to_string())?;
+            let res = cstore::create_project(name.to_string(), root_path.to_string()).map_err(|e| e.to_string())?;
+            let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
             serde_json::to_string(&res).map_err(|e| e.to_string())
         }
         "delete_project" => {
             let id = args["id"]
                 .as_str()
                 .ok_or_else(|| "Missing argument 'id'".to_string())?;
-            delete_project(id.to_string())?;
+            cstore::delete_project(id.to_string()).map_err(|e| e.to_string())?;
+            let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
             Ok("null".to_string())
         }
         "get_project_agents" => {
@@ -3344,28 +3352,33 @@ fn ui_plugin_list() -> Result<Vec<loom_core::ui_plugins::UiPluginView>, String> 
 #[tauri::command]
 #[allow(non_snake_case)]
 fn ui_plugin_create(
+    app_handle: tauri::AppHandle,
     id: String,
     name: String,
     description: Option<String>,
     dataRoots: Option<Vec<String>>,
     projectIds: Option<Vec<String>>,
     permissions: Option<Vec<String>>,
+    projectId: Option<String>,
 ) -> Result<loom_core::ui_plugins::UiPluginView, String> {
-    let view = loom_core::ui_plugins::create_ui_plugin(
+    let view = loom_core::ui_plugins::create_ui_plugin_for(
         &id,
         &name,
         description,
         dataRoots.unwrap_or_default(),
         projectIds.unwrap_or_default(),
         permissions.unwrap_or_default(),
+        projectId.as_deref(),
     )?;
     let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
+    ui_plugins_watch::sync_data_root_watches(app_handle);
     Ok(view)
 }
 
 #[tauri::command]
 #[allow(non_snake_case)]
 fn ui_plugin_update(
+    app_handle: tauri::AppHandle,
     id: String,
     name: String,
     description: Option<String>,
@@ -3373,8 +3386,9 @@ fn ui_plugin_update(
     dataRoots: Option<Vec<String>>,
     projectIds: Option<Vec<String>>,
     permissions: Option<Vec<String>>,
+    projectId: Option<String>,
 ) -> Result<loom_core::ui_plugins::UiPluginView, String> {
-    let view = loom_core::ui_plugins::update_ui_plugin(
+    let view = loom_core::ui_plugins::update_ui_plugin_for(
         &id,
         &name,
         description,
@@ -3382,73 +3396,81 @@ fn ui_plugin_update(
         dataRoots.unwrap_or_default(),
         projectIds.unwrap_or_default(),
         permissions,
+        projectId.as_deref(),
     )?;
     let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
+    ui_plugins_watch::sync_data_root_watches(app_handle);
     Ok(view)
 }
 
 #[tauri::command]
-fn ui_plugin_delete(id: String) -> Result<(), String> {
-    ui_plugins_runtime::cleanup_plugin(&id);
-    loom_core::ui_plugins::delete_ui_plugin(&id)?;
+#[allow(non_snake_case)]
+fn ui_plugin_delete(
+    app_handle: tauri::AppHandle,
+    id: String,
+    projectId: Option<String>,
+) -> Result<(), String> {
+    ui_plugins_runtime::cleanup_plugin(&id, projectId.as_deref());
+    loom_core::ui_plugins::delete_ui_plugin_for(&id, projectId.as_deref())?;
     let _ = loom_core::ui_plugins::sync_project_ui_plugin_pointers();
+    ui_plugins_watch::sync_data_root_watches(app_handle);
     Ok(())
 }
 
 #[tauri::command]
-fn ui_plugin_open_url(id: String, url: String) -> Result<(), String> {
-    loom_core::ui_plugins::require_ui_plugin_permission(&id, "openUrl")?;
+#[allow(non_snake_case)]
+fn ui_plugin_open_url(id: String, url: String, projectId: Option<String>) -> Result<(), String> {
+    loom_core::ui_plugins::require_ui_plugin_permission_for(&id, projectId.as_deref(), "openUrl")?;
     let safe_url = loom_core::ui_plugins::validate_open_url(&url)?;
     spawn_system_open_url(&safe_url)
 }
 
 #[tauri::command]
-fn ui_plugin_kv_get(id: String, key: String) -> Result<Option<serde_json::Value>, String> {
-    loom_core::ui_plugins::kv_get(&id, &key)
+#[allow(non_snake_case)]
+fn ui_plugin_kv_get(
+    id: String,
+    key: String,
+    projectId: Option<String>,
+) -> Result<Option<serde_json::Value>, String> {
+    loom_core::ui_plugins::kv_get_for(&id, projectId.as_deref(), &key)
 }
 
 #[tauri::command]
-fn ui_plugin_kv_set(id: String, key: String, value: serde_json::Value) -> Result<(), String> {
-    loom_core::ui_plugins::kv_set(&id, &key, value)
+#[allow(non_snake_case)]
+fn ui_plugin_kv_set(
+    id: String,
+    key: String,
+    value: serde_json::Value,
+    projectId: Option<String>,
+) -> Result<(), String> {
+    loom_core::ui_plugins::kv_set_for(&id, projectId.as_deref(), &key, value)
 }
 
 #[tauri::command]
-fn ui_plugin_kv_delete(id: String, key: String) -> Result<bool, String> {
-    loom_core::ui_plugins::kv_delete(&id, &key)
+#[allow(non_snake_case)]
+fn ui_plugin_kv_delete(
+    id: String,
+    key: String,
+    projectId: Option<String>,
+) -> Result<bool, String> {
+    loom_core::ui_plugins::kv_delete_for(&id, projectId.as_deref(), &key)
 }
 
 #[tauri::command]
-fn ui_plugin_kv_keys(id: String) -> Result<Vec<String>, String> {
-    loom_core::ui_plugins::kv_keys(&id)
+#[allow(non_snake_case)]
+fn ui_plugin_kv_keys(id: String, projectId: Option<String>) -> Result<Vec<String>, String> {
+    loom_core::ui_plugins::kv_keys_for(&id, projectId.as_deref())
 }
 
 #[tauri::command]
+#[allow(non_snake_case)]
 async fn ui_plugin_http_request(
     id: String,
     options: ui_plugins_runtime::UiPluginHttpOptions,
+    projectId: Option<String>,
 ) -> Result<ui_plugins_runtime::UiPluginHttpResponse, String> {
-    tauri::async_runtime::spawn_blocking(move || ui_plugins_runtime::http_request(&id, options))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn ui_plugin_http_stream(
-    app_handle: tauri::AppHandle,
-    id: String,
-    options: ui_plugins_runtime::UiPluginHttpOptions,
-) -> Result<ui_plugins_runtime::UiPluginHttpStreamStart, String> {
-    ui_plugins_runtime::http_stream(app_handle, &id, options)
-}
-
-#[tauri::command]
-async fn ui_plugin_download_to_file(
-    app_handle: tauri::AppHandle,
-    id: String,
-    options: ui_plugins_runtime::UiPluginDownloadOptions,
-) -> Result<ui_plugins_runtime::UiPluginDownloadResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        ui_plugins_runtime::download_to_file(app_handle, &id, options)
+        ui_plugins_runtime::http_request(&id, projectId.as_deref(), options)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3456,59 +3478,109 @@ async fn ui_plugin_download_to_file(
 
 #[tauri::command]
 #[allow(non_snake_case)]
-fn ui_plugin_abort_request(id: String, requestId: String) -> Result<bool, String> {
-    ui_plugins_runtime::abort_request(&id, &requestId)
-}
-
-#[tauri::command]
-fn ui_plugin_clear_cookies(id: String, domain: Option<String>) -> Result<usize, String> {
-    loom_core::ui_plugins::clear_cookies(&id, domain.as_deref())
-}
-
-#[tauri::command]
-async fn ui_plugin_exec(
-    id: String,
-    options: ui_plugins_runtime::UiPluginExecOptions,
-) -> Result<ui_plugins_runtime::UiPluginExecResult, String> {
-    tauri::async_runtime::spawn_blocking(move || ui_plugins_runtime::exec_command(&id, options))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn ui_plugin_spawn(
+fn ui_plugin_http_stream(
     app_handle: tauri::AppHandle,
     id: String,
-    options: ui_plugins_runtime::UiPluginSpawnOptions,
-) -> Result<ui_plugins_runtime::UiPluginProcessInfo, String> {
-    ui_plugins_runtime::spawn_process(app_handle, &id, options)
+    options: ui_plugins_runtime::UiPluginHttpOptions,
+    projectId: Option<String>,
+) -> Result<ui_plugins_runtime::UiPluginHttpStreamStart, String> {
+    ui_plugins_runtime::http_stream(app_handle, &id, projectId.as_deref(), options)
 }
 
 #[tauri::command]
 #[allow(non_snake_case)]
-fn ui_plugin_kill_process(id: String, procId: String) -> Result<bool, String> {
-    ui_plugins_runtime::kill_process(&id, &procId)
+async fn ui_plugin_download_to_file(
+    app_handle: tauri::AppHandle,
+    id: String,
+    options: ui_plugins_runtime::UiPluginDownloadOptions,
+    projectId: Option<String>,
+) -> Result<ui_plugins_runtime::UiPluginDownloadResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ui_plugins_runtime::download_to_file(app_handle, &id, projectId.as_deref(), options)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
+#[allow(non_snake_case)]
+fn ui_plugin_abort_request(
+    id: String,
+    requestId: String,
+    projectId: Option<String>,
+) -> Result<bool, String> {
+    ui_plugins_runtime::abort_request(&id, projectId.as_deref(), &requestId)
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+fn ui_plugin_clear_cookies(
+    id: String,
+    domain: Option<String>,
+    projectId: Option<String>,
+) -> Result<usize, String> {
+    loom_core::ui_plugins::clear_cookies_for(&id, projectId.as_deref(), domain.as_deref())
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+async fn ui_plugin_exec(
+    id: String,
+    options: ui_plugins_runtime::UiPluginExecOptions,
+    projectId: Option<String>,
+) -> Result<ui_plugins_runtime::UiPluginExecResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ui_plugins_runtime::exec_command(&id, projectId.as_deref(), options)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+fn ui_plugin_spawn(
+    app_handle: tauri::AppHandle,
+    id: String,
+    options: ui_plugins_runtime::UiPluginSpawnOptions,
+    projectId: Option<String>,
+) -> Result<ui_plugins_runtime::UiPluginProcessInfo, String> {
+    ui_plugins_runtime::spawn_process(app_handle, &id, projectId.as_deref(), options)
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+fn ui_plugin_kill_process(
+    id: String,
+    procId: String,
+    projectId: Option<String>,
+) -> Result<bool, String> {
+    ui_plugins_runtime::kill_process(&id, projectId.as_deref(), &procId)
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
 fn ui_plugin_list_processes(
     id: String,
+    projectId: Option<String>,
 ) -> Result<Vec<ui_plugins_runtime::UiPluginProcessInfo>, String> {
-    Ok(ui_plugins_runtime::list_processes(&id))
+    Ok(ui_plugins_runtime::list_processes(&id, projectId.as_deref()))
 }
 
 #[tauri::command]
-fn ui_plugin_cleanup(id: String) -> Result<(), String> {
-    ui_plugins_runtime::cleanup_plugin(&id);
+#[allow(non_snake_case)]
+fn ui_plugin_cleanup(id: String, projectId: Option<String>) -> Result<(), String> {
+    ui_plugins_runtime::cleanup_plugin(&id, projectId.as_deref());
     Ok(())
 }
 
 #[tauri::command]
+#[allow(non_snake_case)]
 fn ui_plugin_read_data(
     id: String,
     path: String,
+    projectId: Option<String>,
 ) -> Result<loom_core::ui_plugins::UiPluginDataRead, String> {
-    loom_core::ui_plugins::read_ui_plugin_data(&id, &path)
+    loom_core::ui_plugins::read_ui_plugin_data_for(&id, projectId.as_deref(), &path)
 }
 
 #[tauri::command]
@@ -3518,16 +3590,25 @@ fn ui_plugin_write_data(
     path: String,
     content: String,
     expectedMtimeMs: Option<u64>,
+    projectId: Option<String>,
 ) -> Result<loom_core::ui_plugins::UiPluginDataWrite, String> {
-    loom_core::ui_plugins::write_ui_plugin_data(&id, &path, &content, expectedMtimeMs)
+    loom_core::ui_plugins::write_ui_plugin_data_for(
+        &id,
+        projectId.as_deref(),
+        &path,
+        &content,
+        expectedMtimeMs,
+    )
 }
 
 #[tauri::command]
+#[allow(non_snake_case)]
 fn ui_plugin_list_dir(
     id: String,
     path: Option<String>,
+    projectId: Option<String>,
 ) -> Result<Vec<loom_core::ui_plugins::UiPluginDirEntry>, String> {
-    loom_core::ui_plugins::list_ui_plugin_dir(&id, path.as_deref())
+    loom_core::ui_plugins::list_ui_plugin_dir_for(&id, projectId.as_deref(), path.as_deref())
 }
 
 #[tauri::command]
@@ -3537,8 +3618,9 @@ fn ui_plugin_watch_sync(app_handle: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn ui_plugin_open_dir(id: String) -> Result<(), String> {
-    let view = loom_core::ui_plugins::get_ui_plugin(&id)?;
+#[allow(non_snake_case)]
+fn ui_plugin_open_dir(id: String, projectId: Option<String>) -> Result<(), String> {
+    let view = loom_core::ui_plugins::get_ui_plugin_for(&id, projectId.as_deref())?;
     let target = std::path::PathBuf::from(&view.dir_path);
     if !target.is_dir() {
         return Err("插件目录不存在".to_string());
@@ -3591,11 +3673,20 @@ fn decode_percent_uri(input: &str) -> String {
 fn handle_loom_plugin_protocol(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
     let raw_path = request.uri().path().trim_start_matches('/');
     let decoded = decode_percent_uri(raw_path);
-    let mut parts = decoded.splitn(2, '/');
-    let plugin_id = parts.next().unwrap_or("");
-    let rel_path = parts.next().unwrap_or("");
+    let asset_res = if let Some(rest) = decoded.strip_prefix("__project/") {
+        let mut parts = rest.splitn(3, '/');
+        let project_id = parts.next().unwrap_or("");
+        let plugin_id = parts.next().unwrap_or("");
+        let rel_path = parts.next().unwrap_or("");
+        loom_core::ui_plugins::read_ui_plugin_asset_for(plugin_id, Some(project_id), rel_path)
+    } else {
+        let mut parts = decoded.splitn(2, '/');
+        let plugin_id = parts.next().unwrap_or("");
+        let rel_path = parts.next().unwrap_or("");
+        loom_core::ui_plugins::read_ui_plugin_asset_for(plugin_id, None, rel_path)
+    };
 
-    match loom_core::ui_plugins::read_ui_plugin_asset(plugin_id, rel_path) {
+    match asset_res {
         Ok((body, mime)) => tauri::http::Response::builder()
             .status(200)
             .header("Content-Type", mime)
@@ -3865,6 +3956,7 @@ fn spawn_loom_hub_watcher(app_handle: tauri::AppHandle) {
                 }
                 let payload = ui_plugins_watch::UiPluginsChangedPayload {
                     plugin_ids: ui_plugin_ids.into_iter().collect(),
+                    project_id: None,
                     manifest_changed: ui_manifest_hit,
                     asset_changed: ui_asset_hit,
                     data_paths: ui_data_paths.into_iter().collect(),

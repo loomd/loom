@@ -5,8 +5,9 @@
 //! - 全程基于 `reqwest::blocking` + `std::thread::spawn`，不引入复杂 async runtime。
 
 use loom_core::ui_plugins::{
-    base64_decode, base64_encode, build_cookie_header, ingest_set_cookie_headers,
-    require_ui_plugin_permission, resolve_ui_plugin_write_target, MAX_HTTP_RESPONSE_BYTES,
+    base64_decode, base64_encode, build_cookie_header_for, ingest_set_cookie_headers_for,
+    require_ui_plugin_permission_for, resolve_ui_plugin_write_target_for, ui_plugin_runtime_key,
+    MAX_HTTP_RESPONSE_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -156,6 +157,8 @@ pub struct UiPluginHttpStreamStart {
 #[serde(rename_all = "camelCase")]
 pub struct UiPluginHttpChunkEvent {
     pub plugin_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub request_id: String,
     pub event: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -214,6 +217,8 @@ pub struct UiPluginDownloadResult {
 #[serde(rename_all = "camelCase")]
 pub struct UiPluginDownloadProgressEvent {
     pub plugin_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub request_id: String,
     pub received: u64,
     pub total: Option<u64>,
@@ -276,6 +281,8 @@ pub struct UiPluginProcessInfo {
 #[serde(rename_all = "camelCase")]
 pub struct UiPluginProcOutputEvent {
     pub plugin_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub proc_id: String,
     pub stream: String,
     pub data: String,
@@ -285,6 +292,8 @@ pub struct UiPluginProcOutputEvent {
 #[serde(rename_all = "camelCase")]
 pub struct UiPluginProcExitEvent {
     pub plugin_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub proc_id: String,
     pub exit_code: Option<i32>,
 }
@@ -352,6 +361,7 @@ fn is_binary_content_type(ct: &str) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn send_with_cookies_and_redirects(
     plugin_id: &str,
+    project_id: Option<&str>,
     initial_url: &str,
     initial_method: reqwest::Method,
     initial_headers: Option<&HashMap<String, String>>,
@@ -400,7 +410,7 @@ fn send_with_cookies_and_redirects(
 
         if use_cookie_jar && (hop > 0 || !user_has_cookie) {
             let _guard = cookie_lock().lock().ok();
-            if let Ok(Some(cookie_hdr)) = build_cookie_header(plugin_id, current_url.as_str()) {
+            if let Ok(Some(cookie_hdr)) = build_cookie_header_for(plugin_id, project_id, current_url.as_str()) {
                 req = req.header(reqwest::header::COOKIE, cookie_hdr);
             }
         }
@@ -424,7 +434,7 @@ fn send_with_cookies_and_redirects(
 
         if use_cookie_jar && !set_cookies.is_empty() {
             let _guard = cookie_lock().lock().ok();
-            let _ = ingest_set_cookie_headers(plugin_id, current_url.as_str(), &set_cookies);
+            let _ = ingest_set_cookie_headers_for(plugin_id, project_id, current_url.as_str(), &set_cookies);
         }
         all_set_cookies.extend(set_cookies);
 
@@ -460,9 +470,11 @@ fn send_with_cookies_and_redirects(
 
 pub fn http_request(
     plugin_id: &str,
+    project_id: Option<&str>,
     opts: UiPluginHttpOptions,
 ) -> Result<UiPluginHttpResponse, String> {
-    require_ui_plugin_permission(plugin_id, "net")?;
+    require_ui_plugin_permission_for(plugin_id, project_id, "net")?;
+    let owner_key = ui_plugin_runtime_key(plugin_id, project_id);
     let request_id = opts
         .request_id
         .clone()
@@ -479,10 +491,11 @@ pub fn http_request(
         .unwrap_or("auto")
         .to_ascii_lowercase();
 
-    let cancelled = register_request(plugin_id, &request_id);
+    let cancelled = register_request(&owner_key, &request_id);
     let result = (|| {
         let (mut resp, final_url, set_cookies) = send_with_cookies_and_redirects(
             plugin_id,
+            project_id,
             &opts.url,
             method,
             opts.headers.as_ref(),
@@ -555,9 +568,11 @@ pub fn http_request(
 pub fn http_stream(
     app: AppHandle,
     plugin_id: &str,
+    project_id: Option<&str>,
     opts: UiPluginHttpOptions,
 ) -> Result<UiPluginHttpStreamStart, String> {
-    require_ui_plugin_permission(plugin_id, "net")?;
+    require_ui_plugin_permission_for(plugin_id, project_id, "net")?;
+    let owner_key = ui_plugin_runtime_key(plugin_id, project_id);
     let request_id = opts
         .request_id
         .clone()
@@ -574,11 +589,12 @@ pub fn http_stream(
         .unwrap_or("text")
         .to_ascii_lowercase();
     let plugin_id_owned = plugin_id.to_string();
+    let project_id_owned = project_id.map(str::to_string);
     let req_id_owned = request_id.clone();
     let url = opts.url.clone();
     let headers = opts.headers.clone();
 
-    let cancelled = register_request(&plugin_id_owned, &req_id_owned);
+    let cancelled = register_request(&owner_key, &req_id_owned);
 
     thread::spawn(move || {
         let emit_event = |ev: UiPluginHttpChunkEvent| {
@@ -587,6 +603,7 @@ pub fn http_stream(
 
         match send_with_cookies_and_redirects(
             &plugin_id_owned,
+            project_id_owned.as_deref(),
             &url,
             method,
             headers.as_ref(),
@@ -606,6 +623,7 @@ pub fn http_stream(
                 let (resp_headers, _) = extract_headers_and_cookies(resp.headers());
                 emit_event(UiPluginHttpChunkEvent {
                     plugin_id: plugin_id_owned.clone(),
+                    project_id: project_id_owned.clone(),
                     request_id: req_id_owned.clone(),
                     event: "meta".to_string(),
                     status: Some(status),
@@ -643,6 +661,7 @@ pub fn http_stream(
                             };
                             emit_event(UiPluginHttpChunkEvent {
                                 plugin_id: plugin_id_owned.clone(),
+                                project_id: project_id_owned.clone(),
                                 request_id: req_id_owned.clone(),
                                 event: "chunk".to_string(),
                                 status: None,
@@ -669,6 +688,7 @@ pub fn http_stream(
                 if let Some(err) = stream_err {
                     emit_event(UiPluginHttpChunkEvent {
                         plugin_id: plugin_id_owned.clone(),
+                        project_id: project_id_owned.clone(),
                         request_id: req_id_owned.clone(),
                         event: "error".to_string(),
                         status: None,
@@ -683,6 +703,7 @@ pub fn http_stream(
                 } else {
                     emit_event(UiPluginHttpChunkEvent {
                         plugin_id: plugin_id_owned.clone(),
+                        project_id: project_id_owned.clone(),
                         request_id: req_id_owned.clone(),
                         event: "done".to_string(),
                         status: None,
@@ -700,6 +721,7 @@ pub fn http_stream(
                 if cancelled.load(Ordering::Relaxed) {
                     emit_event(UiPluginHttpChunkEvent {
                         plugin_id: plugin_id_owned.clone(),
+                        project_id: project_id_owned.clone(),
                         request_id: req_id_owned.clone(),
                         event: "done".to_string(),
                         status: None,
@@ -714,6 +736,7 @@ pub fn http_stream(
                 } else {
                     emit_event(UiPluginHttpChunkEvent {
                         plugin_id: plugin_id_owned.clone(),
+                        project_id: project_id_owned.clone(),
                         request_id: req_id_owned.clone(),
                         event: "error".to_string(),
                         status: None,
@@ -738,10 +761,13 @@ pub fn http_stream(
 pub fn download_to_file(
     app: AppHandle,
     plugin_id: &str,
+    project_id: Option<&str>,
     opts: UiPluginDownloadOptions,
 ) -> Result<UiPluginDownloadResult, String> {
-    require_ui_plugin_permission(plugin_id, "net")?;
-    let target_path = resolve_ui_plugin_write_target(plugin_id, &opts.save_path)?;
+    require_ui_plugin_permission_for(plugin_id, project_id, "net")?;
+    let owner_key = ui_plugin_runtime_key(plugin_id, project_id);
+    let project_id_owned = project_id.map(str::to_string);
+    let target_path = resolve_ui_plugin_write_target_for(plugin_id, project_id, &opts.save_path)?;
     if let Some(parent) = target_path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("无法创建下载目录 {:?}: {}", parent, e))?;
     }
@@ -767,10 +793,11 @@ pub fn download_to_file(
         file_name
     ));
 
-    let cancelled = register_request(plugin_id, &request_id);
+    let cancelled = register_request(&owner_key, &request_id);
     let result = (|| {
         let (mut resp, final_url, _) = send_with_cookies_and_redirects(
             plugin_id,
+            project_id,
             &opts.url,
             method,
             opts.headers.as_ref(),
@@ -800,6 +827,7 @@ pub fn download_to_file(
                     "ui-plugin-download-progress",
                     UiPluginDownloadProgressEvent {
                         plugin_id: plugin_id.to_string(),
+                        project_id: project_id_owned.clone(),
                         request_id: request_id.clone(),
                         received,
                         total,
@@ -830,6 +858,7 @@ pub fn download_to_file(
                     "ui-plugin-download-progress",
                     UiPluginDownloadProgressEvent {
                         plugin_id: plugin_id.to_string(),
+                        project_id: project_id_owned.clone(),
                         request_id: request_id.clone(),
                         received,
                         total,
@@ -850,6 +879,7 @@ pub fn download_to_file(
             "ui-plugin-download-progress",
             UiPluginDownloadProgressEvent {
                 plugin_id: plugin_id.to_string(),
+                project_id: project_id_owned.clone(),
                 request_id: request_id.clone(),
                 received,
                 total,
@@ -877,10 +907,11 @@ pub fn download_to_file(
     result
 }
 
-pub fn abort_request(plugin_id: &str, request_id: &str) -> Result<bool, String> {
+pub fn abort_request(plugin_id: &str, project_id: Option<&str>, request_id: &str) -> Result<bool, String> {
+    let owner_key = ui_plugin_runtime_key(plugin_id, project_id);
     if let Ok(st) = runtime_state().lock() {
         if let Some(entry) = st.requests.get(request_id) {
-            if entry.plugin_id == plugin_id {
+            if entry.plugin_id == owner_key {
                 entry.cancelled.store(true, Ordering::Relaxed);
                 return Ok(true);
             }
@@ -935,9 +966,11 @@ fn build_command(
 
 pub fn exec_command(
     plugin_id: &str,
+    project_id: Option<&str>,
     opts: UiPluginExecOptions,
 ) -> Result<UiPluginExecResult, String> {
-    require_ui_plugin_permission(plugin_id, "exec")?;
+    require_ui_plugin_permission_for(plugin_id, project_id, "exec")?;
+    let owner_key = ui_plugin_runtime_key(plugin_id, project_id);
     let request_id = opts
         .request_id
         .clone()
@@ -963,7 +996,7 @@ pub fn exec_command(
         .take()
         .map(|r| read_capped(r, MAX_EXEC_OUTPUT_BYTES));
 
-    let cancelled = register_request(plugin_id, &request_id);
+    let cancelled = register_request(&owner_key, &request_id);
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut timed_out = false;
     let mut was_cancelled = false;
@@ -1010,9 +1043,11 @@ pub fn exec_command(
 pub fn spawn_process(
     app: AppHandle,
     plugin_id: &str,
+    project_id: Option<&str>,
     opts: UiPluginSpawnOptions,
 ) -> Result<UiPluginProcessInfo, String> {
-    require_ui_plugin_permission(plugin_id, "spawn")?;
+    require_ui_plugin_permission_for(plugin_id, project_id, "spawn")?;
+    let owner_key = ui_plugin_runtime_key(plugin_id, project_id);
     let proc_id = opts
         .proc_id
         .clone()
@@ -1055,7 +1090,7 @@ pub fn spawn_process(
         st.processes.insert(
             proc_id.clone(),
             ManagedProcess {
-                plugin_id: plugin_id.to_string(),
+                plugin_id: owner_key,
                 cmd: opts.cmd,
                 args: opts.args,
                 pid,
@@ -1066,9 +1101,11 @@ pub fn spawn_process(
     }
 
     let plugin_id_owned = plugin_id.to_string();
+    let project_id_owned = project_id.map(str::to_string);
     if let Some(mut r) = stdout {
         let app_c = app.clone();
         let pid_c = plugin_id_owned.clone();
+        let proj_c = project_id_owned.clone();
         let pr_id = proc_id.clone();
         thread::spawn(move || {
             let mut buf = [0u8; 4096];
@@ -1080,6 +1117,7 @@ pub fn spawn_process(
                     "ui-plugin-proc-output",
                     UiPluginProcOutputEvent {
                         plugin_id: pid_c.clone(),
+                        project_id: proj_c.clone(),
                         proc_id: pr_id.clone(),
                         stream: "stdout".to_string(),
                         data: String::from_utf8_lossy(&buf[..n]).to_string(),
@@ -1092,6 +1130,7 @@ pub fn spawn_process(
     if let Some(mut r) = stderr {
         let app_c = app.clone();
         let pid_c = plugin_id_owned.clone();
+        let proj_c = project_id_owned.clone();
         let pr_id = proc_id.clone();
         thread::spawn(move || {
             let mut buf = [0u8; 4096];
@@ -1103,6 +1142,7 @@ pub fn spawn_process(
                     "ui-plugin-proc-output",
                     UiPluginProcOutputEvent {
                         plugin_id: pid_c.clone(),
+                        project_id: proj_c.clone(),
                         proc_id: pr_id.clone(),
                         stream: "stderr".to_string(),
                         data: String::from_utf8_lossy(&buf[..n]).to_string(),
@@ -1114,6 +1154,7 @@ pub fn spawn_process(
 
     let wait_proc_id = proc_id;
     let wait_plugin_id = plugin_id_owned;
+    let wait_project_id = project_id_owned;
     thread::spawn(move || {
         let mut exit_code: Option<i32> = None;
         loop {
@@ -1140,6 +1181,7 @@ pub fn spawn_process(
             "ui-plugin-proc-exit",
             UiPluginProcExitEvent {
                 plugin_id: wait_plugin_id,
+                project_id: wait_project_id,
                 proc_id: wait_proc_id,
                 exit_code,
             },
@@ -1149,10 +1191,11 @@ pub fn spawn_process(
     Ok(info)
 }
 
-pub fn kill_process(plugin_id: &str, proc_id: &str) -> Result<bool, String> {
+pub fn kill_process(plugin_id: &str, project_id: Option<&str>, proc_id: &str) -> Result<bool, String> {
+    let owner_key = ui_plugin_runtime_key(plugin_id, project_id);
     let target = if let Ok(mut st) = runtime_state().lock() {
         match st.processes.get(proc_id) {
-            Some(p) if p.plugin_id == plugin_id => st.processes.remove(proc_id),
+            Some(p) if p.plugin_id == owner_key => st.processes.remove(proc_id),
             _ => None,
         }
     } else {
@@ -1170,13 +1213,14 @@ pub fn kill_process(plugin_id: &str, proc_id: &str) -> Result<bool, String> {
     }
 }
 
-pub fn list_processes(plugin_id: &str) -> Vec<UiPluginProcessInfo> {
+pub fn list_processes(plugin_id: &str, project_id: Option<&str>) -> Vec<UiPluginProcessInfo> {
+    let owner_key = ui_plugin_runtime_key(plugin_id, project_id);
     let Ok(st) = runtime_state().lock() else {
         return Vec::new();
     };
     st.processes
         .iter()
-        .filter(|(_, p)| p.plugin_id == plugin_id)
+        .filter(|(_, p)| p.plugin_id == owner_key)
         .map(|(proc_id, p)| UiPluginProcessInfo {
             proc_id: proc_id.clone(),
             pid: p.pid,
@@ -1188,17 +1232,18 @@ pub fn list_processes(plugin_id: &str) -> Vec<UiPluginProcessInfo> {
 }
 
 /// 清理单个插件的全部活跃网络流/下载/exec 与后台 spawn 进程。
-pub fn cleanup_plugin(plugin_id: &str) {
+pub fn cleanup_plugin(plugin_id: &str, project_id: Option<&str>) {
+    let owner_key = ui_plugin_runtime_key(plugin_id, project_id);
     let procs_to_kill: Vec<ManagedProcess> = if let Ok(mut st) = runtime_state().lock() {
         for req in st.requests.values() {
-            if req.plugin_id == plugin_id {
+            if req.plugin_id == owner_key {
                 req.cancelled.store(true, Ordering::Relaxed);
             }
         }
         let ids: Vec<String> = st
             .processes
             .iter()
-            .filter(|(_, p)| p.plugin_id == plugin_id)
+            .filter(|(_, p)| p.plugin_id == owner_key)
             .map(|(k, _)| k.clone())
             .collect();
         ids.into_iter()

@@ -86,9 +86,13 @@ export default function SpawnAgentPanel({ projectId, onSpawn, onSpawnBlank, onSp
   const filteredPlugins = useMemo(
     () =>
       plugins.filter((p) => {
-        const bound = p.projectIds ?? [];
-        if (!projectId || !bound.includes(projectId)) {
-          return false;
+        if (p.scope === "project") {
+          if (!projectId || p.projectId !== projectId) return false;
+        } else {
+          const bound = p.projectIds ?? [];
+          if (!projectId || !bound.includes(projectId)) {
+            return false;
+          }
         }
         const q = search.toLowerCase();
         return (
@@ -223,9 +227,12 @@ export default function SpawnAgentPanel({ projectId, onSpawn, onSpawnBlank, onSp
               })}
               {filteredPlugins.map((plugin, i) => {
                 const idx = 1 + filtered.length + i;
+                const pKey = plugin.scope === "project" && plugin.projectId
+                  ? `plugin:project:${plugin.projectId}:${plugin.id}`
+                  : `plugin:${plugin.id}`;
                 return (
                   <div
-                    key={`plugin:${plugin.id}`}
+                    key={pKey}
                     className={`spawn-agent-item${selectedClamped === idx ? " selected" : ""}`}
                     onClick={() => onSpawnPlugin?.(plugin)}
                     onMouseEnter={() => setSelectedIndex(idx)}
@@ -241,7 +248,9 @@ export default function SpawnAgentPanel({ projectId, onSpawn, onSpawnBlank, onSp
                           : plugin.description || (plugin.entryExists ? plugin.id : t("spawn.pluginEmptyDesc"))}
                       </div>
                     </div>
-                    <div className="spawn-agent-item-badge">{t("spawn.badge.plugin")}</div>
+                    <div className="spawn-agent-item-badge">
+                      {plugin.scope === "project" ? t("spawn.badge.projectPlugin") : t("spawn.badge.plugin")}
+                    </div>
                   </div>
                 );
               })}

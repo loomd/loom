@@ -217,6 +217,8 @@ export interface PersistedTerminal {
   initial_command?: string;
   tab_type?: 'terminal' | 'plugin';
   plugin_id?: string;
+  plugin_scope?: 'global' | 'project';
+  plugin_project_id?: string | null;
 }
 
 export interface AgentHistoryEntry {
@@ -665,6 +667,8 @@ export type UiPluginPermission =
   | 'fs:all'
   | 'kv';
 
+export type UiPluginScope = 'global' | 'project';
+
 export interface UiPluginView {
   id: string;
   name: string;
@@ -679,6 +683,9 @@ export interface UiPluginView {
   projectIds: string[];
   permissions: UiPluginPermission[];
   manifestError: string | null;
+  scope?: UiPluginScope;
+  projectId?: string | null;
+  projectName?: string | null;
 }
 
 export interface UiPluginHttpOptions {
@@ -711,6 +718,7 @@ export interface UiPluginHttpStreamStart {
 
 export interface UiPluginHttpChunkEvent {
   pluginId: string;
+  projectId?: string | null;
   requestId: string;
   event: 'meta' | 'chunk' | 'done' | 'error';
   status?: number;
@@ -747,6 +755,7 @@ export interface UiPluginDownloadResult {
 
 export interface UiPluginDownloadProgressEvent {
   pluginId: string;
+  projectId?: string | null;
   requestId: string;
   received: number;
   total: number | null;
@@ -790,6 +799,7 @@ export interface UiPluginProcessInfo {
 
 export interface UiPluginProcOutputEvent {
   pluginId: string;
+  projectId?: string | null;
   procId: string;
   stream: 'stdout' | 'stderr';
   data: string;
@@ -797,6 +807,7 @@ export interface UiPluginProcOutputEvent {
 
 export interface UiPluginProcExitEvent {
   pluginId: string;
+  projectId?: string | null;
   procId: string;
   exitCode: number | null;
 }
@@ -822,6 +833,7 @@ export interface UiPluginDirEntry {
 
 export interface UiPluginsChangedEvent {
   pluginIds: string[];
+  projectId?: string | null;
   manifestChanged: boolean;
   assetChanged: boolean;
   dataPaths: string[];
@@ -829,6 +841,7 @@ export interface UiPluginsChangedEvent {
 
 export interface UiPluginDataChangedEvent {
   pluginIds: string[];
+  projectId?: string | null;
   paths: string[];
 }
 

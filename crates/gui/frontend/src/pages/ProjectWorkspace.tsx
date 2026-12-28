@@ -227,15 +227,20 @@ const performRestore = useCallback((
   for (const p of list) {
     if (p.tab_type === 'plugin' || p.plugin_id) {
       if (!p.plugin_id) continue;
-      const pluginTabId = `plugin:${p.plugin_id}`;
+      const isProjectScope = p.plugin_scope === 'project' && Boolean(p.plugin_project_id);
+      const pluginTabId = isProjectScope
+        ? `plugin:project:${p.plugin_project_id}:${p.plugin_id}`
+        : `plugin:${p.plugin_id}`;
       idMap.set(p.id, pluginTabId);
-      if (restoredPluginIds.has(p.plugin_id)) continue;
-      restoredPluginIds.add(p.plugin_id);
+      if (restoredPluginIds.has(pluginTabId)) continue;
+      restoredPluginIds.add(pluginTabId);
       newTabs.push({
         id: pluginTabId,
         title: p.title && p.title.trim() ? p.title : p.plugin_id,
         type: 'plugin',
         pluginId: p.plugin_id,
+        pluginScope: isProjectScope ? 'project' : 'global',
+        pluginProjectId: isProjectScope ? (p.plugin_project_id ?? null) : null,
         cwd: p.cwd || project.root_path,
       });
       continue;
@@ -437,6 +442,7 @@ useEffect(() => {
     const list: PersistedTerminal[] = splittableTabs.flatMap<PersistedTerminal>(t => {
       if (t.type === 'plugin') {
         if (!t.pluginId) return [];
+        const isProjectScope = t.pluginScope === 'project' && Boolean(t.pluginProjectId);
         return [{
           id: t.id,
           title: t.title,
@@ -444,6 +450,9 @@ useEffect(() => {
           is_opencode: false,
           tab_type: 'plugin' as const,
           plugin_id: t.pluginId,
+          ...(isProjectScope
+            ? { plugin_scope: 'project' as const, plugin_project_id: t.pluginProjectId }
+            : {}),
         }];
       }
 
@@ -576,17 +585,22 @@ const handleAddAgentsSkills = useCallback(() => {
 }, [tabs, setActiveGroupId, addTab, setActiveTabId, project.root_path, t]);
 
 const handleAddPlugin = useCallback((plugin: UiPluginView, targetSlotIndex?: number, targetLeafId?: string) => {
-  const existingTab = tabs.find(t => t.type === 'plugin' && t.pluginId === plugin.id);
+  const isProjectScope = plugin.scope === 'project' && Boolean(plugin.projectId);
+  const tabId = isProjectScope
+    ? `plugin:project:${plugin.projectId}:${plugin.id}`
+    : `plugin:${plugin.id}`;
+  const existingTab = tabs.find(t => t.type === 'plugin' && t.id === tabId);
   if (existingTab) {
     focusTab(existingTab.id);
     return;
   }
-  const tabId = `plugin:${plugin.id}`;
   const newTab: ConsoleTab = {
     id: tabId,
     title: plugin.name,
     type: 'plugin',
     pluginId: plugin.id,
+    pluginScope: isProjectScope ? 'project' : 'global',
+    pluginProjectId: isProjectScope ? (plugin.projectId ?? null) : null,
     cwd: project.root_path,
   };
   addTab(newTab, targetSlotIndex, targetLeafId);
@@ -622,7 +636,11 @@ useEffect(() => {
 
 const visibleUiPlugins = useMemo(
   () =>
-    uiPlugins.filter((plugin) => (plugin.projectIds ?? []).includes(project.id)),
+    uiPlugins.filter((plugin) =>
+      plugin.scope === 'project'
+        ? plugin.projectId === project.id
+        : (plugin.projectIds ?? []).includes(project.id),
+    ),
   [uiPlugins, project.id],
 );
 const openSpawnPanel = (targetLeafId?: string) =>
@@ -1273,7 +1291,7 @@ const closeActiveByShortcut = useCallback(() => {
                   </button>
                   {visibleUiPlugins.map((plugin) => (
                     <button
-                      key={`launcher-plugin:${plugin.id}`}
+                      key={plugin.scope === 'project' && plugin.projectId ? `launcher-plugin:project:${plugin.projectId}:${plugin.id}` : `launcher-plugin:${plugin.id}`}
                       type="button"
                       onClick={() => handleAddPlugin(plugin)}
                       className="btn btn-ghost"
@@ -1680,6 +1698,8 @@ const closeActiveByShortcut = useCallback(() => {
             return (
               <UiPluginHost
                 pluginId={tab.pluginId}
+                pluginScope={tab.pluginScope}
+                pluginProjectId={tab.pluginProjectId}
                 projectRoot={project.root_path}
                 theme={theme}
                 active={visible}

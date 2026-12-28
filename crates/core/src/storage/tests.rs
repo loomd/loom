@@ -593,6 +593,8 @@ fn test_current_state_persistence() {
             initial_command: None,
             tab_type: None,
             plugin_id: None,
+            plugin_scope: None,
+            plugin_project_id: None,
         };
 
         let t2 = PersistedTerminal {
@@ -607,6 +609,8 @@ fn test_current_state_persistence() {
             initial_command: None,
             tab_type: None,
             plugin_id: None,
+            plugin_scope: None,
+            plugin_project_id: None,
         };
 
         let t3 = PersistedTerminal {
@@ -621,6 +625,8 @@ fn test_current_state_persistence() {
             initial_command: None,
             tab_type: Some("plugin".to_string()),
             plugin_id: Some("my-panel".to_string()),
+            plugin_scope: None,
+            plugin_project_id: None,
         };
 
         // Save terminals (including plugin tabs), layout, terminal slots, and split weights

@@ -30,19 +30,32 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
+function uiPluginKey(plugin: UiPluginView): string {
+  return plugin.scope === 'project' && plugin.projectId
+    ? `project:${plugin.projectId}:${plugin.id}`
+    : `global:${plugin.id}`;
+}
+
 function buildAiPrompt(plugin: UiPluginView): string {
+  const isProject = plugin.scope === 'project';
   const rootsLine =
     plugin.dataRoots.length > 0
       ? `\n已授权数据目录（dataRoots）：\n${plugin.dataRoots.map((r) => `- ${r}`).join('\n')}`
-      : '\n数据目录：未声明 fs:all 时，如需读写外部数据目录，请同步更新 manifest.json 中的 dataRoots。';
+      : isProject
+        ? '\n数据目录：未声明 fs:all 时，如需读写项目内数据目录，请在 manifest.json 的 dataRoots 中声明（支持 ${projectRoot}/... 或相对插件目录路径）。'
+        : '\n数据目录：未声明 fs:all 时，如需读写外部数据目录，请同步更新 manifest.json 中的 dataRoots。';
   const perms = plugin.permissions ?? [];
   const permsLine =
     perms.length > 0
       ? `\n已声明宿主权限（permissions）：${perms.join(', ')}`
       : '\n已声明宿主权限（permissions）：无（仅基础文件读写与主题；如需网络/SSE/下载/KV/外链/命令/后台进程，请更新 manifest.json 中的 permissions）';
+  const scopeLine = isProject
+    ? `- 作用域：项目级（${plugin.projectName ?? plugin.projectId ?? ''}，随项目 .loom/plugins/ 同步，免绑定）`
+    : `- 作用域：全局（~/.loom/ui-plugins/，通过 projectIds 绑定项目）`;
   return [
     `请先阅读当前 Loom 工作区的 ./.agents/skills/loom-ui-plugin/SKILL.md，然后帮我绘制并实时更新 Loom 插件：`,
     `- 插件名称：${plugin.name}（id: ${plugin.id}）`,
+    scopeLine,
     `- 插件目录：${plugin.dirPath}`,
     `- 入口文件：${plugin.entryPath}`,
     plugin.description ? `- 插件说明：${plugin.description}` : null,
@@ -117,20 +130,21 @@ export function UiPluginsPane({
 
   const handleOpenDir = async (plugin: UiPluginView) => {
     try {
-      await openUiPluginDir(plugin.id);
+      await openUiPluginDir(plugin.id, plugin.scope === 'project' ? plugin.projectId : null);
     } catch (e) {
       toast.error(String(e));
     }
   };
 
   const handleDeleteClick = async (plugin: UiPluginView) => {
-    if (armedDeleteId !== plugin.id) {
-      setArmedDeleteId(plugin.id);
+    const key = uiPluginKey(plugin);
+    if (armedDeleteId !== key) {
+      setArmedDeleteId(key);
       return;
     }
     setArmedDeleteId(null);
     try {
-      await deleteUiPlugin(plugin.id);
+      await deleteUiPlugin(plugin.id, plugin.scope === 'project' ? plugin.projectId : null);
       await syncUiPluginWatches().catch(() => {});
       toast.success(t('console.uiPlugins.msg.deleted', { name: plugin.name }));
       await onRefresh();
@@ -185,7 +199,9 @@ export function UiPluginsPane({
       )}
 
       {filtered.map((plugin) => {
-        const isArmed = armedDeleteId === plugin.id;
+        const pKey = uiPluginKey(plugin);
+        const isArmed = armedDeleteId === pKey;
+        const isProjectScope = plugin.scope === 'project';
         const statusBadge = plugin.manifestError ? (
           <span className="ext-badge rose">{t('console.uiPlugins.status.error')}</span>
         ) : plugin.entryExists ? (
@@ -195,14 +211,20 @@ export function UiPluginsPane({
         );
 
         return (
-          <div key={plugin.id} className="ext-item-card">
+          <div key={pKey} className="ext-item-card">
             <div className="ext-card-head">
               <div className="ext-card-title-block">
                 <div className="ext-card-title-row">
                   <span className="ext-card-name">{plugin.name}</span>
                   <span className="ext-badge">{plugin.id}</span>
                   {statusBadge}
-                  {(plugin.projectIds ?? []).length === 0 ? (
+                  {isProjectScope ? (
+                    <span className="ext-badge sky">
+                      {t('console.uiPlugins.scope.projectBadge', {
+                        project: plugin.projectName || (plugin.projectId ? (projectNameById.get(plugin.projectId) ?? plugin.projectId) : ''),
+                      })}
+                    </span>
+                  ) : (plugin.projectIds ?? []).length === 0 ? (
                     <span className="ext-badge">{t('console.uiPlugins.scope.unbound')}</span>
                   ) : (
                     (plugin.projectIds ?? []).map((pid) => (
@@ -289,6 +311,11 @@ export function UiPluginEntryModal({
   const { t } = useI18n();
   const toast = useToast();
   const isEdit = draft.mode === 'edit' && Boolean(draft.item);
+  const initialIsProject = draft.item?.scope === 'project' && Boolean(draft.item?.projectId);
+  const [targetProjectId, setTargetProjectId] = useState<string>(
+    initialIsProject ? (draft.item?.projectId ?? '') : '',
+  );
+  const isProjectScope = Boolean(targetProjectId);
   const [id, setId] = useState(draft.item?.id ?? '');
   const [name, setName] = useState(draft.item?.name ?? '');
   const [description, setDescription] = useState(draft.item?.description ?? '');
@@ -339,6 +366,7 @@ export function UiPluginEntryModal({
 
     setSaving(true);
     try {
+      const scopedPid = isProjectScope ? targetProjectId : null;
       const saved = isEdit && draft.item
         ? await updateUiPlugin(
             draft.item.id,
@@ -346,16 +374,18 @@ export function UiPluginEntryModal({
             description.trim() || null,
             entry.trim() || 'index.html',
             dataRoots,
-            selectedProjectIds,
+            isProjectScope ? [] : selectedProjectIds,
             selectedPermissions,
+            scopedPid,
           )
         : await createUiPlugin(
             trimmedId,
             name.trim(),
             description.trim() || null,
             dataRoots,
-            selectedProjectIds,
+            isProjectScope ? [] : selectedProjectIds,
             selectedPermissions,
+            scopedPid,
           );
       await syncUiPluginWatches().catch(() => {});
       onSaved(saved);
@@ -399,6 +429,32 @@ export function UiPluginEntryModal({
         </div>
 
         <div className="modal-body">
+          {!isEdit && projects.length > 0 && (
+            <div className="form-group">
+              <label className="form-label" htmlFor="ui-plugin-scope-select">
+                {t('console.uiPlugins.field.location')}
+              </label>
+              <select
+                id="ui-plugin-scope-select"
+                className="input"
+                value={targetProjectId}
+                onChange={(e) => setTargetProjectId(e.target.value)}
+              >
+                <option value="">{t('console.uiPlugins.location.global')}</option>
+                {projects.map((proj) => (
+                  <option key={proj.id} value={proj.id}>
+                    {t('console.uiPlugins.location.project', { project: proj.name })}
+                  </option>
+                ))}
+              </select>
+              <div className="ext-modal-hint">
+                {isProjectScope
+                  ? t('console.uiPlugins.hint.locationProject')
+                  : t('console.uiPlugins.hint.locationGlobal')}
+              </div>
+            </div>
+          )}
+
           <div className="form-group">
             <label className="form-label" htmlFor="ui-plugin-id-input">
               {t('console.uiPlugins.field.id')}
@@ -515,43 +571,50 @@ export function UiPluginEntryModal({
             <div className="ext-modal-hint">{t('console.uiPlugins.hint.permissions')}</div>
           </div>
 
-          <div className="form-group">
-            <span className="form-label">{t('console.uiPlugins.field.projects')}</span>
-            {projects.length === 0 ? (
-              <div className="ext-modal-hint">{t('console.uiPlugins.scope.noProjects')}</div>
-            ) : (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                {projects.map((proj) => {
-                  const checked = selectedProjectIds.includes(proj.id);
-                  return (
-                    <label
-                      key={proj.id}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '5px 10px',
-                        borderRadius: '6px',
-                        cursor: 'pointer',
-                        fontSize: '0.82rem',
-                        color: 'var(--text-primary)',
-                        backgroundColor: checked ? 'var(--bg-hover)' : 'var(--bg-surface)',
-                        border: `1px solid ${checked ? 'var(--border-bright)' : 'var(--border-subtle)'}`,
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleProjectId(proj.id)}
-                      />
-                      <span>{proj.name}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-            <div className="ext-modal-hint">{t('console.uiPlugins.hint.projects')}</div>
-          </div>
+          {isProjectScope ? (
+            <div className="form-group">
+              <span className="form-label">{t('console.uiPlugins.field.projects')}</span>
+              <div className="ext-modal-hint">{t('console.uiPlugins.hint.projectAutoOwned')}</div>
+            </div>
+          ) : (
+            <div className="form-group">
+              <span className="form-label">{t('console.uiPlugins.field.projects')}</span>
+              {projects.length === 0 ? (
+                <div className="ext-modal-hint">{t('console.uiPlugins.scope.noProjects')}</div>
+              ) : (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                  {projects.map((proj) => {
+                    const checked = selectedProjectIds.includes(proj.id);
+                    return (
+                      <label
+                        key={proj.id}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '5px 10px',
+                          borderRadius: '6px',
+                          cursor: 'pointer',
+                          fontSize: '0.82rem',
+                          color: 'var(--text-primary)',
+                          backgroundColor: checked ? 'var(--bg-hover)' : 'var(--bg-surface)',
+                          border: `1px solid ${checked ? 'var(--border-bright)' : 'var(--border-subtle)'}`,
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleProjectId(proj.id)}
+                        />
+                        <span>{proj.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="ext-modal-hint">{t('console.uiPlugins.hint.projects')}</div>
+            </div>
+          )}
         </div>
 
         <div className="modal-footer">

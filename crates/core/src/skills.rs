@@ -265,20 +265,19 @@ description: Loom 插件创建、宿主能力（权限、网络/SSE、下载、K
 
 > 删除插件时，Loom 会自动终止其活跃流/下载/进程并连带删除对应的 `ui-plugin-state/<id>/`。
 
-### 项目内源码真相源约定（可选，用于 Git 多端同步）
+### 项目级插件（原生直读，推荐用于随仓库多端同步）
 
-当某个 Loom 插件需要随项目仓库一起做 Git 多端同步时，约定将其**源码真相源**统一放在 **`<project>/.loom/plugins/<id>/`**（而非散落在自定义目录名如 `loom-plugins/`）：
+Loom 原生支持直接加载项目目录内的 **`<project>/.loom/plugins/<id>/`**，**无需 `projectIds` 绑定、无需 `install.ps1`、无需双份拷贝**：
 
 ```text
 <project>/.loom/plugins/<id>/
-├── index.html              # 唯一源码真相源（单文件零构建界面）
-├── manifest.template.json  # 新电脑初始化模板（含默认 permissions 等）
-├── install.ps1             # 一键安装/更新到 <loom_home>/ui-plugins/<id>/（保留本机 manifest.json）
-└── README.md               # 功能与同步说明
+├── manifest.json           # 必填：插件元数据、dataRoots（支持 ${{projectRoot}} 或相对插件目录）与 permissions
+└── index.html              # 可选：入口界面（保存即自动热重载）
 ```
 
-- **职责分离**：`<project>/.loom/plugins/<id>/` 存放随 Git 同步的源码；`<loom_home>/ui-plugins/<id>/` 为本机运行目录；`<project>/.agents/skills/loom-ui-plugins/SKILL.md` 仍为 Loom 自动维护的只读指针（供 Agent 自动发现已绑定插件，并被写入 `.git/info/exclude`）。
-- **多端同步原则**：安装/同步脚本只覆盖界面源码（如 `index.html`），保留各电脑本机的 `manifest.json`（避免互相覆盖 `dataRoots` / `projectIds`）。
+- **免绑定与自动发现**：目录存在于 `<project>/.loom/plugins/<id>/` 即自动归属该项目；Loom 会自动将**项目级插件**与**已绑定本项目的全局插件**合并写入 `<project>/.agents/skills/loom-ui-plugins/SKILL.md`（并加入 `.git/info/exclude`，不影响 `.loom/plugins/` 入库同步）。
+- **状态隔离**：项目级插件的 `kv.json` / `cookies.json` 仍存于 `<loom_home>/ui-plugin-state/projects/<project_id>/<id>/`，不会污染项目仓库或与全局同名插件冲突。
+- **跨电脑零硬编码**：`dataRoots` 支持 `${{projectRoot}}/path/to/data` 或相对插件自身目录的路径（如 `../../../life-os/data`）。
 
 ## 二、`manifest.json` 规范
 
@@ -427,7 +426,7 @@ await window.loom.killProcess(proc.procId);
 2. **单文件零构建优先**：优先将 HTML/CSS/JS 写进单个 `index.html`，启动时调用 `window.loom.getTheme()` 并 `applyThemeVars(vars)`，使用 `var(--bg-app)`、`var(--bg-card)`、`var(--text-primary)`、`var(--text-secondary)`、`var(--border-mid)` 等变量；克制分割线、少堆砌 Emoji。
 3. **并发安全与持久化**：共享数据文件写入请传上次读取的 `mtimeMs` 开启乐观并发锁；插件私有配置与登录态优先使用 `kv*` 和 `useCookieJar`，不要依赖受限的 `localStorage`。
 4. **流与进程收尾**：大文件下载用 `downloadToFile`，流式接口用 `httpStream` 并在 UI 提供取消按钮；页面重渲染或重新订阅事件时注意调用取消订阅函数 `off*()`。
-5. **真相源与环境核对**：若当前项目存在 `<project>/.loom/plugins/<id>/`（或插件需随仓库多端同步），优先在 `<project>/.loom/plugins/<id>/` 维护源码并通过安装/同步脚本部署到本机运行目录；Dev 环境运行目录为 `~/.loom-dev/ui-plugins/<id>/`，Release 为 `~/.loom/ui-plugins/<id>/`（设置了 `LOOM_HOME_DIR` 则以其为准）。
+5. **作用域与环境核对**：强绑定当前仓库的数据面板优先建成**项目级插件**（`<project>/.loom/plugins/<id>/`，免绑定随 Git 同步，`dataRoots` 用 `${{projectRoot}}`）；跨项目通用的工具面板优先建成**全局插件**（Dev 为 `~/.loom-dev/ui-plugins/<id>/`，Release 为 `~/.loom/ui-plugins/<id>/`）。
 "#,
         ver = LOOM_SKILL_VERSION
     )
