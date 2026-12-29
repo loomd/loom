@@ -3845,28 +3845,18 @@ fn spawn_loom_hub_watcher(app_handle: tauri::AppHandle) {
                 let Ok(rel) = p.strip_prefix(&ui_plugins_root) else {
                     return;
                 };
-                let mut comps = rel.components();
-                let Some(std::path::Component::Normal(plugin_seg)) = comps.next() else {
-                    *manifest_hit = true;
+                let Some((plugin_id, kind)) = ui_plugins_watch::classify_plugin_event(rel, p) else {
                     return;
                 };
-                let plugin_id = plugin_seg.to_string_lossy().to_string();
-                if plugin_id.starts_with('.') {
-                    return;
+                if let Some(pid) = plugin_id {
+                    ids.insert(pid);
                 }
-                ids.insert(plugin_id);
-                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if comps.next().is_none()
-                    || name == loom_core::ui_plugins::UI_PLUGIN_MANIFEST_FILE
-                {
-                    *manifest_hit = true;
-                } else if ui_plugins_watch::is_plugin_data_file(p) {
-                    let s = p.to_string_lossy().to_string();
-                    #[cfg(target_os = "windows")]
-                    let s = s.strip_prefix(r"\\?\").unwrap_or(&s).to_string();
-                    data_paths.insert(s);
-                } else {
-                    *asset_hit = true;
+                match kind {
+                    ui_plugins_watch::PluginChangeKind::Manifest => *manifest_hit = true,
+                    ui_plugins_watch::PluginChangeKind::Data => {
+                        data_paths.insert(ui_plugins_watch::clean_display_path(p));
+                    }
+                    ui_plugins_watch::PluginChangeKind::Asset => *asset_hit = true,
                 }
             };
         while let Ok(ev) = rx.recv() {

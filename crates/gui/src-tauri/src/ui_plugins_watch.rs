@@ -73,7 +73,7 @@ fn normalize_dir_key(path: &Path) -> String {
     }
 }
 
-fn clean_display_path(path: &Path) -> String {
+pub fn clean_display_path(path: &Path) -> String {
     let s = path.to_string_lossy().to_string();
     #[cfg(target_os = "windows")]
     let s = s.strip_prefix(r"\\?\").unwrap_or(&s).to_string();
@@ -172,26 +172,19 @@ fn ensure_watcher_started(app_handle: tauri::AppHandle) -> Result<(), String> {
                         let Some(rel) = strip_within_dir(p, plugins_dir) else {
                             continue;
                         };
-                        let agg = proj_out.entry(project_id.clone()).or_default();
-                        let mut comps = rel.components();
-                        let Some(Component::Normal(plugin_seg)) = comps.next() else {
-                            agg.manifest_changed = true;
+                        let Some((plugin_id, kind)) = classify_plugin_event(&rel, p) else {
                             continue;
                         };
-                        let plugin_id = plugin_seg.to_string_lossy().to_string();
-                        if plugin_id.starts_with('.') {
-                            continue;
+                        let agg = proj_out.entry(project_id.clone()).or_default();
+                        if let Some(pid) = plugin_id {
+                            agg.plugin_ids.insert(pid);
                         }
-                        agg.plugin_ids.insert(plugin_id);
-                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                        if comps.next().is_none()
-                            || name == loom_core::ui_plugins::UI_PLUGIN_MANIFEST_FILE
-                        {
-                            agg.manifest_changed = true;
-                        } else if is_plugin_data_file(p) {
-                            agg.data_paths.insert(clean_display_path(p));
-                        } else {
-                            agg.asset_changed = true;
+                        match kind {
+                            PluginChangeKind::Manifest => agg.manifest_changed = true,
+                            PluginChangeKind::Data => {
+                                agg.data_paths.insert(clean_display_path(p));
+                            }
+                            PluginChangeKind::Asset => agg.asset_changed = true,
                         }
                     }
                     // 3) 检查外部 dataRoots
@@ -345,6 +338,14 @@ pub fn sync_data_root_watches(app_handle: tauri::AppHandle) {
     };
 }
 
+/// 插件目录内单个文件变更的分类结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginChangeKind {
+    Manifest,
+    Data,
+    Asset,
+}
+
 /// 判断插件自身目录内的变更文件是否为数据文件（避免因数据写入整页重载 iframe）。
 pub fn is_plugin_data_file(path: &Path) -> bool {
     let ext = path
@@ -353,4 +354,185 @@ pub fn is_plugin_data_file(path: &Path) -> bool {
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
     matches!(ext.as_str(), "jsonl" | "ndjson" | "json" | "csv" | "md" | "txt")
+}
+
+/// 判断插件自身目录内的变更文件是否为前端静态资源（触发 iframe 热重载）。
+///
+/// 使用白名单而非兜底判定，避免插件运行期生成的电子书、数据库、压缩包等产物
+/// （如 `.epub`、`.pdf`、`.sqlite`）误触发整个 iframe 重载。
+pub fn is_plugin_asset_file(path: &Path) -> bool {
+    if path.is_dir() {
+        return false;
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "html"
+            | "htm"
+            | "js"
+            | "mjs"
+            | "cjs"
+            | "css"
+            | "svg"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "ico"
+            | "woff2"
+            | "woff"
+            | "ttf"
+            | "otf"
+            | "wasm"
+    )
+}
+
+/// 根据相对于插件根目录的路径，对一次文件变更进行分类并提取所属 `plugin_id`。
+/// 返回 `None` 表示忽略该变更，不触发热重载或数据刷新事件。
+pub fn classify_plugin_event(
+    rel: &Path,
+    path: &Path,
+) -> Option<(Option<String>, PluginChangeKind)> {
+    if is_ignored_temp_file(path) {
+        return None;
+    }
+    let mut comps = rel.components();
+    let Some(Component::Normal(plugin_seg)) = comps.next() else {
+        return Some((None, PluginChangeKind::Manifest));
+    };
+    let plugin_id = plugin_seg.to_string_lossy().to_string();
+    if plugin_id.starts_with('.') {
+        return None;
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let kind = if comps.next().is_none()
+        || name == loom_core::ui_plugins::UI_PLUGIN_MANIFEST_FILE
+    {
+        PluginChangeKind::Manifest
+    } else if is_plugin_data_file(path) {
+        PluginChangeKind::Data
+    } else if is_plugin_asset_file(path) {
+        PluginChangeKind::Asset
+    } else {
+        return None;
+    };
+    Some((Some(plugin_id), kind))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_manifest_and_plugin_dir_changes() {
+        assert_eq!(
+            classify_plugin_event(Path::new(""), Path::new("/plugins")),
+            Some((None, PluginChangeKind::Manifest))
+        );
+        assert_eq!(
+            classify_plugin_event(Path::new("reader"), Path::new("/plugins/reader")),
+            Some((Some("reader".to_string()), PluginChangeKind::Manifest))
+        );
+        assert_eq!(
+            classify_plugin_event(
+                Path::new("reader/manifest.json"),
+                Path::new("/plugins/reader/manifest.json")
+            ),
+            Some((Some("reader".to_string()), PluginChangeKind::Manifest))
+        );
+    }
+
+    #[test]
+    fn classify_data_files_without_asset_reload() {
+        for name in ["state.json", "log.jsonl", "feed.ndjson", "books.csv", "note.md", "book.TXT"] {
+            let rel = Path::new("reader/books").join(name);
+            let full = Path::new("/plugins").join(&rel);
+            assert_eq!(
+                classify_plugin_event(&rel, &full),
+                Some((Some("reader".to_string()), PluginChangeKind::Data)),
+                "expected Data for {}",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn classify_frontend_assets_as_asset_reload() {
+        for name in [
+            "index.html",
+            "page.HTM",
+            "app.js",
+            "mod.mjs",
+            "util.cjs",
+            "style.css",
+            "icon.svg",
+            "cover.png",
+            "pic.jpg",
+            "pic.jpeg",
+            "anim.gif",
+            "hero.webp",
+            "favicon.ico",
+            "font.woff2",
+            "font.woff",
+            "font.ttf",
+            "font.otf",
+            "engine.wasm",
+        ] {
+            let rel = Path::new("reader/assets").join(name);
+            let full = Path::new("/plugins").join(&rel);
+            assert_eq!(
+                classify_plugin_event(&rel, &full),
+                Some((Some("reader".to_string()), PluginChangeKind::Asset)),
+                "expected Asset for {}",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn ignore_non_asset_artifacts_temp_and_hidden_entries() {
+        for rel_str in [
+            "reader/books/novel.epub",
+            "reader/books/NOVEL.EPUB",
+            "reader/books/manual.pdf",
+            "reader/books/archive.mobi",
+            "reader/books/pack.zip",
+            "reader/cache/library.sqlite",
+            "reader/cache/library.db",
+            "reader/cache/library.db-wal",
+            "reader/cache/blob.bin",
+            "reader/books/noext",
+            "reader/books/.loom_tmp_dl_1_novel.epub",
+            "reader/books/novel.epub.tmp",
+            ".hidden/index.html",
+        ] {
+            let rel = Path::new(rel_str);
+            let full = Path::new("/plugins").join(rel);
+            assert_eq!(
+                classify_plugin_event(rel, &full),
+                None,
+                "expected None for {}",
+                rel_str
+            );
+        }
+    }
+
+    #[test]
+    fn ignore_directory_even_with_asset_extension() {
+        let base = std::env::temp_dir().join(format!(
+            "loom_ui_plugin_watch_test_{}",
+            std::process::id()
+        ));
+        let dir_with_ext = base.join("reader").join("fake.css");
+        let _ = std::fs::create_dir_all(&dir_with_ext);
+        let rel = Path::new("reader/fake.css");
+        let result = classify_plugin_event(rel, &dir_with_ext);
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(result, None);
+    }
 }
