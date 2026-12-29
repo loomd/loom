@@ -313,4 +313,78 @@ describe('UiPluginHost', () => {
       projectId: 'proj-sys',
     });
   });
+
+  it('collects theme variables from document.body so theme-gray/theme-day overrides win', async () => {
+    const pluginWithEntry: UiPluginView = { ...basePlugin, entryExists: true };
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === 'ui_plugin_list') return Promise.resolve([pluginWithEntry]);
+      return Promise.resolve(undefined);
+    });
+
+    const prevRootBgModal = document.documentElement.style.getPropertyValue('--bg-modal');
+    const prevRootFont = document.documentElement.style.getPropertyValue('--font-family');
+    const prevBodyBgModal = document.body.style.getPropertyValue('--bg-modal');
+    document.documentElement.style.setProperty('--bg-modal', '#0e0e12');
+    document.documentElement.style.setProperty('--font-family', "'Test Font'");
+    document.body.style.setProperty('--bg-modal', '#292b2f');
+
+    const postMessageSpy = vi.fn();
+    try {
+      render(
+        <UiPluginHost
+          pluginId="demo-panel"
+          projectRoot="/mock/project"
+          theme="gray"
+          active={true}
+        />,
+      );
+
+      const iframe = (await screen.findByTitle('示例面板')) as HTMLIFrameElement;
+      const fakeWindow = { postMessage: postMessageSpy } as unknown as Window;
+      Object.defineProperty(iframe, 'contentWindow', {
+        configurable: true,
+        value: fakeWindow,
+      });
+
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: fakeWindow,
+            data: {
+              __loomPlugin: 1,
+              type: 'request',
+              id: 'theme-req-1',
+              pluginId: 'demo-panel',
+              method: 'getTheme',
+              params: {},
+            },
+          }),
+        );
+      });
+
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          __loomHost: 1,
+          type: 'response',
+          id: 'theme-req-1',
+          ok: true,
+          result: expect.objectContaining({
+            theme: 'gray',
+            vars: expect.objectContaining({
+              '--bg-modal': '#292b2f',
+              '--font-family': "'Test Font'",
+            }),
+          }),
+        }),
+        '*',
+      );
+    } finally {
+      if (prevRootBgModal) document.documentElement.style.setProperty('--bg-modal', prevRootBgModal);
+      else document.documentElement.style.removeProperty('--bg-modal');
+      if (prevRootFont) document.documentElement.style.setProperty('--font-family', prevRootFont);
+      else document.documentElement.style.removeProperty('--font-family');
+      if (prevBodyBgModal) document.body.style.setProperty('--bg-modal', prevBodyBgModal);
+      else document.body.style.removeProperty('--bg-modal');
+    }
+  });
 });

@@ -60,7 +60,10 @@ const THEME_VAR_NAMES = [
 ];
 
 function collectThemeVars(): Record<string, string> {
-  const styles = getComputedStyle(document.documentElement);
+  // Theme overrides (body.theme-gray / body.theme-day) live on <body>, while
+  // reading computed styles from document.body also inherits :root variables.
+  const target = document.body ?? document.documentElement;
+  const styles = getComputedStyle(target);
   const vars: Record<string, string> = {};
   for (const name of THEME_VAR_NAMES) {
     const val = styles.getPropertyValue(name).trim();
