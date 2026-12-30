@@ -2170,6 +2170,24 @@ pub fn build_plugin_sdk_script_for(plugin_id: &str, project_id: Option<&str>) ->
     if (msg.type === "proc-output") {{ emit(procOutputListeners, msg.payload); return; }}
     if (msg.type === "proc-exit") {{ emit(procExitListeners, msg.payload); return; }}
   }});
+  function notifyHostFocus() {{
+    window.parent.postMessage({{ __loomPlugin: 1, type: "focus", pluginId: pluginId }}, "*");
+  }}
+  window.addEventListener("pointerdown", notifyHostFocus, true);
+  window.addEventListener("focus", notifyHostFocus, true);
+  window.addEventListener("keydown", function(e) {{
+    if (e.altKey || !(e.ctrlKey || e.metaKey)) return;
+    var active = document.activeElement;
+    if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)) return;
+    var key = typeof e.key === "string" ? e.key.toLowerCase() : "";
+    var shortcut = null;
+    if (key === "tab") shortcut = "ctrl-tab";
+    else if (key === "w") shortcut = e.shiftKey ? "ctrl-shift-w" : "ctrl-w";
+    if (!shortcut) return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.parent.postMessage({{ __loomPlugin: 1, type: "shortcut", pluginId: pluginId, shortcut: shortcut }}, "*");
+  }}, true);
   window.loom = {{
     __loomSdk: 1,
     pluginId: pluginId,
@@ -3122,5 +3140,18 @@ mod tests {
 
         let _ = fs::remove_dir_all(&loom_home);
         let _ = fs::remove_dir_all(&proj_root);
+    }
+
+    #[test]
+    fn sdk_script_forwards_focus_and_host_shortcuts() {
+        let script = build_plugin_sdk_script_for("demo", None);
+        assert!(script.contains("window.addEventListener(\"pointerdown\", notifyHostFocus, true);"));
+        assert!(script.contains("window.addEventListener(\"focus\", notifyHostFocus, true);"));
+        assert!(script.contains("type: \"focus\""));
+        assert!(script.contains("type: \"shortcut\""));
+        assert!(script.contains("ctrl-w"));
+        assert!(script.contains("ctrl-shift-w"));
+        assert!(script.contains("ctrl-tab"));
+        assert!(script.contains("isContentEditable"));
     }
 }

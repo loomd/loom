@@ -387,4 +387,74 @@ describe('UiPluginHost', () => {
       else document.body.style.removeProperty('--bg-modal');
     }
   });
+
+  it('forwards allowed shortcuts and focus events from the active plugin iframe', async () => {
+    const pluginWithEntry: UiPluginView = { ...basePlugin, entryExists: true };
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === 'ui_plugin_list') return Promise.resolve([pluginWithEntry]);
+      return Promise.resolve(undefined);
+    });
+
+    const onFocus = vi.fn();
+    const receivedShortcuts: string[] = [];
+    const onShortcut = (e: Event) => {
+      receivedShortcuts.push(String((e as CustomEvent).detail));
+    };
+    window.addEventListener('loom-shortcut', onShortcut);
+
+    try {
+      const { rerender } = render(
+        <UiPluginHost
+          pluginId="demo-panel"
+          projectRoot="/mock/project"
+          theme="dark"
+          active={true}
+          onFocus={onFocus}
+        />,
+      );
+
+      const iframe = (await screen.findByTitle('示例面板')) as HTMLIFrameElement;
+      const fakeWindow = { postMessage: vi.fn() } as unknown as Window;
+      Object.defineProperty(iframe, 'contentWindow', {
+        configurable: true,
+        value: fakeWindow,
+      });
+
+      const send = (data: Record<string, unknown>) =>
+        window.dispatchEvent(new MessageEvent('message', { source: fakeWindow, data }));
+
+      await act(async () => {
+        send({ __loomPlugin: 1, type: 'focus', pluginId: 'demo-panel' });
+        send({ __loomPlugin: 1, type: 'shortcut', pluginId: 'demo-panel', shortcut: 'ctrl-w' });
+        send({ __loomPlugin: 1, type: 'shortcut', pluginId: 'demo-panel', shortcut: 'ctrl-shift-w' });
+        send({ __loomPlugin: 1, type: 'shortcut', pluginId: 'demo-panel', shortcut: 'ctrl-tab' });
+        // 拒绝非白名单快捷键和错误 pluginId
+        send({ __loomPlugin: 1, type: 'shortcut', pluginId: 'demo-panel', shortcut: 'ctrl-r' });
+        send({ __loomPlugin: 1, type: 'shortcut', pluginId: 'other-plugin', shortcut: 'ctrl-w' });
+      });
+
+      expect(receivedShortcuts).toEqual(['ctrl-w', 'ctrl-shift-w', 'ctrl-tab']);
+      expect(onFocus).toHaveBeenCalledTimes(4);
+
+      rerender(
+        <UiPluginHost
+          pluginId="demo-panel"
+          projectRoot="/mock/project"
+          theme="dark"
+          active={false}
+          onFocus={onFocus}
+        />,
+      );
+
+      await act(async () => {
+        send({ __loomPlugin: 1, type: 'focus', pluginId: 'demo-panel' });
+        send({ __loomPlugin: 1, type: 'shortcut', pluginId: 'demo-panel', shortcut: 'ctrl-w' });
+      });
+
+      expect(receivedShortcuts).toEqual(['ctrl-w', 'ctrl-shift-w', 'ctrl-tab']);
+      expect(onFocus).toHaveBeenCalledTimes(4);
+    } finally {
+      window.removeEventListener('loom-shortcut', onShortcut);
+    }
+  });
 });

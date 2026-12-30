@@ -1703,6 +1703,7 @@ const closeActiveByShortcut = useCallback(() => {
                 projectRoot={project.root_path}
                 theme={theme}
                 active={visible}
+                onFocus={() => focusTab(tab.id)}
                 onTitleChange={(nextTitle) => {
                   setTabs(prev => prev.map(tItem => (
                     tItem.id === tab.id && tItem.title !== nextTitle

@@ -102,6 +102,8 @@ function matchesPluginScope(
   return a === scopedProjectId;
 }
 
+const ALLOWED_PLUGIN_SHORTCUTS = new Set(['ctrl-w', 'ctrl-shift-w', 'ctrl-tab']);
+
 interface BridgeRequestMessage {
   __loomPlugin: 1;
   type: 'request';
@@ -111,6 +113,19 @@ interface BridgeRequestMessage {
   params?: Record<string, unknown>;
 }
 
+interface BridgeShortcutMessage {
+  __loomPlugin: 1;
+  type: 'shortcut';
+  pluginId: string;
+  shortcut: string;
+}
+
+interface BridgeFocusMessage {
+  __loomPlugin: 1;
+  type: 'focus';
+  pluginId: string;
+}
+
 interface Props {
   pluginId: string;
   pluginScope?: 'global' | 'project';
@@ -118,6 +133,7 @@ interface Props {
   projectRoot: string;
   theme?: string;
   active: boolean;
+  onFocus?: () => void;
   onTitleChange?: (title: string) => void;
   onOpenEditorFile?: (filePath: string) => void;
 }
@@ -129,6 +145,7 @@ export function UiPluginHost({
   projectRoot,
   theme,
   active,
+  onFocus,
   onTitleChange,
   onOpenEditorFile,
 }: Props) {
@@ -145,12 +162,22 @@ export function UiPluginHost({
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const pluginRef = useRef<UiPluginView | null>(null);
+  const activeRef = useRef(active);
+  const onFocusRef = useRef(onFocus);
   const onTitleChangeRef = useRef(onTitleChange);
   const tRef = useRef(t);
 
   useEffect(() => {
     pluginRef.current = plugin;
   }, [plugin]);
+
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
+
+  useEffect(() => {
+    onFocusRef.current = onFocus;
+  }, [onFocus]);
 
   useEffect(() => {
     onTitleChangeRef.current = onTitleChange;
@@ -373,9 +400,34 @@ export function UiPluginHost({
   useEffect(() => {
     const handleMessage = async (ev: MessageEvent) => {
       if (ev.source !== iframeRef.current?.contentWindow) return;
-      const msg = ev.data as BridgeRequestMessage | undefined;
-      if (!msg || msg.__loomPlugin !== 1 || msg.type !== 'request') return;
+      const msg = ev.data as
+        | BridgeRequestMessage
+        | BridgeShortcutMessage
+        | BridgeFocusMessage
+        | undefined;
+      if (!msg || msg.__loomPlugin !== 1) return;
       if (msg.pluginId !== pluginId) return;
+
+      if (msg.type === 'focus') {
+        if (activeRef.current) onFocusRef.current?.();
+        return;
+      }
+
+      if (msg.type === 'shortcut') {
+        if (
+          activeRef.current &&
+          typeof msg.shortcut === 'string' &&
+          ALLOWED_PLUGIN_SHORTCUTS.has(msg.shortcut)
+        ) {
+          onFocusRef.current?.();
+          window.dispatchEvent(
+            new CustomEvent('loom-shortcut', { detail: msg.shortcut }),
+          );
+        }
+        return;
+      }
+
+      if (msg.type !== 'request') return;
 
       const replyOk = (result: unknown) => {
         postToIframe({ type: 'response', id: msg.id, ok: true, result });
