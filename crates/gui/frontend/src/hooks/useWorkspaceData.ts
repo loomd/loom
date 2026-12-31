@@ -26,6 +26,7 @@ export interface TabActions {
   addTab: (tab: ConsoleTab, targetSlotIndex?: number, targetLeafId?: string) => void;
   setActiveTabId: (id: string) => void;
   openEditorTab: (file: FileEntry, cwd: string) => void;
+  openEditorTabInSplit?: (file: FileEntry, cwd: string, sourceTabId: string) => void;
   removeTabById: (id: string) => void;
 }
 
@@ -224,7 +225,7 @@ export function useWorkspaceData(
     setDragOverIndex(null);
   };
 
-  const handleFileDoubleClick = async (file: FileEntry) => {
+  const handleFileDoubleClick = async (file: FileEntry, sourceTabId?: string) => {
     if (file.is_dir) {
       setCurrentPath(file.path);
     } else {
@@ -245,7 +246,11 @@ export function useWorkspaceData(
         const resolvedPath = isAbs
           ? file.path
           : `${baseDir.replace(/[/\\]+$/, '')}/${file.path.replace(/^[/\\]+/, '')}`;
-        tabActions.openEditorTab({ ...file, path: resolvedPath }, baseDir);
+        if (sourceTabId && tabActions.openEditorTabInSplit) {
+          tabActions.openEditorTabInSplit({ ...file, path: resolvedPath }, baseDir, sourceTabId);
+        } else {
+          tabActions.openEditorTab({ ...file, path: resolvedPath }, baseDir);
+        }
       }
     }
   };

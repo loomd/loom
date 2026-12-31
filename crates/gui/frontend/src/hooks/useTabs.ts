@@ -26,10 +26,22 @@ import {
 } from '../splitTree';
 import type { SplitDirection, SplitGroup } from '../splitTree';
 
+export type BuiltinPaneKind = 'model-config' | 'agents-skills' | 'files';
+
+export const BUILTIN_PANE_IDS: Record<BuiltinPaneKind, string> = {
+  'model-config': 'builtin:model-config',
+  'agents-skills': 'builtin:agents-skills',
+  files: 'builtin:files',
+};
+
+export function isBuiltinPaneKind(value: unknown): value is BuiltinPaneKind {
+  return value === 'model-config' || value === 'agents-skills' || value === 'files';
+}
+
 export interface ConsoleTab {
   id: string;
   title: string;
-  type: 'overview' | 'terminal' | 'editor' | 'agents-skills' | 'model-config' | 'plugin';
+  type: 'overview' | 'terminal' | 'editor' | 'agents-skills' | 'model-config' | 'plugin' | 'files';
   cwd: string;
   command?: string;
   agentType?: AgentType;
@@ -45,6 +57,8 @@ export interface ConsoleTab {
   initialCommand?: string;
   /** Incremented to force FileEditor to re-read the file from disk */
   refreshKey?: number;
+  /** 由分屏“项目文件”窗格内双击打开、临时占用文件列表叶子的预览编辑器 */
+  fromFileList?: boolean;
 }
 
 export type GridLayout = '2x1' | '1x2' | '3x1' | '1x3' | '2x2' | '2x3' | '3x2' | '3x3' | '2+1' | '1+2';
@@ -158,7 +172,36 @@ function calculateNextSlots(
 }
 
 export function isSplittableTab(tab: ConsoleTab): boolean {
-  return tab.type === 'terminal' || tab.type === 'plugin';
+  return tab.type === 'terminal' || tab.type === 'plugin' || isBuiltinPaneKind(tab.type);
+}
+
+function pruneOrphanedFilesTab(
+  nextTabs: ConsoleTab[],
+  nextGroups: SplitGroup[],
+): { tabs: ConsoleTab[]; removedIds: string[] } {
+  const slottedIds = new Set<string>();
+  for (const g of nextGroups) {
+    for (const l of collectLeaves(g.root)) {
+      if (l.tabId) slottedIds.add(l.tabId);
+    }
+  }
+  const hasActivePreviewEditor = nextTabs.some(
+    t => t.type === 'editor' && t.fromFileList && slottedIds.has(t.id),
+  );
+  if (hasActivePreviewEditor) {
+    return { tabs: nextTabs, removedIds: [] };
+  }
+  const removedIds = nextTabs
+    .filter(t => t.type === 'files' && !slottedIds.has(t.id))
+    .map(t => t.id);
+  if (removedIds.length === 0) {
+    return { tabs: nextTabs, removedIds: [] };
+  }
+  const removedSet = new Set(removedIds);
+  return {
+    tabs: nextTabs.filter(t => !removedSet.has(t.id)),
+    removedIds,
+  };
 }
 
 function orderTabsWithSlots(allTabs: ConsoleTab[], slots: (string | null)[]): ConsoleTab[] {
@@ -399,18 +442,34 @@ export function useTabs(projectRoot: string) {
     if (leafIdx < 0) return null;
     const removedTabId = leaves[leafIdx].tabId;
 
-    if (removedTabId) {
-      setTabsSync(prev => prev.filter(t => t.id !== removedTabId));
-      setTerminalSlots(prev => prev.map(s => (s === removedTabId ? null : s)));
+    const nextRoot = removeLeafFromNode(group.root, leafId);
+    const nextGroups = !nextRoot
+      ? groups.filter(g => g.id !== groupId)
+      : groups.map(g => {
+          if (g.id !== groupId) return g;
+          const remainingLeaves = collectLeaves(nextRoot);
+          const fallbackLeaf = remainingLeaves[Math.min(leafIdx, remainingLeaves.length - 1)] ?? remainingLeaves[0];
+          const nextActiveLeafId =
+            group.activeLeafId !== leafId && findLeafById(nextRoot, group.activeLeafId)
+              ? group.activeLeafId
+              : fallbackLeaf.id;
+          return { ...g, root: nextRoot, activeLeafId: nextActiveLeafId, lastSplit: null };
+        });
+
+    const filteredTabs = removedTabId
+      ? tabsRef.current.filter(t => t.id !== removedTabId)
+      : tabsRef.current;
+    const pruned = pruneOrphanedFilesTab(filteredTabs, nextGroups);
+    const removedSlotIds = new Set(removedTabId ? [removedTabId, ...pruned.removedIds] : pruned.removedIds);
+
+    splitGroupsRef.current = nextGroups;
+    setSplitGroups(nextGroups);
+    if (removedSlotIds.size > 0) {
+      setTabsSync(() => pruned.tabs);
+      setTerminalSlots(prev => prev.map(s => (s && removedSlotIds.has(s) ? null : s)));
     }
 
-    const nextRoot = removeLeafFromNode(group.root, leafId);
     if (!nextRoot) {
-      // Closing the last pane removes the group entirely
-      const nextGroups = groups.filter(g => g.id !== groupId);
-      splitGroupsRef.current = nextGroups;
-      setSplitGroups(nextGroups);
-
       if (activeGroupIdRef.current === groupId) {
         if (nextGroups.length > 0) {
           const neighbor = nextGroups[Math.max(0, groupIdx - 1)];
@@ -419,34 +478,40 @@ export function useTabs(projectRoot: string) {
           setActiveTabId(neighborLeaf?.tabId ?? '');
         } else {
           setActiveGroupIdSync(null);
-          const fallback = tabsRef.current.find(t => t.id !== removedTabId)?.id ?? 'overview';
+          const fallback = pruned.tabs.find(t => t.id === 'overview')?.id
+            ?? pruned.tabs.find(t => !isSplittableTab(t))?.id
+            ?? 'overview';
           setActiveTabId(fallback);
         }
       }
       return removedTabId;
     }
 
-    const remainingLeaves = collectLeaves(nextRoot);
-    const fallbackLeaf = remainingLeaves[Math.min(leafIdx, remainingLeaves.length - 1)] ?? remainingLeaves[0];
-    const nextActiveLeafId =
-      group.activeLeafId !== leafId && findLeafById(nextRoot, group.activeLeafId)
-        ? group.activeLeafId
-        : fallbackLeaf.id;
-
-    const nextGroups = groups.map(g =>
-      g.id === groupId
-        ? { ...g, root: nextRoot, activeLeafId: nextActiveLeafId, lastSplit: null }
-        : g
-    );
-    splitGroupsRef.current = nextGroups;
-    setSplitGroups(nextGroups);
-
     if (activeGroupIdRef.current === groupId) {
-      const focused = findLeafById(nextRoot, nextActiveLeafId);
+      const updatedGroup = nextGroups.find(g => g.id === groupId);
+      const focused = updatedGroup ? findLeafById(updatedGroup.root, updatedGroup.activeLeafId) : null;
       setActiveTabId(focused?.tabId ?? '');
     }
     return removedTabId;
   }, [setActiveGroupIdSync, setTabsSync]);
+
+  const handleCloseSplitPane = useCallback(async (groupId: string, leafId: string): Promise<string | null> => {
+    const group = splitGroupsRef.current.find(g => g.id === groupId);
+    const leaf = group ? findLeafById(group.root, leafId) : null;
+    if (!group || !leaf) return null;
+    const occupantId = leaf.tabId;
+    const occupant = occupantId ? tabsRef.current.find(item => item.id === occupantId) : undefined;
+    if (occupant?.type === 'editor' && occupant.isDirty) {
+      const confirmed = await dialog.confirm({ message: t('editor.confirm.close'), danger: true });
+      if (!confirmed) return null;
+      const freshGroup = splitGroupsRef.current.find(g => g.id === groupId);
+      const freshLeaf = freshGroup ? findLeafById(freshGroup.root, leafId) : null;
+      if (!freshGroup || !freshLeaf || freshLeaf.tabId !== occupantId) {
+        return null;
+      }
+    }
+    return closeSplitPane(groupId, leafId);
+  }, [dialog, t, closeSplitPane]);
 
   const placeTabInGroups = useCallback((tab: ConsoleTab, targetLeafId?: string): { groupId: string; leafId: string } => {
     const groups = splitGroupsRef.current;
@@ -572,10 +637,12 @@ export function useTabs(projectRoot: string) {
               }
             : g
         );
+        const pruned = pruneOrphanedFilesTab(filtered, nextGroups);
+        const removedSlotIds = new Set([id, ...pruned.removedIds]);
         splitGroupsRef.current = nextGroups;
         setSplitGroups(nextGroups);
-        setTerminalSlots(prev => prev.map(s => (s === id ? null : s)));
-        setTabsSync(() => filtered);
+        setTerminalSlots(prev => prev.map(s => (s && removedSlotIds.has(s) ? null : s)));
+        setTabsSync(() => pruned.tabs);
         if (id === activeTabId) {
           setActiveGroupIdSync(ownerGroup.id);
           setActiveTabId('');
@@ -587,10 +654,12 @@ export function useTabs(projectRoot: string) {
       // Single-pane group: remove the whole group and move focus to a neighbor
       const groupIdx = groups.findIndex(g => g.id === ownerGroup.id);
       const nextGroups = groups.filter(g => g.id !== ownerGroup.id);
+      const pruned = pruneOrphanedFilesTab(filtered, nextGroups);
+      const removedSlotIds = new Set([id, ...pruned.removedIds]);
       splitGroupsRef.current = nextGroups;
       setSplitGroups(nextGroups);
-      setTerminalSlots(prev => prev.map(s => (s === id ? null : s)));
-      setTabsSync(() => filtered);
+      setTerminalSlots(prev => prev.map(s => (s && removedSlotIds.has(s) ? null : s)));
+      setTabsSync(() => pruned.tabs);
 
       if (id === activeTabId) {
         if (nextGroups.length > 0) {
@@ -601,8 +670,11 @@ export function useTabs(projectRoot: string) {
           setActiveTabId(targetId);
           nextActive = targetId;
         } else {
+          if (layoutMode) setLayoutMode(null);
           setActiveGroupIdSync(null);
-          const fallback = filtered[0]?.id ?? 'overview';
+          const fallback = pruned.tabs.find(t => t.id === 'overview')?.id
+            ?? pruned.tabs.find(t => !isSplittableTab(t))?.id
+            ?? 'overview';
           setActiveTabId(fallback);
           nextActive = fallback;
         }
@@ -610,29 +682,32 @@ export function useTabs(projectRoot: string) {
       return nextActive;
     }
 
+    const pruned = pruneOrphanedFilesTab(filtered, groups);
+    const removedSlotIds = new Set([id, ...pruned.removedIds]);
     if (id === activeTabId) {
+      // 只切到实际可渲染的邻居（概览、独立编辑器或分屏组成员），跳过未占叶子的隐藏内置/终端残留项
+      const isDisplayable = (t: ConsoleTab) =>
+        Boolean(findGroupByTabId(groups, t.id)) || t.id === 'overview' || !isSplittableTab(t);
       const idx = allTabs.findIndex(t => t.id === id);
-      if (idx > 0) {
-        nextActive = allTabs[idx - 1].id;
-      } else if (idx < allTabs.length - 1) {
-        nextActive = allTabs[idx + 1].id;
-      } else {
-        nextActive = filtered[0]?.id ?? 'overview';
-      }
+      const left = idx > 0 ? allTabs.slice(0, idx).reverse() : [];
+      const right = idx >= 0 ? allTabs.slice(idx + 1) : allTabs;
+      const aliveIds = new Set(pruned.tabs.map(t => t.id));
+      nextActive = [...left, ...right].find(t => aliveIds.has(t.id) && isDisplayable(t))?.id ?? 'overview';
     }
-    setTerminalSlots(prev => prev.map(s => (s === id ? null : s)));
-    setTabsSync(() => filtered);
+    setTerminalSlots(prev => prev.map(s => (s && removedSlotIds.has(s) ? null : s)));
+    setTabsSync(() => pruned.tabs);
     if (nextActive !== null) {
       const targetGroup = findGroupByTabId(splitGroupsRef.current, nextActive);
       if (targetGroup) {
         focusGroup(targetGroup.id, findLeafByTabId(targetGroup.root, nextActive)?.id);
       } else {
+        if (layoutMode) setLayoutMode(null);
         setActiveGroupIdSync(null);
         setActiveTabId(nextActive);
       }
     }
     return nextActive;
-  }, [activeTabId, focusGroup, setActiveGroupIdSync, setTabsSync]);
+  }, [activeTabId, layoutMode, focusGroup, setActiveGroupIdSync, setLayoutMode, setTabsSync]);
 
   const handleCloseTerminal = useCallback(async (id: string, e?: React.MouseEvent): Promise<string | null> => {
     e?.stopPropagation?.();
@@ -644,58 +719,237 @@ export function useTabs(projectRoot: string) {
     return removeTabAndUpdateGroups(id);
   }, [dialog, removeTabAndUpdateGroups, t]);
 
-  const handleOpenFile = useCallback((file: FileEntry, cwd: string) => {
+  const resolveFilePath = useCallback((file: FileEntry, cwd: string) => {
     const isAbs = /^[a-zA-Z]:[/\\]/.test(file.path) || file.path.startsWith('\\\\') || file.path.startsWith('/');
     const baseCwd = cwd || projectRoot || '';
     const fullPath = isAbs
       ? file.path
       : `${baseCwd.replace(/[/\\]+$/, '')}/${file.path.replace(/^[/\\]+/, '')}`;
-    const fileId = fullPath;
+    return { baseCwd, fullPath };
+  }, [projectRoot]);
 
-    setTabs(prev => {
-      const alreadyOpen = prev.find(t => t.id === fileId || t.filePath === fullPath);
-      if (alreadyOpen) {
-        // Tab has unsaved edits – don't overwrite, just switch to it
-        if (alreadyOpen.isDirty) return prev;
-        // Tab already exists – bump refreshKey so FileEditor re-reads from disk
-        return prev.map(t =>
-          (t.id === fileId || t.filePath === fullPath)
-            ? { ...t, refreshKey: (t.refreshKey ?? 0) + 1 }
-            : t
-        );
+  const handleOpenFile = useCallback((file: FileEntry, cwd: string) => {
+    const { baseCwd, fullPath } = resolveFilePath(file, cwd);
+    const fileId = fullPath;
+    const alreadyOpen = tabsRef.current.find(t => t.type === 'editor' && (t.id === fileId || t.filePath === fullPath));
+    if (alreadyOpen) {
+      if (!alreadyOpen.isDirty) {
+        setTabsSync(prev => prev.map(t =>
+          t.id === alreadyOpen.id ? { ...t, refreshKey: (t.refreshKey ?? 0) + 1 } : t
+        ));
       }
-      const newEditorTab: ConsoleTab = {
-        id: fileId,
-        title: file.name,
-        type: 'editor',
-        cwd: baseCwd,
-        filePath: fullPath,
-        isDirty: false,
-        refreshKey: 0
-      };
-      return [...prev, newEditorTab];
-    });
+      const ownerGroup = findGroupByTabId(splitGroupsRef.current, alreadyOpen.id);
+      if (ownerGroup) {
+        focusGroup(ownerGroup.id, findLeafByTabId(ownerGroup.root, alreadyOpen.id)?.id);
+      } else {
+        if (layoutMode) setLayoutMode(null);
+        setActiveGroupIdSync(null);
+        setActiveTabId(alreadyOpen.id);
+      }
+      return;
+    }
+
+    const newEditorTab: ConsoleTab = {
+      id: fileId,
+      title: file.name,
+      type: 'editor',
+      cwd: baseCwd,
+      filePath: fullPath,
+      isDirty: false,
+      refreshKey: 0
+    };
+    setTabsSync(prev => [...prev, newEditorTab]);
     if (layoutMode) {
       setLayoutMode(null);
     }
     setActiveGroupIdSync(null);
     setActiveTabId(fileId);
-  }, [projectRoot, layoutMode, setLayoutMode, setActiveGroupIdSync]);
+  }, [resolveFilePath, layoutMode, setLayoutMode, setActiveGroupIdSync, setTabsSync, focusGroup]);
+
+  const openFileInSplit = useCallback((file: FileEntry, cwd: string, sourceTabId: string) => {
+    const { baseCwd, fullPath } = resolveFilePath(file, cwd);
+    const groups = splitGroupsRef.current;
+    const sourceGroup = findGroupByTabId(groups, sourceTabId);
+    const sourceLeaf = sourceGroup ? findLeafByTabId(sourceGroup.root, sourceTabId) : null;
+
+    if (!sourceGroup || !sourceLeaf) {
+      handleOpenFile(file, cwd);
+      return;
+    }
+
+    const alreadyOpen = tabsRef.current.find(
+      t => t.type === 'editor' && (t.id === fullPath || t.filePath === fullPath),
+    );
+    if (alreadyOpen) {
+      const ownerGroup = findGroupByTabId(groups, alreadyOpen.id);
+      if (ownerGroup) {
+        if (!alreadyOpen.isDirty) {
+          setTabsSync(prev => prev.map(t =>
+            t.id === alreadyOpen.id ? { ...t, refreshKey: (t.refreshKey ?? 0) + 1 } : t
+          ));
+        }
+        focusGroup(ownerGroup.id, findLeafByTabId(ownerGroup.root, alreadyOpen.id)?.id);
+        return;
+      }
+      // 避免卸载未保存的独立编辑器导致草稿丢失，也不双开同一文件
+      if (alreadyOpen.isDirty) {
+        if (layoutMode) setLayoutMode(null);
+        setActiveGroupIdSync(null);
+        setActiveTabId(alreadyOpen.id);
+        return;
+      }
+      // 干净的独立编辑器直接迁入当前“项目文件”叶子，避免同文件双开互相覆盖
+      const nextGroups = groups.map(g => g.id === sourceGroup.id
+        ? { ...g, root: replaceLeafTab(g.root, sourceLeaf.id, alreadyOpen.id), activeLeafId: sourceLeaf.id }
+        : g
+      );
+      splitGroupsRef.current = nextGroups;
+      setSplitGroups(nextGroups);
+      setTabsSync(prev => prev.map(t =>
+        t.id === alreadyOpen.id
+          ? { ...t, fromFileList: true, refreshKey: (t.refreshKey ?? 0) + 1 }
+          : t
+      ));
+      setActiveGroupIdSync(sourceGroup.id);
+      setActiveTabId(alreadyOpen.id);
+      return;
+    }
+
+    const newEditorTab: ConsoleTab = {
+      id: crypto.randomUUID(),
+      title: file.name,
+      type: 'editor',
+      cwd: baseCwd,
+      filePath: fullPath,
+      isDirty: false,
+      refreshKey: 0,
+      fromFileList: true,
+    };
+
+    // 直接替换“项目文件”所在的同一个叶子；files Tab 仍保留在 tabs 与 TerminalPanel 中隐藏保活。
+    const nextGroups = groups.map(g => g.id === sourceGroup.id
+      ? { ...g, root: replaceLeafTab(g.root, sourceLeaf.id, newEditorTab.id), activeLeafId: sourceLeaf.id }
+      : g
+    );
+    splitGroupsRef.current = nextGroups;
+    setSplitGroups(nextGroups);
+    setTabsSync(prev => [...prev, newEditorTab]);
+    setActiveGroupIdSync(sourceGroup.id);
+    setActiveTabId(newEditorTab.id);
+  }, [resolveFilePath, handleOpenFile, layoutMode, setLayoutMode, focusGroup, setTabsSync, setActiveGroupIdSync]);
+
+  const returnToFiles = useCallback(async (editorTabId?: string, targetLeafId?: string) => {
+    const groups = splitGroupsRef.current;
+    const existingFilesTab = tabsRef.current.find(t => t.type === 'files');
+    if (existingFilesTab && findGroupByTabId(groups, existingFilesTab.id)) {
+      focusTab(existingFilesTab.id);
+      return;
+    }
+
+    const filesTab: ConsoleTab = existingFilesTab ?? {
+      id: BUILTIN_PANE_IDS.files,
+      title: t('proj.explorer.title'),
+      type: 'files',
+      cwd: projectRoot,
+    };
+
+    let targetGroup = editorTabId ? findGroupByTabId(groups, editorTabId) : undefined;
+    let targetLeaf = targetGroup && editorTabId ? findLeafByTabId(targetGroup.root, editorTabId) : null;
+
+    if (!targetGroup || !targetLeaf) {
+      targetGroup = undefined;
+      targetLeaf = null;
+      const activeGroup = groups.find(g => g.id === activeGroupIdRef.current);
+      const candidates = activeGroup ? [activeGroup, ...groups.filter(g => g.id !== activeGroup.id)] : groups;
+      for (const g of candidates) {
+        const candidateLeaf = collectLeaves(g.root).find(l => {
+          if (!l.tabId) return false;
+          const tab = tabsRef.current.find(item => item.id === l.tabId);
+          return tab?.type === 'editor' && tab.fromFileList;
+        });
+        if (candidateLeaf) {
+          targetGroup = g;
+          targetLeaf = candidateLeaf;
+          break;
+        }
+      }
+    }
+
+    if (!targetGroup || !targetLeaf) {
+      setTabsSync(prev => prev.some(item => item.id === filesTab.id) ? prev : [...prev, filesTab]);
+      placeTabInGroups(filesTab, targetLeafId);
+      setActiveTabId(filesTab.id);
+      return;
+    }
+
+    const groupId = targetGroup.id;
+    const leafId = targetLeaf.id;
+    const occupantId = targetLeaf.tabId;
+    const occupant = occupantId ? tabsRef.current.find(item => item.id === occupantId) : undefined;
+    if (occupant?.type === 'editor' && occupant.isDirty) {
+      const confirmed = await dialog.confirm({ message: t('editor.confirm.close'), danger: true });
+      if (!confirmed) return;
+    }
+
+    const freshGroups = splitGroupsRef.current;
+    if (findGroupByTabId(freshGroups, filesTab.id)) {
+      focusTab(filesTab.id);
+      return;
+    }
+    const freshGroup = freshGroups.find(g => g.id === groupId);
+    const freshLeaf = freshGroup ? findLeafById(freshGroup.root, leafId) : null;
+    if (!freshGroup || !freshLeaf) {
+      setTabsSync(prev => prev.some(item => item.id === filesTab.id) ? prev : [...prev, filesTab]);
+      placeTabInGroups(filesTab, targetLeafId);
+      setActiveTabId(filesTab.id);
+      return;
+    }
+    // 确认对话框期间若目标叶子已被切换成其他面板，不强行覆盖新内容
+    if (freshLeaf.tabId !== occupantId) {
+      return;
+    }
+
+    let nextRoot = clearTabFromNode(freshGroup.root, filesTab.id);
+    nextRoot = replaceLeafTab(nextRoot, leafId, filesTab.id);
+    const nextGroups = freshGroups.map(g => g.id === groupId
+      ? { ...g, root: nextRoot, activeLeafId: leafId }
+      : g
+    );
+    const stillReferenced = occupantId
+      ? nextGroups.some(g => collectLeaves(g.root).some(l => l.tabId === occupantId))
+      : false;
+    const removeOccupant = Boolean(occupantId && occupant?.type === 'editor' && !stillReferenced);
+
+    splitGroupsRef.current = nextGroups;
+    setSplitGroups(nextGroups);
+    setTabsSync(prev => {
+      const base = prev.some(item => item.id === filesTab.id) ? prev : [...prev, filesTab];
+      return removeOccupant && occupantId ? base.filter(item => item.id !== occupantId) : base;
+    });
+    if (removeOccupant && occupantId) {
+      setTerminalSlots(prev => prev.map(s => (s === occupantId ? null : s)));
+    }
+    setActiveGroupIdSync(groupId);
+    setActiveTabId(filesTab.id);
+  }, [dialog, t, projectRoot, focusTab, placeTabInGroups, setTabsSync, setActiveGroupIdSync, setActiveTabId]);
 
   const addTab = useCallback((tab: ConsoleTab, targetSlotIndex?: number, targetLeafId?: string) => {
     if (isSplittableTab(tab) && layoutMode) {
       const count = gridCellCount(layoutMode);
       setTerminalSlots(prevSlots => {
         const nextSlots = calculateNextSlots(prevSlots, count, tab.id, targetSlotIndex);
-        setTabsSync(prevTabs => orderTabsWithSlots([...prevTabs, tab], nextSlots));
+        setTabsSync(prevTabs => orderTabsWithSlots(
+          prevTabs.some(t => t.id === tab.id) ? prevTabs : [...prevTabs, tab],
+          nextSlots,
+        ));
         return nextSlots;
       });
       placeTabInGroups(tab, targetLeafId);
     } else if (isSplittableTab(tab)) {
-      setTabsSync(prev => [...prev, tab]);
+      setTabsSync(prev => prev.some(t => t.id === tab.id) ? prev : [...prev, tab]);
       placeTabInGroups(tab, targetLeafId);
     } else {
-      setTabsSync(prev => [...prev, tab]);
+      setTabsSync(prev => prev.some(t => t.id === tab.id) ? prev : [...prev, tab]);
       setActiveGroupIdSync(null);
     }
   }, [layoutMode, placeTabInGroups, setActiveGroupIdSync, setTabsSync]);
@@ -757,6 +1011,7 @@ export function useTabs(projectRoot: string) {
     moveLeafInGroup,
     popOutLeaf,
     closeSplitPane,
+    handleCloseSplitPane,
     placeTabInGroups,
     terminals,
     splittableTabs,
@@ -764,6 +1019,8 @@ export function useTabs(projectRoot: string) {
     handleAddRawTerminal,
     handleCloseTerminal,
     handleOpenFile,
+    openFileInSplit,
+    returnToFiles,
     addTab,
     removeTabById,
     updateTabDirty,

@@ -215,7 +215,7 @@ export interface PersistedTerminal {
   is_opencode?: boolean;
   opencode_session_id?: string;
   initial_command?: string;
-  tab_type?: 'terminal' | 'plugin';
+  tab_type?: 'terminal' | 'plugin' | 'model-config' | 'agents-skills' | 'files';
   plugin_id?: string;
   plugin_scope?: 'global' | 'project';
   plugin_project_id?: string | null;

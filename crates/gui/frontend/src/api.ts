@@ -453,6 +453,12 @@ export const writeTextFile = (
 	content: string,
 ): Promise<void> => invoke("write_text_file", { filePath, content });
 
+export const watchEditorFile = (filePath: string): Promise<void> =>
+	invoke("editor_watch_file", { filePath });
+
+export const unwatchEditorFile = (filePath: string): Promise<void> =>
+	invoke("editor_unwatch_file", { filePath });
+
 export const openUrl = (url: string): Promise<void> =>
 	invoke("open_url", { url });
 

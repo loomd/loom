@@ -24,6 +24,7 @@ interface FileExplorerPanelProps {
   onCloseContextMenu: () => void;
   onOpenInManager: () => void;
   onDeleteFile: () => void;
+  bare?: boolean;
 }
 
 function formatFileSize(bytes: number) {
@@ -147,6 +148,7 @@ export function FileExplorerPanel({
   onCloseContextMenu,
   onOpenInManager,
   onDeleteFile,
+  bare = false,
 }: FileExplorerPanelProps) {
   const { t } = useOptionalI18n();
   const filtered = (files || []).filter(f => f.name.toLowerCase().includes(fileFilter.toLowerCase()));
@@ -166,10 +168,10 @@ export function FileExplorerPanel({
         display: 'flex',
         alignItems: 'center',
         gap: '4px',
-        padding: '6px 12px',
-        backgroundColor: 'var(--bg-card-outer, rgba(255,255,255,0.02))',
-        borderRadius: 'var(--radius-sm, 8px)',
-        border: '1px solid var(--border-subtle, #27272a)'
+        padding: bare ? '2px 0' : '6px 12px',
+        backgroundColor: bare ? 'transparent' : 'var(--bg-card-outer, rgba(255,255,255,0.02))',
+        borderRadius: bare ? 0 : 'var(--radius-sm, 8px)',
+        border: bare ? 'none' : '1px solid var(--border-subtle, #27272a)'
       }}>
         <div style={{ display: 'flex', flexDirection: 'row', gap: 0 }}>
           <button
@@ -242,10 +244,10 @@ export function FileExplorerPanel({
         style={{
           flex: 1,
           overflowY: 'auto',
-          backgroundColor: 'var(--bg-card-inner, rgba(255,255,255,0.03))',
-          borderRadius: 'var(--radius-md, 14px)',
-          border: '1px solid var(--border-subtle, #27272a)',
-          boxShadow: 'var(--shadow-card-inset)'
+          backgroundColor: bare ? 'transparent' : 'var(--bg-card-inner, rgba(255,255,255,0.03))',
+          borderRadius: bare ? 0 : 'var(--radius-md, 14px)',
+          border: bare ? 'none' : '1px solid var(--border-subtle, #27272a)',
+          boxShadow: bare ? 'none' : 'var(--shadow-card-inset)'
         }}>
         {loadingFiles ? (
           <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--text-secondary)' }}>

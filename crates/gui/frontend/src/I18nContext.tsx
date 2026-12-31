@@ -477,6 +477,9 @@ const zhDict: Dictionary = {
 	"proj.launcher.blankTerminal": "空白终端",
 	"proj.launcher.modelConfig": "Agent 配置",
 	"proj.launcher.skills": "技能管理",
+	"proj.launcher.skillsDesc": "管理项目文档、技能与全局技能挂载",
+	"proj.launcher.filesDesc": "浏览项目目录并在分屏中打开文件",
+	"proj.editor.backToFiles": "返回文件列表",
 	"proj.agent.card.status": "状态",
 	"proj.agent.card.pid": "PID",
 	"proj.agent.card.started": "启动时间",
@@ -557,6 +560,10 @@ const zhDict: Dictionary = {
 	"editor.toast.saved": "文件保存成功",
 	"editor.toast.saveFailed": "保存失败: ",
 	"editor.confirm.close": "文件有未保存的更改，确定要关闭吗？",
+	"editor.external.modified": "文件已在外部被修改",
+	"editor.external.removed": "文件已从磁盘删除，当前内容仍保留在编辑器中",
+	"editor.external.reload": "重新加载",
+	"editor.external.dismiss": "忽略",
 
 	// Onboarding Wizard
 	"onboard.title": "欢迎使用 Loom",
@@ -643,6 +650,7 @@ const zhDict: Dictionary = {
 	"spawn.badge.spawn": "派生",
 	"spawn.badge.plugin": "插件",
 	"spawn.badge.projectPlugin": "项目插件",
+	"spawn.badge.pane": "窗格",
 	"spawn.pluginEmptyDesc": "空白画布 · 等待 AI 生成界面",
 	"spawn.manageUiPlugins": "管理 / 新建 Loom 插件",
 	"plugin.empty.hint": "当前插件尚无入口文件（{entry}）。可让 AI 按 loom-ui-plugin Skill 在下方路径直接编写界面，保存后将自动实时渲染。",
@@ -1972,6 +1980,9 @@ const enDict: Dictionary = {
 	"proj.launcher.blankTerminal": "Blank Terminal",
 	"proj.launcher.modelConfig": "Agent Config",
 	"proj.launcher.skills": "Skill Management",
+	"proj.launcher.skillsDesc": "Manage project docs, skills, and global skill mounts",
+	"proj.launcher.filesDesc": "Browse project folders and open files in split panes",
+	"proj.editor.backToFiles": "Back to Files",
 	"proj.agent.card.status": "Status",
 	"proj.agent.card.pid": "PID",
 	"proj.agent.card.started": "Started",
@@ -2053,6 +2064,10 @@ const enDict: Dictionary = {
 	"editor.toast.saveFailed": "Failed to save: ",
 	"editor.confirm.close":
 		"File has unsaved changes. Are you sure you want to close?",
+	"editor.external.modified": "File was modified externally",
+	"editor.external.removed": "File was deleted from disk; current contents are kept in the editor",
+	"editor.external.reload": "Reload",
+	"editor.external.dismiss": "Ignore",
 
 	// Onboarding Wizard
 	"onboard.title": "Welcome to Loom",
@@ -2139,6 +2154,7 @@ const enDict: Dictionary = {
 	"spawn.badge.spawn": "Spawn",
 	"spawn.badge.plugin": "Plugin",
 	"spawn.badge.projectPlugin": "Project Plugin",
+	"spawn.badge.pane": "Pane",
 	"spawn.pluginEmptyDesc": "Blank canvas · ready for AI to draw",
 	"spawn.manageUiPlugins": "Manage / New Loom Plugins",
 	"plugin.empty.hint": "This plugin has no entry file ({entry}) yet. Ask an AI to follow the loom-ui-plugin skill and write the file below — it renders live on save.",

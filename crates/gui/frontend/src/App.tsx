@@ -19,6 +19,7 @@ import NewProjectModal from "./components/NewProjectModal";
 import SpawnAgentPanel from "./components/SpawnAgentPanel";
 import BottomPanel from "./components/BottomPanel";
 import { useProjects } from "./hooks/useProjects";
+import type { BuiltinPaneKind } from "./hooks/useTabs";
 import { useTheme } from "./hooks/useTheme";
 import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useAgentUpdateChecker } from "./hooks/useAgentUpdateChecker";
@@ -636,6 +637,11 @@ function App() {
 		window.dispatchEvent(new CustomEvent("loom-new-blank-terminal", { detail: { targetSlotIndex: spawnTargetSlot, targetLeafId: spawnTargetLeafId } }));
 	}, [spawnTargetSlot, spawnTargetLeafId, setShowSpawnPanel]);
 
+	const handleSpawnBuiltin = useCallback((kind: BuiltinPaneKind) => {
+		setShowSpawnPanel(false);
+		window.dispatchEvent(new CustomEvent("loom-open-builtin-pane", { detail: { kind, targetSlotIndex: spawnTargetSlot, targetLeafId: spawnTargetLeafId } }));
+	}, [spawnTargetSlot, spawnTargetLeafId, setShowSpawnPanel]);
+
 	const handleSpawnPlugin = useCallback((plugin: UiPluginView) => {
 		setShowSpawnPanel(false);
 		window.dispatchEvent(new CustomEvent("loom-open-plugin", { detail: { ...plugin, targetSlotIndex: spawnTargetSlot, targetLeafId: spawnTargetLeafId } }));
@@ -781,6 +787,7 @@ function App() {
 						projectId={targetProj?.id ?? null}
 						onSpawn={handleSpawnAgent}
 						onSpawnBlank={handleSpawnBlankTerminal}
+						onSpawnBuiltin={handleSpawnBuiltin}
 						onSpawnPlugin={handleSpawnPlugin}
 						onManageUiPlugins={handleManageUiPlugins}
 						onClose={() => setShowSpawnPanel(false)}
@@ -1027,6 +1034,7 @@ function App() {
 					projectId={p.selectedProjectId}
 					onSpawn={handleSpawnAgent}
 					onSpawnBlank={handleSpawnBlankTerminal}
+					onSpawnBuiltin={handleSpawnBuiltin}
 					onSpawnPlugin={handleSpawnPlugin}
 					onManageUiPlugins={handleManageUiPlugins}
 					onClose={() => setShowSpawnPanel(false)}

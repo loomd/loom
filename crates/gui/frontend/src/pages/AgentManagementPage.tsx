@@ -80,7 +80,7 @@ export const AgentManagementPage: React.FC<AgentManagementPageProps> = ({
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [injectingSkill, setInjectingSkill] = useState<boolean>(false);
   const [injectedPaths, setInjectedPaths] = useState<string[]>([]);
-  const [skillVersion, setSkillVersion] = useState<string>('0.9.30');
+  const [skillVersion, setSkillVersion] = useState<string>('0.9.31');
   const [cliStatus, setCliStatus] = useState<CliInstallStatus | null>(null);
   const [installingCli, setInstallingCli] = useState<boolean>(false);
 

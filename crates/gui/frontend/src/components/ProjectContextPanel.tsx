@@ -352,7 +352,9 @@ export function ProjectContextPanel({ project, active, theme }: ProjectContextPa
   const parsedDocMarkdown = useMemo(() => parseSkillMarkdown(docContent), [docContent]);
 
   return (
-    <div className="proj-context-layout">
+    <>
+      <div className="proj-context-container">
+        <div className="proj-context-layout">
       <aside className="proj-context-nav">
         <div className="proj-context-nav-top">
           <span className="proj-context-nav-heading">{t('contextPanel.title')}</span>
@@ -574,6 +576,7 @@ export function ProjectContextPanel({ project, active, theme }: ProjectContextPa
                   <Suspense fallback={<EditorPlaceholder />}>
                     <FileEditor
                       filePath={selectedDoc.absolute_path}
+                      active={active}
                       theme={theme}
                       onContentDirtyChange={setDirty}
                       onSaved={() => {
@@ -664,6 +667,8 @@ export function ProjectContextPanel({ project, active, theme }: ProjectContextPa
           </div>
         )}
       </main>
+        </div>
+      </div>
 
       {showAddDocModal && (
         <div
@@ -786,6 +791,6 @@ export function ProjectContextPanel({ project, active, theme }: ProjectContextPa
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

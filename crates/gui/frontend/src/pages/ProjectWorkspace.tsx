@@ -32,20 +32,61 @@ const TEMPLATE_PRESET_COLORS = [
 ];
 import { EditorPlaceholder } from '../components/EditorPlaceholder';
 import { clearProjectTerminals, deleteProjectAgentHistory, getProjectAgentHistory, getProjectLayout, getProjectSplitWeights, getProjectTerminalSlots, getProjectTerminals, getRestoreTerminals, listUiPlugins, pollAgentState, saveProjectAgentHistory, saveProjectLayout, saveProjectSplitWeights, saveProjectTerminalSlots, saveProjectTerminals } from '../api';
+import type { FileEntry } from '../api';
 import { listen } from '@tauri-apps/api/event';
 import { buildAgyResumeArgs, buildMcodeResumeArgs, buildOpencodeResumeArgs, buildTraecliResumeArgs, buildZcodeResumeArgs, detectAgentTypeFromText, isTraecliText, isUuidFormat, resolveTraecliCommand, type AgentType } from '../utils';
 import { syncProjectShells, useProjectCompositeStates } from '../hooks/useProjectCompositeStates';
 import type { CompositeState } from '../hooks/useProjectCompositeStates';
 import type { Project, AgentStateInfo, PersistedTerminal, AgentHistoryEntry, UiPluginView } from '../types';
-import type { ConsoleTab, SplitWeights } from '../hooks/useTabs';
-import { isSplittableTab } from '../hooks/useTabs';
+import type { BuiltinPaneKind, ConsoleTab, SplitWeights } from '../hooks/useTabs';
+import { BUILTIN_PANE_IDS, isBuiltinPaneKind, isSplittableTab } from '../hooks/useTabs';
 import {
   collectLeaves,
   createGroup,
+  findGroupByTabId,
   parseSplitState,
   serializeSplitState,
 } from '../splitTree';
 const FileEditor = React.lazy(() => import('../components/FileEditor').then(m => ({ default: m.FileEditor })));
+
+function ToolTabIcon({ type, style }: { type: ConsoleTab['type']; style?: React.CSSProperties }) {
+  const common = { width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, style: { flexShrink: 0, opacity: 0.85, ...style } };
+  if (type === 'model-config') {
+    return (
+      <svg {...common}>
+        <rect x="4" y="4" width="16" height="16" rx="3" />
+        <circle cx="9" cy="10" r="1" />
+        <circle cx="15" cy="10" r="1" />
+        <path d="M9 15h6" />
+      </svg>
+    );
+  }
+  if (type === 'agents-skills') {
+    return (
+      <svg {...common}>
+        <polygon points="12 2 2 7 12 12 22 7 12 2" />
+        <polyline points="2 17 12 22 22 17" />
+        <polyline points="2 12 12 17 22 12" />
+      </svg>
+    );
+  }
+  if (type === 'files') {
+    return (
+      <svg {...common}>
+        <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      </svg>
+    );
+  }
+  if (type === 'editor') {
+    return (
+      <svg {...common}>
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <polyline points="14 2 14 8 20 8" />
+      </svg>
+    );
+  }
+  return null;
+}
 
 interface Props {
   project: Project;
@@ -83,9 +124,9 @@ export default function ProjectWorkspace({ project, isVisible, onUnregisterProje
 		tabs, setTabs, activeTabId, setActiveTabId, layoutMode, setLayoutMode,
 		splitGroups, activeGroupId, setActiveGroupId, activeGroup,
 		horizontalCount, verticalCount, canSplitHorizontal, canSplitVertical,
-		splitPane, focusGroup, focusTab, restoreSplitState, updateGroupRatios, moveSplitGroup, moveLeafInGroup, popOutLeaf, closeSplitPane,
+		splitPane, focusGroup, focusTab, restoreSplitState, updateGroupRatios, moveSplitGroup, moveLeafInGroup, popOutLeaf, closeSplitPane, handleCloseSplitPane,
 		terminals, splittableTabs, showGrid, terminalSlots, handleAddRawTerminal, handleCloseTerminal,
-		handleOpenFile, updateTabDirty, removeTabById, addTab, moveTab,
+		handleOpenFile, openFileInSplit, returnToFiles, updateTabDirty, addTab, placeTabInGroups, moveTab,
 	} = tabsState;
 	const tabScrollRef = useRef<HTMLDivElement>(null);
 	const tabDrag = useTabDragReorder({
@@ -224,6 +265,7 @@ const performRestore = useCallback((
   const newTabs: ConsoleTab[] = [];
   const idMap = new Map<string, string>();
   const restoredPluginIds = new Set<string>();
+  const restoredBuiltinKinds = new Set<BuiltinPaneKind>();
   for (const p of list) {
     if (p.tab_type === 'plugin' || p.plugin_id) {
       if (!p.plugin_id) continue;
@@ -241,6 +283,25 @@ const performRestore = useCallback((
         pluginId: p.plugin_id,
         pluginScope: isProjectScope ? 'project' : 'global',
         pluginProjectId: isProjectScope ? (p.plugin_project_id ?? null) : null,
+        cwd: p.cwd || project.root_path,
+      });
+      continue;
+    }
+    if (isBuiltinPaneKind(p.tab_type)) {
+      const kind = p.tab_type;
+      const builtinTabId = BUILTIN_PANE_IDS[kind];
+      idMap.set(p.id, builtinTabId);
+      if (restoredBuiltinKinds.has(kind)) continue;
+      restoredBuiltinKinds.add(kind);
+      const fallbackTitle = kind === 'model-config'
+        ? t('proj.tab.modelConfig')
+        : kind === 'agents-skills'
+          ? t('proj.tab.skills')
+          : t('proj.explorer.title');
+      newTabs.push({
+        id: builtinTabId,
+        title: p.title && p.title.trim() ? p.title : fallbackTitle,
+        type: kind,
         cwd: p.cwd || project.root_path,
       });
       continue;
@@ -439,6 +500,12 @@ useEffect(() => {
   if (!restoreReady || pendingRestoreTerminals !== null) return;
 
   const timer = setTimeout(() => {
+    const activeLeafTabIds = new Set<string>();
+    for (const g of splitGroups) {
+      for (const l of collectLeaves(g.root)) {
+        if (l.tabId) activeLeafTabIds.add(l.tabId);
+      }
+    }
     const list: PersistedTerminal[] = splittableTabs.flatMap<PersistedTerminal>(t => {
       if (t.type === 'plugin') {
         if (!t.pluginId) return [];
@@ -453,6 +520,17 @@ useEffect(() => {
           ...(isProjectScope
             ? { plugin_scope: 'project' as const, plugin_project_id: t.pluginProjectId }
             : {}),
+        }];
+      }
+
+      if (isBuiltinPaneKind(t.type)) {
+        if (!activeLeafTabIds.has(t.id)) return [];
+        return [{
+          id: t.id,
+          title: t.title,
+          cwd: t.cwd,
+          is_opencode: false,
+          tab_type: t.type,
         }];
       }
 
@@ -546,43 +624,61 @@ const handleAddTerminal = useCallback((targetSlotIndex?: number, targetLeafId?: 
   handleAddRawTerminal(false, undefined, targetSlotIndex, targetLeafId);
 }, [handleAddRawTerminal]);
 
-const handleAddModelConfig = useCallback(() => {
-  const existingTab = tabs.find(t => t.type === 'model-config');
+const handleOpenBuiltinPane = useCallback((kind: BuiltinPaneKind, targetLeafId?: string, targetSlotIndex?: number) => {
+  const existingTab = tabs.find(t => t.type === kind);
   if (existingTab) {
-    setActiveGroupId(null);
-    setActiveTabId(existingTab.id);
+    if (findGroupByTabId(splitGroups, existingTab.id)) {
+      focusTab(existingTab.id);
+    } else if (existingTab.type === 'files') {
+      void returnToFiles(undefined, targetLeafId);
+    } else {
+      placeTabInGroups(existingTab, targetLeafId);
+      setActiveTabId(existingTab.id);
+    }
     return;
   }
-  const tabId = crypto.randomUUID();
-  const newTab = {
-    id: tabId,
-    title: t('proj.tab.modelConfig'),
-    type: 'model-config' as const,
-    cwd: project.root_path
+  const title = kind === 'model-config'
+    ? t('proj.tab.modelConfig')
+    : kind === 'agents-skills'
+      ? t('proj.tab.skills')
+      : t('proj.explorer.title');
+  const newTab: ConsoleTab = {
+    id: BUILTIN_PANE_IDS[kind],
+    title,
+    type: kind,
+    cwd: project.root_path,
   };
-  setActiveGroupId(null);
-  addTab(newTab);
-  setActiveTabId(tabId);
-}, [tabs, setActiveGroupId, addTab, setActiveTabId, project.root_path, t]);
+  addTab(newTab, targetSlotIndex, targetLeafId);
+  setActiveTabId(newTab.id);
+}, [tabs, splitGroups, focusTab, returnToFiles, placeTabInGroups, addTab, setActiveTabId, project.root_path, t]);
+
+const handleAddModelConfig = useCallback((targetLeafId?: string) => {
+  handleOpenBuiltinPane('model-config', targetLeafId);
+}, [handleOpenBuiltinPane]);
 
 const handleAddAgentsSkills = useCallback(() => {
-  const existingTab = tabs.find(t => t.type === 'agents-skills');
-  if (existingTab) {
-    setActiveGroupId(null);
-    setActiveTabId(existingTab.id);
-    return;
+  handleOpenBuiltinPane('agents-skills');
+}, [handleOpenBuiltinPane]);
+
+const groupTabIds = useMemo(() => {
+  const ids = new Set<string>();
+  for (const group of splitGroups) {
+    for (const leaf of collectLeaves(group.root)) {
+      if (leaf.tabId) ids.add(leaf.tabId);
+    }
   }
-  const tabId = crypto.randomUUID();
-  const newTab = {
-    id: tabId,
-    title: t('proj.tab.skills'),
-    type: 'agents-skills' as const,
-    cwd: project.root_path
-  };
-  setActiveGroupId(null);
-  addTab(newTab);
-  setActiveTabId(tabId);
-}, [tabs, setActiveGroupId, addTab, setActiveTabId, project.root_path, t]);
+  return ids;
+}, [splitGroups]);
+
+// 传给 TerminalPanel 的所有窗格（含分屏组内 editor）；未进组的 editor 仍在下方普通 Tab 区渲染。
+const paneTabs = useMemo(
+  () => tabs.filter(t => isSplittableTab(t) || groupTabIds.has(t.id)),
+  [tabs, groupTabIds],
+);
+const standaloneTabs = useMemo(
+  () => tabs.filter(t => t.id !== 'overview' && !isSplittableTab(t) && !groupTabIds.has(t.id)),
+  [tabs, groupTabIds],
+);
 
 const handleAddPlugin = useCallback((plugin: UiPluginView, targetSlotIndex?: number, targetLeafId?: string) => {
   const isProjectScope = plugin.scope === 'project' && Boolean(plugin.projectId);
@@ -651,8 +747,8 @@ const closeTerminalTab = useCallback(async (id: string, e: React.MouseEvent) => 
 }, [handleCloseTerminal]);
 const closeActiveByShortcut = useCallback(() => {
   if (!activeTabId) return;
-  removeTabById(activeTabId);
-}, [removeTabById, activeTabId]);
+  void handleCloseTerminal(activeTabId);
+}, [handleCloseTerminal, activeTabId]);
 
   // 1. 轮询存活的 opencode/mcode 终端状态，并保证仅保留当前有效终端的记录
   const opencodeTermIds = useMemo(() => opencodeTerms.map(t => t.id).join(','), [opencodeTerms]);
@@ -752,8 +848,30 @@ const closeActiveByShortcut = useCallback(() => {
 		addTab: tabsState.addTab,
 		setActiveTabId,
 		openEditorTab: handleOpenFile,
+		openEditorTabInSplit: openFileInSplit,
 		removeTabById: tabsState.removeTabById,
 	});
+
+	const renderFileExplorer = (onFileDoubleClick: (file: FileEntry) => void, bare = false) => (
+		<FileExplorerPanel
+			files={data.files}
+			loadingFiles={data.loadingFiles}
+			fileError={data.fileError}
+			fileFilter={data.fileFilter}
+			currentPath={data.currentPath}
+			isAtRoot={data.isAtRoot}
+			contextMenu={data.contextMenu}
+			onRefresh={() => data.loadFiles(data.currentPath)}
+			onGoUp={data.handleGoUp}
+			onFilterChange={data.setFileFilter}
+			onFileDoubleClick={onFileDoubleClick}
+			onContextMenu={data.handleContextMenu}
+			onCloseContextMenu={data.handleCloseContextMenu}
+			onOpenInManager={data.handleOpenInManager}
+			onDeleteFile={data.handleDeleteFile}
+			bare={bare}
+		/>
+	);
 
 	const cliToolById = useMemo(
 		() => new Map((data.cliTools || []).map((item) => [item.id, item])),
@@ -772,7 +890,16 @@ const closeActiveByShortcut = useCallback(() => {
 				return;
 			}
 			if (e.type === "loom-open-model-config") {
-				handleAddModelConfig();
+				const targetLeafId = typeof detail?.targetLeafId === 'string' ? detail.targetLeafId : undefined;
+				handleAddModelConfig(targetLeafId);
+				return;
+			}
+			if (e.type === "loom-open-builtin-pane") {
+				if (detail && typeof detail === 'object' && isBuiltinPaneKind(detail.kind)) {
+					const targetLeafId = typeof detail.targetLeafId === 'string' ? detail.targetLeafId : undefined;
+					const targetSlotIndex = typeof detail.targetSlotIndex === 'number' ? detail.targetSlotIndex : undefined;
+					handleOpenBuiltinPane(detail.kind, targetLeafId, targetSlotIndex);
+				}
 				return;
 			}
 			if (e.type === "loom-open-plugin") {
@@ -793,7 +920,7 @@ const closeActiveByShortcut = useCallback(() => {
 				const items: Array<{ kind: 'tab'; id: string } | { kind: 'group'; id: string }> = [
 					{ kind: 'tab', id: 'overview' },
 					...splitGroups.map(g => ({ kind: 'group' as const, id: g.id })),
-					...tabs.filter(t => t.id !== 'overview' && !isSplittableTab(t)).map(t => ({ kind: 'tab' as const, id: t.id })),
+					...standaloneTabs.map(t => ({ kind: 'tab' as const, id: t.id })),
 				];
 				if (items.length === 0) return;
 				const currentIdx = activeGroupId
@@ -808,15 +935,16 @@ const closeActiveByShortcut = useCallback(() => {
 				}
 			} else if (detail === "ctrl-shift-w") {
 				if (activeGroup) {
-					const removedTabId = closeSplitPane(activeGroup.id, activeGroup.activeLeafId);
-					if (removedTabId) {
-						setAgentStateMap(prev => {
-							if (!(removedTabId in prev)) return prev;
-							const n = { ...prev };
-							delete n[removedTabId];
-							return n;
-						});
-					}
+					void handleCloseSplitPane(activeGroup.id, activeGroup.activeLeafId).then((removedTabId) => {
+						if (removedTabId) {
+							setAgentStateMap(prev => {
+								if (!(removedTabId in prev)) return prev;
+								const n = { ...prev };
+								delete n[removedTabId];
+								return n;
+							});
+						}
+					});
 				}
 			} else if (detail === "ctrl-w") {
 				// Active pane is an empty split slot -> second Ctrl+W closes the split pane itself
@@ -826,12 +954,14 @@ const closeActiveByShortcut = useCallback(() => {
 				}
 				const activeTab = tabs.find(t => t.id === activeTabId);
 				if (activeTab && activeTab.type !== "overview") {
-					setAgentStateMap(prev => {
-						if (!(activeTabId in prev)) return prev;
-						const n = { ...prev };
-						delete n[activeTabId];
-						return n;
-					});
+					if (activeTab.type === 'terminal') {
+						setAgentStateMap(prev => {
+							if (!(activeTabId in prev)) return prev;
+							const n = { ...prev };
+							delete n[activeTabId];
+							return n;
+						});
+					}
 					closeActiveByShortcut();
 				}
 			}
@@ -841,6 +971,7 @@ const closeActiveByShortcut = useCallback(() => {
 		window.addEventListener("loom-open-terminal-cmd", handler);
 		window.addEventListener("loom-new-blank-terminal", handler);
 		window.addEventListener("loom-open-model-config", handler);
+		window.addEventListener("loom-open-builtin-pane", handler);
 		window.addEventListener("loom-open-plugin", handler);
 		return () => {
 			window.removeEventListener("loom-shortcut", handler);
@@ -848,9 +979,10 @@ const closeActiveByShortcut = useCallback(() => {
 			window.removeEventListener("loom-open-terminal-cmd", handler);
 			window.removeEventListener("loom-new-blank-terminal", handler);
 			window.removeEventListener("loom-open-model-config", handler);
+			window.removeEventListener("loom-open-builtin-pane", handler);
 			window.removeEventListener("loom-open-plugin", handler);
 		};
-	}, [tabs, activeTabId, setActiveTabId, setActiveGroupId, splitGroups, activeGroupId, activeGroup, focusGroup, closeSplitPane, data, isVisible, project.id, closeActiveByShortcut, handleAddRawTerminal, handleAddTerminal, handleAddModelConfig, handleAddPlugin]);
+	}, [tabs, standaloneTabs, activeTabId, setActiveTabId, setActiveGroupId, splitGroups, activeGroupId, activeGroup, focusGroup, closeSplitPane, handleCloseSplitPane, data, isVisible, project.id, closeActiveByShortcut, handleAddRawTerminal, handleAddTerminal, handleAddModelConfig, handleOpenBuiltinPane, handleAddPlugin]);
 
 	return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
@@ -1008,6 +1140,7 @@ const closeActiveByShortcut = useCallback(() => {
                   {tab.type === 'plugin' && (
                     <UiPluginIcon size={12} style={{ marginRight: '4px', opacity: 0.85, flexShrink: 0 }} />
                   )}
+                  <ToolTabIcon type={tab.type} style={{ marginRight: '4px' }} />
                   {tab.type === 'terminal' && isAgentTerminal(tab) && (
                     <span
                       className={`agent-status-dot ${agentStateMap[tab.id]?.state || 'waiting'}`}
@@ -1015,17 +1148,20 @@ const closeActiveByShortcut = useCallback(() => {
                       style={{ marginRight: '4px' }}
                     />
                   )}
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', lineHeight: 1.3, transform: 'translateY(-0.06em)', minWidth: tab.type === 'terminal' ? '24px' : 0 }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', lineHeight: 1.3, transform: 'translateY(-0.06em)', minWidth: tab.type === 'terminal' ? '24px' : 0, maxWidth: tab.type === 'terminal' ? undefined : 'none' }}>
                     {tab.title}
                   </span>
                   <span
                     onClick={(e) => {
                       e.stopPropagation();
-                      setAgentStateMap(prev => { const n = { ...prev }; delete n[tab.id]; return n; });
+                      if (tab.type === 'terminal') {
+                        setAgentStateMap(prev => { const n = { ...prev }; delete n[tab.id]; return n; });
+                      }
                       closeTerminalTab(tab.id, e);
                     }}
-                    style={{ marginLeft: '2px', cursor: 'pointer', display: 'inline-block', width: '12px', height: '12px', textAlign: 'center', lineHeight: '12px', fontSize: '0.7rem' }}
-                    className="tab-close-icon"
+                    title={tab.isDirty ? t('proj.tab.dirtyTip') : undefined}
+                    style={{ marginLeft: '2px', cursor: 'pointer', display: 'inline-block', width: '12px', height: '12px', textAlign: 'center', lineHeight: '12px', fontSize: tab.isDirty ? '0.6rem' : '0.7rem' }}
+                    className={`tab-close-icon${tab.isDirty ? ' dirty' : ''}`}
                   />
                 </div>
               );
@@ -1093,6 +1229,7 @@ const closeActiveByShortcut = useCallback(() => {
                       {tab.type === 'plugin' && (
                         <UiPluginIcon size={12} style={{ opacity: 0.85, flexShrink: 0 }} />
                       )}
+                      <ToolTabIcon type={tab.type} />
                       {tab.type === 'terminal' && isAgentTerminal(tab) && (
                         <span
                           className={`agent-status-dot ${agentStateMap[tab.id]?.state || 'waiting'}`}
@@ -1105,12 +1242,14 @@ const closeActiveByShortcut = useCallback(() => {
                       <span
                         onClick={(e) => {
                           e.stopPropagation();
-                          setAgentStateMap(prev => { const n = { ...prev }; delete n[tab.id]; return n; });
+                          if (tab.type === 'terminal') {
+                            setAgentStateMap(prev => { const n = { ...prev }; delete n[tab.id]; return n; });
+                          }
                           closeTerminalTab(tab.id, e);
                         }}
-                        title={t('proj.layout.closeWindowTip')}
-                        style={{ cursor: 'pointer' }}
-                        className="tab-close-icon"
+                        title={tab.isDirty ? t('proj.tab.dirtyTip') : t('proj.layout.closeWindowTip')}
+                        style={{ cursor: 'pointer', fontSize: tab.isDirty ? '0.6rem' : undefined }}
+                        className={`tab-close-icon${tab.isDirty ? ' dirty' : ''}`}
                       />
                     </div>
                   );
@@ -1118,7 +1257,7 @@ const closeActiveByShortcut = useCallback(() => {
               </div>
             );
           })}
-          {tabs.filter(tab => tab.id !== 'overview' && !isSplittableTab(tab)).map(tab => {
+          {standaloneTabs.map(tab => {
             const isActive = !activeGroup && !showGrid && tab.id === activeTabId;
             return (
               <div key={tab.id}
@@ -1249,7 +1388,7 @@ const closeActiveByShortcut = useCallback(() => {
                    </span>
                  </button>
                   <button type="button"
-                    onClick={handleAddModelConfig}
+                    onClick={() => handleAddModelConfig()}
                     className="btn btn-ghost"
                     style={{
                       display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 14px',
@@ -1383,23 +1522,7 @@ const closeActiveByShortcut = useCallback(() => {
                 </button>
               </h3>
               <GitStatusBar projectPath={project.root_path} active={isVisible && activeTabId === 'overview' && !activeGroup && !showGrid} />
-              <FileExplorerPanel
-                files={data.files}
-                loadingFiles={data.loadingFiles}
-                fileError={data.fileError}
-                fileFilter={data.fileFilter}
-                currentPath={data.currentPath}
-                isAtRoot={data.isAtRoot}
-                contextMenu={data.contextMenu}
-                onRefresh={() => data.loadFiles(data.currentPath)}
-                onGoUp={data.handleGoUp}
-                onFilterChange={data.setFileFilter}
-                onFileDoubleClick={data.handleFileDoubleClick}
-                onContextMenu={data.handleContextMenu}
-                onCloseContextMenu={data.handleCloseContextMenu}
-                onOpenInManager={data.handleOpenInManager}
-                onDeleteFile={data.handleDeleteFile}
-              />
+              {renderFileExplorer(data.handleFileDoubleClick)}
               </div>
 
               {/* 近期 Agent 会话（自适应填充剩下的区域） */}
@@ -1633,33 +1756,8 @@ const closeActiveByShortcut = useCallback(() => {
             </div>
           </div>
 
-        {(() => {
-          const modelConfigTab = tabs.find(t => t.type === 'model-config');
-          if (!modelConfigTab) return null;
-          const isModelConfigActive = activeTabId === modelConfigTab.id && !activeGroup && !showGrid;
-          return (
-            <div style={{ flexGrow: 1, minHeight: 0, display: isModelConfigActive ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden' }}>
-              <AgentManagementPage
-                embedded
-                active={isVisible && isModelConfigActive}
-                theme={theme}
-                onOpenTerminal={(cmd) => handleAddRawTerminal(false, cmd)}
-              />
-            </div>
-          );
-        })()}
-
-        {tabs.find(t => t.id === activeTabId)?.type === 'agents-skills' && !activeGroup && !showGrid && (
-          <ProjectContextPanel
-            key={project.id}
-            project={project}
-            active={isVisible && !activeGroup && !showGrid}
-            theme={theme || 'gray'}
-          />
-        )}
-
         <TerminalPanel
-          terminals={splittableTabs}
+          terminals={paneTabs}
           terminalSlots={terminalSlots}
           activeTabId={activeTabId}
           layoutMode={layoutMode}
@@ -1694,41 +1792,114 @@ const closeActiveByShortcut = useCallback(() => {
           shellBorderColor={shellBorderColor}
           shellBorderWidth={shellBorderWidth}
           renderCustomPane={(tab, visible) => {
-            if (tab.type !== 'plugin' || !tab.pluginId) return null;
-            return (
-              <UiPluginHost
-                pluginId={tab.pluginId}
-                pluginScope={tab.pluginScope}
-                pluginProjectId={tab.pluginProjectId}
-                projectRoot={project.root_path}
-                theme={theme}
-                active={visible}
-                onFocus={() => focusTab(tab.id)}
-                onTitleChange={(nextTitle) => {
-                  setTabs(prev => prev.map(tItem => (
-                    tItem.id === tab.id && tItem.title !== nextTitle
-                      ? { ...tItem, title: nextTitle }
-                      : tItem
-                  )));
-                }}
-                onOpenEditorFile={(absPath) => {
-                  const parts = absPath.replace(/\\/g, '/').split('/');
-                  const name = parts[parts.length - 1] || absPath;
-                  handleOpenFile({ name, path: absPath, is_dir: false, size: 0 }, project.root_path);
-                }}
-              />
-            );
+            if (tab.type === 'plugin' && tab.pluginId) {
+              return (
+                <UiPluginHost
+                  pluginId={tab.pluginId}
+                  pluginScope={tab.pluginScope}
+                  pluginProjectId={tab.pluginProjectId}
+                  projectRoot={project.root_path}
+                  theme={theme}
+                  active={visible}
+                  onFocus={() => focusTab(tab.id)}
+                  onTitleChange={(nextTitle) => {
+                    setTabs(prev => prev.map(tItem => (
+                      tItem.id === tab.id && tItem.title !== nextTitle
+                        ? { ...tItem, title: nextTitle }
+                        : tItem
+                    )));
+                  }}
+                  onOpenEditorFile={(absPath) => {
+                    const parts = absPath.replace(/\\/g, '/').split('/');
+                    const name = parts[parts.length - 1] || absPath;
+                    handleOpenFile({ name, path: absPath, is_dir: false, size: 0 }, project.root_path);
+                  }}
+                />
+              );
+            }
+            if (tab.type === 'model-config') {
+              return (
+                <AgentManagementPage
+                  embedded
+                  active={visible}
+                  theme={theme}
+                  onOpenTerminal={(cmd) => handleAddRawTerminal(false, cmd)}
+                />
+              );
+            }
+            if (tab.type === 'agents-skills') {
+              return (
+                <ProjectContextPanel
+                  key={project.id}
+                  project={project}
+                  active={visible}
+                  theme={theme || 'gray'}
+                />
+              );
+            }
+            if (tab.type === 'files') {
+              return (
+                <div data-testid="split-files-pane" style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0, width: '100%', overflow: 'hidden', backgroundColor: 'transparent', padding: '6px 10px', boxSizing: 'border-box', gap: '8px' }}>
+                  <span style={{ fontSize: '0.95rem', fontWeight: 600, color: 'var(--text-primary)', flexShrink: 0 }}>
+                    {t('proj.explorer.title')}
+                  </span>
+                  <GitStatusBar projectPath={project.root_path} active={visible} />
+                  {renderFileExplorer((file) => { void data.handleFileDoubleClick(file, tab.id); }, true)}
+                </div>
+              );
+            }
+            if (tab.type === 'editor' && tab.filePath) {
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0, width: '100%', height: '100%', overflow: 'hidden' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 10px', flexShrink: 0, backgroundColor: 'var(--bg-surface)', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
+                    <button
+                      type="button"
+                      data-testid={`back-to-files-${tab.id}`}
+                      onClick={() => { void returnToFiles(tab.id); }}
+                      style={{
+                        border: 'none',
+                        borderRadius: '4px',
+                        padding: '3px 8px',
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                        backgroundColor: 'var(--bg-elevated, rgba(255,255,255,0.06))',
+                        color: 'var(--text-primary)',
+                        fontSize: '0.76rem',
+                      }}
+                    >
+                      {t('proj.editor.backToFiles')}
+                    </button>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }} title={tab.filePath}>
+                      {tab.filePath}
+                    </span>
+                  </div>
+                  <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                    <Suspense fallback={<EditorPlaceholder />}>
+                      <FileEditor
+                        filePath={tab.filePath}
+                        active={visible}
+                        onContentDirtyChange={(dirty) => updateTabDirty(tab.id, dirty)}
+                        theme={theme}
+                        refreshKey={tab.refreshKey}
+                      />
+                    </Suspense>
+                  </div>
+                </div>
+              );
+            }
+            return null;
           }}
         />
 
         {tabs.map(tab => {
-          if (tab.type !== 'editor' || !tab.filePath) return null;
+          if (tab.type !== 'editor' || !tab.filePath || groupTabIds.has(tab.id)) return null;
           const isTabVisible = !activeGroup && !showGrid && tab.id === activeTabId;
           return (
-            <div key={tab.id} style={{ display: isTabVisible ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, width: '100%', height: '100%', boxSizing: 'border-box' }}>
+            <div key={tab.id} data-testid={`standalone-editor-${tab.id}`} style={{ display: isTabVisible ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, width: '100%', height: '100%', boxSizing: 'border-box' }}>
               <Suspense fallback={<EditorPlaceholder />}>
                 <FileEditor
                   filePath={tab.filePath}
+                  active={isVisible && isTabVisible}
                   onContentDirtyChange={(dirty) => updateTabDirty(tab.id, dirty)}
                   theme={theme}
                   refreshKey={tab.refreshKey}

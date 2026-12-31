@@ -1131,6 +1131,7 @@ fn write_text_file(file_path: String, content: String) -> Result<(), String> {
         }
     }
 
+    editor_watch::record_self_write(&target_path);
     std::fs::write(&target_path, content).map_err(|e| {
         loom_core::i18n::msgf(
             "file.write_failed",
@@ -2442,6 +2443,7 @@ mod hermes;
 mod automation_scheduler;
 mod ui_plugins_watch;
 mod ui_plugins_runtime;
+mod editor_watch;
 
 fn get_window_state_path() -> std::path::PathBuf {
     let mut path = cstore::get_config_path();
@@ -3618,6 +3620,16 @@ fn ui_plugin_watch_sync(app_handle: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn editor_watch_file(app_handle: tauri::AppHandle, file_path: String) -> Result<(), String> {
+    editor_watch::watch_file(app_handle, &file_path)
+}
+
+#[tauri::command]
+fn editor_unwatch_file(file_path: String) {
+    editor_watch::unwatch_file(&file_path);
+}
+
+#[tauri::command]
 #[allow(non_snake_case)]
 fn ui_plugin_open_dir(id: String, projectId: Option<String>) -> Result<(), String> {
     let view = loom_core::ui_plugins::get_ui_plugin_for(&id, projectId.as_deref())?;
@@ -4549,6 +4561,8 @@ fn main() {
             ui_plugin_write_data,
             ui_plugin_list_dir,
             ui_plugin_watch_sync,
+            editor_watch_file,
+            editor_unwatch_file,
             ui_plugin_open_dir,
             ui_plugin_open_url,
             ui_plugin_kv_get,

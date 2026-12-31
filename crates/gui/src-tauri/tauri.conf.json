@@ -1,6 +1,6 @@
 {
   "productName": "Loom",
-  "version": "0.9.30",
+  "version": "0.9.31",
   "identifier": "com.loom.app",
   "build": {
     "beforeDevCommand": "npm --prefix crates/gui/frontend run dev",

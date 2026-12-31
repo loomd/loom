@@ -7176,14 +7176,52 @@ body.theme-day .md-table tbody tr:nth-child(even) td {
 }
 
 /* ─── Project Context & Skills Master-Detail Panel ────────── */
+.proj-context-container {
+  container-type: inline-size;
+  container-name: proj-context;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
 .proj-context-layout {
   display: flex;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   height: 100%;
   gap: 14px;
   padding: 12px 16px 14px;
   overflow: hidden;
+}
+
+@container proj-context (max-width: 720px) {
+  .proj-context-layout {
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .proj-context-nav {
+    width: 100%;
+    max-height: 176px;
+    flex-shrink: 0;
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .proj-context-item-sub {
+    display: none;
+  }
+
+  .proj-context-canvas {
+    padding: 10px 12px;
+    min-height: 0;
+  }
 }
 
 .proj-context-nav {

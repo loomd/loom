@@ -34,9 +34,36 @@ vi.mock("@tauri-apps/api/window", () => ({
 }));
 
 vi.mock("../components/TerminalPanel", () => ({
-  TerminalPanel: ({ terminals }: { terminals: Array<{ id: string; title: string }> }) => (
-    <div data-testid="terminal-panel" data-count={terminals.length} />
-  ),
+  TerminalPanel: ({
+    terminals,
+    splitGroup,
+    renderCustomPane,
+  }: {
+    terminals: Array<{ id: string; type: string }>;
+    splitGroup?: { root?: unknown } | null;
+    renderCustomPane?: (tab: { id: string; type: string }, visible: boolean, isFocused: boolean) => React.ReactNode;
+  }) => {
+    const slottedIds = new Set<string>();
+    const walk = (node: unknown) => {
+      if (!node || typeof node !== "object") return;
+      const n = node as { type?: string; tabId?: string | null; children?: unknown[] };
+      if (n.type === "leaf" && n.tabId) slottedIds.add(n.tabId);
+      if (Array.isArray(n.children)) n.children.forEach(walk);
+    };
+    if (splitGroup?.root) walk(splitGroup.root);
+    return (
+      <div
+        data-testid="terminal-panel"
+        data-count={terminals.filter((t) => t.type === "terminal").length}
+      >
+        {terminals.map((tab) => (
+          <div key={tab.id} style={{ display: splitGroup && slottedIds.has(tab.id) ? "flex" : "none" }}>
+            {renderCustomPane?.(tab, Boolean(splitGroup) && slottedIds.has(tab.id), slottedIds.has(tab.id))}
+          </div>
+        ))}
+      </div>
+    );
+  },
 }));
 
 vi.mock("../components/FileExplorerPanel", () => ({
