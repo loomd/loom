@@ -301,6 +301,41 @@ export default function Sidebar({
 							</span>
 						</button>
 					)}
+					{onConsoleClick && (
+						<button
+							className={`nav-item${page === "console" ? " active" : ""}`}
+							onClick={onConsoleClick}
+							style={{
+								width: "100%",
+								textAlign: "left",
+								border: "1px solid transparent",
+								cursor: "pointer",
+								display: "flex",
+								alignItems: "center",
+								gap: "8px",
+								padding: "8px 8px",
+								borderRadius: "var(--radius-sm)",
+								transition:
+									"opacity 0.2s ease, transform 0.2s ease, border-color 0.2s ease, background-color 0.2s ease",
+							}}
+						>
+							<span
+								className="extensions-nav-text"
+								style={{
+									overflow: "hidden",
+									textOverflow: "ellipsis",
+									whiteSpace: "nowrap",
+									flexGrow: 1,
+									display: "inline-flex",
+									alignItems: "center",
+									lineHeight: "1.2",
+									gap: "6px",
+								}}
+							>
+								{t("nav.mcpConsole")}
+							</span>
+						</button>
+					)}
 					{onAutomationsClick && (
 						<button
 							className={`nav-item${page === "automations" ? " active" : ""}`}
@@ -337,41 +372,6 @@ export default function Sidebar({
 							{automationAttentionCount > 0 && (
 								<span className="auto-nav-badge">{automationAttentionCount}</span>
 							)}
-						</button>
-					)}
-					{onConsoleClick && (
-						<button
-							className={`nav-item${page === "console" ? " active" : ""}`}
-							onClick={onConsoleClick}
-							style={{
-								width: "100%",
-								textAlign: "left",
-								border: "1px solid transparent",
-								cursor: "pointer",
-								display: "flex",
-								alignItems: "center",
-								gap: "8px",
-								padding: "8px 8px",
-								borderRadius: "var(--radius-sm)",
-								transition:
-									"opacity 0.2s ease, transform 0.2s ease, border-color 0.2s ease, background-color 0.2s ease",
-							}}
-						>
-							<span
-								className="extensions-nav-text"
-								style={{
-									overflow: "hidden",
-									textOverflow: "ellipsis",
-									whiteSpace: "nowrap",
-									flexGrow: 1,
-									display: "inline-flex",
-									alignItems: "center",
-									lineHeight: "1.2",
-									gap: "6px",
-								}}
-							>
-								{t("nav.mcpConsole")}
-							</span>
 						</button>
 					)}
 					<button
